@@ -1,5 +1,5 @@
-// Pure parsers for the `orca … --json` output and the group records. Every function takes data
-// it already has and returns plain values; a shape it does not recognise is skipped, never guessed.
+// Pure parsers for `orca … --json` output, host API answers and group records. A shape that is
+// not recognised is skipped, never guessed.
 import type { AgentState, MailItem, MailStatus, WorkerRow } from './model'
 
 export type Envelope =
@@ -34,6 +34,10 @@ export function normalizeState(raw: unknown): AgentState {
   return raw === 'working' || raw === 'blocked' || raw === 'waiting' ? raw : 'done'
 }
 
+/** A workspace key of a bot's own folder chat is `folder:<id>`; those are not workers. */
+export const isFolderKey = (worktreeId: string | null): boolean =>
+  worktreeId !== null && worktreeId.startsWith('folder:')
+
 /** `orca agent list --json` → result.agents. Rows without a session id still get a key. */
 export function parseAgents(result: unknown, botByWorktree: Map<string, string>): WorkerRow[] {
   const list = isObject(result) && Array.isArray(result.agents) ? result.agents : []
@@ -42,19 +46,64 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
     if (!isObject(raw)) return
     const sessionId = str(raw.orcaSessionId)
     const worktreeId = str(raw.worktreeId)
-    const kind = raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other'
     rows.push({
-      key: sessionId ?? `row:${index}`,
+      key: sessionId ?? `cli:${index}`,
       title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
       state: normalizeState(raw.state),
-      kind,
+      kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
+      source: 'cli',
       sessionId,
-      terminalId: str(raw.terminalId),
+      terminalId: null,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
-      worktreeId
+      worktreeId,
+      isBotChat: isFolderKey(worktreeId)
     })
   })
   return rows
+}
+
+/**
+ * `agents.list` host call for one workspace → rows. These are terminal agents, so they carry a
+ * terminal id, which `terminal.focus` needs.
+ */
+export function parseHostAgents(
+  workspaceId: string,
+  result: unknown,
+  botByWorktree: Map<string, string>
+): WorkerRow[] {
+  const list = isObject(result) && Array.isArray(result.agents) ? result.agents : []
+  const rows: WorkerRow[] = []
+  list.forEach((raw, index) => {
+    if (!isObject(raw)) return
+    const terminalId = str(raw.terminalId)
+    const sessionId = str(raw.sessionId)
+    rows.push({
+      key: sessionId ?? terminalId ?? `host:${workspaceId}:${index}`,
+      title: str(raw.title) ?? '（無標題）',
+      state: normalizeState(raw.state),
+      kind: 'terminal',
+      source: 'host',
+      sessionId,
+      terminalId,
+      botName: botByWorktree.get(workspaceId) ?? null,
+      worktreeId: workspaceId,
+      isBotChat: isFolderKey(workspaceId)
+    })
+  })
+  return rows
+}
+
+/** `workspace.list` (includeStatus) → ids of workspaces that currently show agent work. */
+export function busyWorkspaceIds(result: unknown): string[] {
+  const list = isObject(result) && Array.isArray(result.workspaces) ? result.workspaces : []
+  const ids: string[] = []
+  for (const raw of list) {
+    if (!isObject(raw)) continue
+    const id = str(raw.id)
+    const status = isObject(raw.status) ? raw.status : {}
+    if (id && (status.state === 'working' || status.state === 'permission')) ids.push(id)
+  }
+  return ids
 }
 
 /** `orca worktree ps --json` → worktreeId → bot name, for worktrees that have a bot. */
@@ -122,9 +171,9 @@ export function mailStatus(raw: unknown): MailStatus | null {
 }
 
 /**
- * `orca bot item list --bot <name> --status … --json` → result.items. The item field names are
- * not confirmed on a live machine yet (no sample existed), so title and time are read from the
- * names Orca uses elsewhere, and a missing title becomes 「（無內容）」.
+ * `orca bot item list --bot <name> --json` → result.items. The item field names are not
+ * confirmed on a live machine (no sample existed), so title, time and session id are read from
+ * the names Orca uses elsewhere. A missing title becomes 「（無內容）」.
  */
 export function parseItems(result: unknown, botName: string): MailItem[] {
   const list = isObject(result) && Array.isArray(result.items) ? result.items : []
@@ -140,7 +189,8 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
       botName,
       text,
       status,
-      updatedAt: typeof updated === 'number' ? updated : 0
+      updatedAt: typeof updated === 'number' ? updated : 0,
+      sessionId: str(raw.sessionId) ?? str(raw.orcaSessionId) ?? str(raw.chatId)
     })
   })
   return items
@@ -168,8 +218,8 @@ export interface GroupRecord {
 }
 
 /**
- * `bot_groups` rows → group records. The name comes from `record.name` (the workspace display
- * name can be stale). A row whose JSON does not parse is skipped, not guessed.
+ * `bot_groups` rows → group records. The name comes from `record.name`; the workspace display
+ * name is never read, because it can be stale. A row whose JSON does not parse is skipped.
  */
 export function parseGroupRows(rows: { id: string; record: string }[]): GroupRecord[] {
   const groups: GroupRecord[] = []

@@ -3,28 +3,31 @@
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
-/** One worker (agent) row as the panel draws it. */
+/** One agent row. `isBotChat` rows belong to a bot's own folder chat: they are not workers. */
 export interface WorkerRow {
-  /** Stable key: the agent's Orca session id, or a synthetic key when it has none. */
+  /** Stable key: the Orca session id or terminal id, or a synthetic key when neither exists. */
   key: string
   title: string
   state: AgentState
-  /** `chat` (Home Chat style) or `terminal`; this decides how a click is routed. */
   kind: 'chat' | 'terminal' | 'other'
-  /** Orca session id (`orca_session_id:…`) when Orca reports one. */
+  /** `cli` rows come from `orca agent list`; `host` rows come from the `agents.list` host call. */
+  source: 'cli' | 'host'
   sessionId: string | null
-  /** Terminal id, only when an agent row names one. Not seen on the first live machine. */
   terminalId: string | null
   /** Name of the bot the worktree sits under, or null when Orca does not say. */
   botName: string | null
   worktreeId: string | null
+  isBotChat: boolean
 }
 
 export interface BotCard {
   id: string
   name: string
-  /** `data:image/png;base64,…` for an uploaded avatar; null means draw the placeholder. */
-  avatar: string | null
+  /**
+   * `<botId>:<avatarRevision>` for an uploaded picture. The picture itself is fetched
+   * separately with `captain.avatar`, so snapshots stay small. Null draws the placeholder.
+   */
+  avatarKey: string | null
   /** False when the bot is in a group record but missing from `bot list` (not reachable). */
   reachable: boolean
   workers: WorkerRow[]
@@ -47,6 +50,8 @@ export interface MailItem {
   text: string
   status: MailStatus
   updatedAt: number
+  /** Session id when the source names one; used to avoid listing the same thing twice. */
+  sessionId: string | null
 }
 
 export interface Snapshot {
@@ -54,7 +59,7 @@ export interface Snapshot {
   /** Workers whose worktree has no bot. Shown as 「未標示 Bot」; never guessed. */
   unassigned: WorkerRow[]
   mail: MailItem[]
-  /** The 「等你 N」 count: items that need a reply. */
+  /** The 「等你 N」 count: distinct needs-you entries (items plus blocked or waiting agents). */
   waiting: number
   /** True when the group list comes from the last good read, not from this read. */
   groupsStale: boolean
@@ -66,7 +71,13 @@ export interface Snapshot {
 export type OpenTarget =
   | { kind: 'bot'; botName: string }
   | { kind: 'group'; folderWorkspaceId: string | null; name: string }
-  | { kind: 'worker'; sessionId: string | null; terminalId: string | null; botName: string | null }
+  | {
+      kind: 'worker'
+      sessionId: string | null
+      terminalId: string | null
+      worktreeId: string | null
+      botName: string | null
+    }
 
 export interface OpenResult {
   ok: boolean

@@ -16,21 +16,45 @@ import {
   set,
   Stack,
   Text,
+  update,
   type PanelContext
 } from 'orca'
 import type { BotCard, GroupCard, MailItem, MailStatus, OpenTarget, Snapshot, WorkerRow } from './model'
 
-type Filter = MailStatus
-
 const snapshot = atom<Snapshot | null>(null)
-const filter = atom<Filter>('needs-you')
+const filter = atom<MailStatus>('needs-you')
 const feedback = atom<string | null>(null)
+/** avatarKey → data URL (or null when the picture cannot be shown). Fetched once per key. */
+const avatars = atom<Record<string, string | null>>({})
 
 async function refreshSnapshot(): Promise<void> {
   try {
-    set(snapshot, await plugin.request('captain.snapshot'))
+    const data = await plugin.request('captain.snapshot')
+    set(snapshot, data)
+    await loadAvatars(data)
   } catch (error) {
     set(feedback, error instanceof Error ? error.message : '讀取失敗')
+  }
+}
+
+/** Asks for pictures the panel does not have yet; each one is its own small request. */
+async function loadAvatars(data: Snapshot): Promise<void> {
+  const known = read(avatars)
+  const wanted: { key: string; botId: string }[] = []
+  for (const group of data.groups) {
+    for (const member of group.members) {
+      if (member.avatarKey && !(member.avatarKey in known)) {
+        wanted.push({ key: member.avatarKey, botId: member.id })
+      }
+    }
+  }
+  for (const { key, botId } of wanted) {
+    try {
+      const res = await plugin.request('captain.avatar', { botId })
+      update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
+    } catch {
+      update(avatars, (m) => ({ ...m, [key]: null }))
+    }
   }
 }
 
@@ -67,6 +91,7 @@ function WorkerLine({ worker }: { worker: WorkerRow }) {
             kind: 'worker',
             sessionId: worker.sessionId,
             terminalId: worker.terminalId,
+            worktreeId: worker.worktreeId,
             botName: worker.botName
           })
         }
@@ -77,12 +102,12 @@ function WorkerLine({ worker }: { worker: WorkerRow }) {
   )
 }
 
-function MemberLine({ bot }: { bot: BotCard }) {
+function MemberLine({ bot, picture }: { bot: BotCard; picture: string | null }) {
   return (
     <Stack gap="xs">
       <Row gap="xs" align="center">
-        {bot.avatar ? (
-          <Image src={bot.avatar} alt={bot.name} size="xs" rounded />
+        {picture ? (
+          <Image src={picture} alt={bot.name} size="xs" rounded />
         ) : (
           <Badge tone="neutral">{bot.name.slice(0, 1)}</Badge>
         )}
@@ -104,7 +129,7 @@ function MemberLine({ bot }: { bot: BotCard }) {
   )
 }
 
-function GroupBlock({ group }: { group: GroupCard }) {
+function GroupBlock({ group, pictures }: { group: GroupCard; pictures: Record<string, string | null> }) {
   return (
     <Stack gap="xs">
       <Button
@@ -119,7 +144,11 @@ function GroupBlock({ group }: { group: GroupCard }) {
       </Button>
       <Stack gap="sm">
         {group.members.map((bot) => (
-          <MemberLine key={bot.id} bot={bot} />
+          <MemberLine
+            key={bot.id}
+            bot={bot}
+            picture={bot.avatarKey ? (pictures[bot.avatarKey] ?? null) : null}
+          />
         ))}
       </Stack>
     </Stack>
@@ -140,6 +169,7 @@ export default function Panel() {
   const data = read(snapshot)
   const current = read(filter)
   const note = read(feedback)
+  const pictures = read(avatars)
 
   if (!data) {
     return (
@@ -168,7 +198,7 @@ export default function Panel() {
         {data.groups.length === 0 ? (
           <EmptyState title="沒有部門" description="查不到群組資料，或還沒有群組。" />
         ) : (
-          data.groups.map((group) => <GroupBlock key={group.id} group={group} />)
+          data.groups.map((group) => <GroupBlock key={group.id} group={group} pictures={pictures} />)
         )}
         {data.unassigned.length > 0 ? (
           <Stack gap="xs">
@@ -191,7 +221,7 @@ export default function Panel() {
           >
             等我回覆
           </Button>
-          <Badge tone="danger">{waiting}</Badge>
+          {waiting > 0 ? <Badge tone="danger">{waiting}</Badge> : null}
           <Button
             size="sm"
             variant={current === 'in-progress' ? 'solid' : 'ghost'}

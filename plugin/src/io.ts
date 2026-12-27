@@ -1,4 +1,4 @@
-// Worker-side I/O: the `orca` CLI (capped), the read-only group database, and bot avatars.
+// Worker-side I/O: the `orca` CLI (capped), the read-only group database, and bot pictures.
 // Nothing here writes to Orca's data. No network.
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -26,7 +26,7 @@ function release(): void {
   else running--
 }
 
-/** Runs `orca <args>` and returns its JSON envelope. Never throws: a failure is an envelope. */
+/** Runs `orca <args> --json` and returns its JSON envelope. Never throws. */
 export async function runOrca(args: string[], timeoutMs = 20000): Promise<Envelope> {
   await acquire()
   try {
@@ -61,16 +61,32 @@ interface SqliteDatabase {
   prepare(sql: string): SqliteStatement
   close(): void
 }
-type SqliteConstructor = new (path: string, options: { readOnly: boolean }) => SqliteDatabase
 
 export type GroupRead =
-  | { ok: true; rows: { id: string; record: string }[] }
+  | { ok: true; rows: { id: string; record: string }[]; driver: 'bun:sqlite' | 'node:sqlite' }
   | { ok: false; reason: string }
 
+/** Opens the database read-only with whichever SQLite the worker runtime has. */
+async function openReadOnly(dbPath: string): Promise<{ db: SqliteDatabase; driver: 'bun:sqlite' | 'node:sqlite' }> {
+  if ('bun' in process.versions) {
+    // Bun's documented option is `readonly: true`; its node:sqlite support is not confirmed.
+    const bunName = 'bun:sqlite'
+    const bun = (await import(bunName)) as {
+      Database: new (path: string, options: { readonly: boolean }) => SqliteDatabase
+    }
+    return { db: new bun.Database(dbPath, { readonly: true }), driver: 'bun:sqlite' }
+  }
+  const nodeName = 'node:sqlite'
+  const node = (await import(nodeName)) as {
+    DatabaseSync: new (path: string, options: { readOnly: boolean }) => SqliteDatabase
+  }
+  return { db: new node.DatabaseSync(dbPath, { readOnly: true }), driver: 'node:sqlite' }
+}
+
 /**
- * Reads `bot_groups` from Orca's own database, read-only. The database is opened with
- * `readOnly: true`; the file is never copied, written or locked by this code. Failures return a
- * reason, never a thrown error, so the panel can fall back to the last good list.
+ * Reads `bot_groups` from Orca's own database, read-only. The file is never copied, written or
+ * locked by this code. Failures return a reason, never a thrown error, so the panel can fall back
+ * to the last good list.
  */
 export async function readGroupRows(): Promise<GroupRead> {
   const appData = process.env.APPDATA
@@ -80,22 +96,18 @@ export async function readGroupRows(): Promise<GroupRead> {
   const dbPath = join(appData, 'orca', 'orchestration.db')
   if (!existsSync(dbPath)) return { ok: false, reason: '找不到 Orca 的群組資料' }
   try {
-    // A variable specifier keeps the type checker away from node:sqlite (experimental here).
-    const sqliteModule = 'node:sqlite'
-    const sqlite = (await import(sqliteModule)) as { DatabaseSync: SqliteConstructor }
-    const db = new sqlite.DatabaseSync(dbPath, { readOnly: true })
+    const { db, driver } = await openReadOnly(dbPath)
     try {
-      const rows = db.prepare('select id, record from bot_groups').all()
-      return { ok: true, rows }
+      return { ok: true, rows: db.prepare('select id, record from bot_groups').all(), driver }
     } finally {
       db.close()
     }
   } catch {
-    return { ok: false, reason: '群組資料暫時讀不到（Orca 可能正在使用）' }
+    return { ok: false, reason: '群組資料暫時讀不到（Orca 可能正在使用，或此執行環境沒有 SQLite）' }
   }
 }
 
-// ---- bot folders and avatars --------------------------------------------------------------------
+// ---- bot folders and pictures -------------------------------------------------------------------
 export interface BotFolder {
   id: string
   dir: string
@@ -104,9 +116,15 @@ export interface BotFolder {
 }
 
 const MAX_BOT_JSON = 64 * 1024
-const MAX_AVATAR = 256 * 1024
+/** Orca accepts pictures up to 2 MB; this is the same ceiling. */
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024
+/**
+ * A plugin request answer may be 1 MiB of JSON. A base64 data URL is about 4/3 of the file, so
+ * a picture above this many characters cannot be sent and is left out (a notice says so).
+ */
+export const MAX_AVATAR_DATA_URL_CHARS = 1024 * 1024 - 4096
 
-// Scans each folder under ~/.orca/bots for its bot.json; reads only the fields the panel needs.
+/** Scans each folder under ~/.orca/bots for its bot.json; reads only the fields the panel needs. */
 export function scanBotFolders(): BotFolder[] {
   const root = join(homedir(), '.orca', 'bots')
   if (!existsSync(root)) return []
@@ -132,17 +150,31 @@ export function scanBotFolders(): BotFolder[] {
   return folders
 }
 
-/**
- * Reads an uploaded avatar (`upload:` with `avatar.png`) as a data URL. Mascot avatars
- * (`mascot:<id>`) need Orca's built-in art, which no API exposes, so they return null.
- */
-export function readAvatarDataUrl(folder: BotFolder): string | null {
+/** `<botId>:<avatarRevision>` for an uploaded picture; null for a mascot or no picture. */
+export function avatarKeyOf(folder: BotFolder): string | null {
   if (!folder.avatar.startsWith('upload:')) return null
+  return `${folder.id}:${folder.avatarRevision}`
+}
+
+export type AvatarRead =
+  | { ok: true; dataUrl: string }
+  | { ok: false; reason: 'mascot' | 'missing' | 'too-large' }
+
+/**
+ * Reads an uploaded picture (`upload:` with `avatar.png`) as a data URL. Mascot pictures need
+ * Orca's built-in art, which no API exposes (see docs/prototype-findings.md), so they return
+ * `mascot`.
+ */
+export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
+  if (!folder.avatar.startsWith('upload:')) return { ok: false, reason: 'mascot' }
   const file = join(folder.dir, 'avatar.png')
   try {
-    if (!existsSync(file) || statSync(file).size > MAX_AVATAR) return null
-    return `data:image/png;base64,${readFileSync(file).toString('base64')}`
+    if (!existsSync(file)) return { ok: false, reason: 'missing' }
+    if (statSync(file).size > MAX_AVATAR_BYTES) return { ok: false, reason: 'too-large' }
+    const dataUrl = `data:image/png;base64,${readFileSync(file).toString('base64')}`
+    if (dataUrl.length > MAX_AVATAR_DATA_URL_CHARS) return { ok: false, reason: 'too-large' }
+    return { ok: true, dataUrl }
   } catch {
-    return null
+    return { ok: false, reason: 'missing' }
   }
 }

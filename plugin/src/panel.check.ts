@@ -4,6 +4,9 @@ import { fixtureSnapshot } from './fixture'
 
 export default defineCheck({
   demo: {
-    requests: { 'captain.snapshot': () => fixtureSnapshot() }
+    requests: { 'captain.snapshot': () => fixtureSnapshot(1) }
+  },
+  quiet: {
+    requests: { 'captain.snapshot': () => fixtureSnapshot(0) }
   }
 })

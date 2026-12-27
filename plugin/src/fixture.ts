@@ -1,18 +1,18 @@
 // Invented data for panel tests and `orca plugin check`. No real names, ids or paths.
 import type { Snapshot } from './model'
 
-export function fixtureSnapshot(): Snapshot {
+export function fixtureSnapshot(waiting = 1): Snapshot {
   return {
     groups: [
       {
         id: 'g-demo',
         name: 'Demo Group',
-        folderWorkspaceId: 'ws-demo',
+        folderWorkspaceId: 'fw-demo',
         members: [
           {
             id: 'b-alpha',
             name: 'bot-alpha',
-            avatar: null,
+            avatarKey: 'b-alpha:1',
             reachable: true,
             workers: [
               {
@@ -20,23 +20,25 @@ export function fixtureSnapshot(): Snapshot {
                 title: 'Fix login',
                 state: 'waiting',
                 kind: 'chat',
+                source: 'cli',
                 sessionId: 'orca_session_id:demo-1',
                 terminalId: null,
                 botName: 'bot-alpha',
-                worktreeId: 'wt-demo-1'
+                worktreeId: 'wt-demo-1',
+                isBotChat: false
               }
             ]
           },
-          { id: 'b-missing', name: '（不在 Bot 清單的成員）', avatar: null, reachable: false, workers: [] }
+          { id: 'b-missing', name: '（不在 Bot 清單的成員）', avatarKey: null, reachable: false, workers: [] }
         ]
       }
     ],
     unassigned: [],
     mail: [
-      { key: 'm1', botName: 'bot-alpha', text: 'Pick a version', status: 'needs-you', updatedAt: 2 },
-      { key: 'm2', botName: 'bot-alpha', text: 'Draft review', status: 'in-progress', updatedAt: 1 }
+      { key: 'm1', botName: 'bot-alpha', text: 'Pick a version', status: 'needs-you', updatedAt: 2, sessionId: null },
+      { key: 'm2', botName: 'bot-alpha', text: 'Draft review', status: 'in-progress', updatedAt: 1, sessionId: null }
     ],
-    waiting: 1,
+    waiting,
     groupsStale: false,
     notice: null,
     generatedAt: 0

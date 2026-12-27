@@ -1,52 +1,68 @@
-// CaptainRoom worker: keeps the snapshot, updates the status-bar count, and runs clicks.
-// Cost rules (the PC is busy): refresh on events with a debounce and a minimum gap; otherwise
-// refresh slowly. When the panel has not asked for a while, refresh only the 「等你 N」 count.
+// CaptainRoom worker. Three refresh tiers, chosen to keep the process count low:
+//  - Panel closed: a slow CLI pass (items and agent list about once an hour) feeds 「等你 N」.
+//    Events are ignored. No host API calls.
+//  - Panel open: the same CLI pass about every 30 min; agent events trigger a host-API read
+//    (`workspace.list` + `agents.list`), which starts no process.
+//  - The tick runs every minute, but does nothing unless a pass is due.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { buildSnapshot, type SnapshotInput } from './snapshot'
-import { botChatOpenArgs, planOpen } from './route'
+import { avatarKeyOf, readAvatarDataUrl, readGroupRows, runOrca, scanBotFolders, type BotFolder } from './io'
 import {
+  busyWorkspaceIds,
+  homeChatId,
   parseAgents,
   parseBotChats,
   parseBotList,
   parseGroupRows,
+  parseHostAgents,
   parseItems,
   parseWorktreeBots,
-  homeChatId,
   type BotInfo,
   type GroupRecord
 } from './parse'
-import { readAvatarDataUrl, readGroupRows, runOrca, scanBotFolders } from './io'
+import { botChatOpenArgs, planOpen } from './route'
+import { buildSnapshot } from './snapshot'
 import type { MailItem, OpenResult, OpenTarget, Snapshot, WorkerRow } from './model'
 
-const EVENT_DEBOUNCE_MS = 3_000
-const MIN_FULL_GAP_MS = 30_000
-const VISIBLE_FULL_MS = 120_000 // full refresh while the panel is in use
-const HIDDEN_ITEMS_MS = 900_000 // count-only refresh while it is not
-const PANEL_IDLE_MS = 300_000 // no snapshot request for this long = panel closed
-const TICK_MS = 30_000
+const MINUTE = 60_000
+const PANEL_IDLE_MS = 5 * MINUTE
+const OPEN_CLI_MS = 30 * MINUTE
+const CLOSED_CLI_MS = 60 * MINUTE
+const STRUCTURE_MS = 60 * MINUTE
+const TICK_MS = MINUTE
+const EVENT_DEBOUNCE_MS = 5_000
+const EVENT_MIN_GAP_MS = 60_000
+const HOST_MAX_WORKSPACES = 8
 const STATUS_ITEM = 'waiting'
+const COMMAND_OPEN = 'captain-room.open'
+const PLUGIN_KEY = 'local.captain-room'
 const GROUP_CACHE_KEY = 'groups.cache'
+
+const EMPTY_SNAPSHOT = (now: number): Snapshot =>
+  buildSnapshot({ bots: [], avatarKeys: new Map(), groups: null, cachedGroups: null, agents: [], items: [], notices: ['尚未讀到資料'], now })
 
 export default function activate(orca: OrcaWorkerApi): void {
   // ---- state -------------------------------------------------------------------------------
   let snapshot: Snapshot | null = null
   let bots: BotInfo[] = []
-  let workers: WorkerRow[] = []
   let botByWorktree = new Map<string, string>()
-  let groupsFromRead: GroupRecord[] | null = null
+  let folders: BotFolder[] = []
+  let cliAgents: WorkerRow[] = []
+  let hostAgents: WorkerRow[] = []
+  let items: MailItem[] = []
+  let groupsRead: GroupRecord[] | null = null
   let cachedGroups: GroupRecord[] | null = null
-  let avatars = new Map<string, string>()
   let notices: string[] = []
+  const stamps = { structure: 0, agents: 0, items: 0 }
   let lastPanelSeen = 0
-  let lastFullAt = 0
-  let lastItemsAt = 0
-  let debounce: ReturnType<typeof setTimeout> | null = null
-  let inFlight: Promise<void> | null = null
-  let again = false
+  let lastHostAt = 0
+  let eventTimer: ReturnType<typeof setTimeout> | null = null
+  let busy: Promise<void> | null = null
+  let queued = false
+  const avatarCache = new Map<string, string | null>()
 
-  const panelVisible = (now: number): boolean => now - lastPanelSeen < PANEL_IDLE_MS
+  const isOpen = (now: number): boolean => now - lastPanelSeen < PANEL_IDLE_MS
 
-  // ---- refresh -----------------------------------------------------------------------------
+  // ---- data --------------------------------------------------------------------------------
   async function loadCachedGroups(): Promise<void> {
     if (cachedGroups) return
     const value = await orca.storage.get(GROUP_CACHE_KEY)
@@ -59,133 +75,170 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  async function readStructure(): Promise<void> {
+  /** The CLI pass: runs only the parts that are due. Returns true when the data changed. */
+  async function cliPass(): Promise<boolean> {
+    const now = Date.now()
+    const open = isOpen(now)
+    const cliEvery = open ? OPEN_CLI_MS : CLOSED_CLI_MS
+    const structureDue = now - stamps.structure >= STRUCTURE_MS
+    const agentsDue = now - stamps.agents >= cliEvery
+    const itemsDue = now - stamps.items >= cliEvery
+    if (!structureDue && !agentsDue && !itemsDue) return false
+
     notices = []
-    const botRes = await runOrca(['bot', 'list'])
-    if (botRes.ok) bots = parseBotList(botRes.result)
-    else notices.push('Bot 清單讀取失敗')
-
-    const wt = await runOrca(['worktree', 'ps'])
-    if (wt.ok) botByWorktree = parseWorktreeBots(wt.result)
-    else notices.push('工作區資料讀取失敗')
-
-    const agents = await runOrca(['agent', 'list'])
-    if (agents.ok) workers = parseAgents(agents.result, botByWorktree)
-    else notices.push('worker 清單讀取失敗')
+    if (structureDue || itemsDue || bots.length === 0) {
+      const res = await runOrca(['bot', 'list'])
+      if (res.ok) bots = parseBotList(res.result)
+      else notices.push('Bot 清單讀取失敗')
+    }
+    if (structureDue) {
+      const wt = await runOrca(['worktree', 'ps'])
+      if (wt.ok) botByWorktree = parseWorktreeBots(wt.result)
+      else notices.push('工作區資料讀取失敗')
+      folders = scanBotFolders()
+      stamps.structure = Date.now()
+    }
+    if (agentsDue) {
+      const res = await runOrca(['agent', 'list'])
+      if (res.ok) {
+        cliAgents = parseAgents(res.result, botByWorktree)
+        stamps.agents = Date.now()
+      } else notices.push('worker 清單讀取失敗')
+    }
+    if (itemsDue) {
+      const mail: MailItem[] = []
+      for (const bot of bots) {
+        const res = await runOrca(['bot', 'item', 'list', '--bot', bot.name])
+        if (res.ok) mail.push(...parseItems(res.result, bot.name))
+      }
+      items = mail
+      stamps.items = Date.now()
+    }
 
     const rows = await readGroupRows()
     if (rows.ok) {
-      groupsFromRead = parseGroupRows(rows.rows)
-      cachedGroups = groupsFromRead
-      // Stored as a JSON string: storage values must be plain JSON, and this is a typed record.
-      await orca.storage.set(GROUP_CACHE_KEY, JSON.stringify({ at: Date.now(), groups: groupsFromRead }))
+      groupsRead = parseGroupRows(rows.rows)
+      cachedGroups = groupsRead
+      // Stored as a JSON string: storage values must be plain JSON.
+      await orca.storage.set(GROUP_CACHE_KEY, JSON.stringify({ at: Date.now(), groups: groupsRead }))
     } else {
-      groupsFromRead = null
+      groupsRead = null
       await loadCachedGroups()
+      notices.push(rows.reason)
     }
-
-    avatars = new Map()
-    for (const folder of scanBotFolders()) {
-      const url = readAvatarDataUrl(folder)
-      if (url) avatars.set(folder.id, url)
-    }
+    return true
   }
 
-  async function readMail(): Promise<MailItem[]> {
-    const mail: MailItem[] = []
-    for (const bot of bots) {
-      const res = await runOrca(['bot', 'item', 'list', '--bot', bot.name])
-      if (!res.ok) continue
-      mail.push(...parseItems(res.result, bot.name))
+  /** The host-API pass (panel open, after an agent event). Starts no process. */
+  async function hostPass(): Promise<void> {
+    lastHostAt = Date.now()
+    try {
+      const list = await orca.host.call('workspace.list', { includeStatus: true })
+      const rows: WorkerRow[] = []
+      for (const id of busyWorkspaceIds(list).slice(0, HOST_MAX_WORKSPACES)) {
+        const res = await orca.host.call('agents.list', { workspaceId: id })
+        rows.push(...parseHostAgents(id, res, botByWorktree))
+      }
+      hostAgents = rows
+    } catch (error) {
+      orca.log(`host pass failed: ${error instanceof Error ? error.message : 'unknown'}`)
     }
-    return mail
+    await publish()
   }
 
-  async function refresh(structure: boolean): Promise<void> {
-    const now = Date.now()
-    if (structure) {
-      await readStructure()
-      lastFullAt = now
-    } else if (bots.length === 0) {
-      // Items need the bot list; read it once when there is none yet.
-      const botRes = await runOrca(['bot', 'list'])
-      if (botRes.ok) bots = parseBotList(botRes.result)
+  /** Builds the snapshot and pushes the 「等你 N」 count to the status bar and open panels. */
+  async function publish(): Promise<void> {
+    // Host-API rows only count while the panel is open; they describe that moment.
+    const liveHost = isOpen(Date.now()) ? hostAgents : []
+    const hostSessions = new Set(liveHost.map((h) => h.sessionId).filter((s): s is string => s !== null))
+    const agents = [...liveHost, ...cliAgents.filter((c) => !(c.sessionId && hostSessions.has(c.sessionId)))]
+    const avatarKeys = new Map<string, string>()
+    for (const folder of folders) {
+      const key = avatarKeyOf(folder)
+      if (key) avatarKeys.set(folder.id, key)
     }
-    const mail = await readMail()
-    lastItemsAt = now
-    const input: SnapshotInput = {
+    snapshot = buildSnapshot({
       bots,
-      avatars,
-      groups: groupsFromRead,
+      avatarKeys,
+      groups: groupsRead,
       cachedGroups,
-      workers,
-      mail,
+      agents,
+      items,
       notices,
-      now
-    }
-    snapshot = buildSnapshot(input)
-    const waiting = snapshot.waiting
-    await orca.host.call('statusBar.update', {
-      id: STATUS_ITEM,
-      text: `等你 ${waiting}`,
-      tone: waiting > 0 ? 'accent' : 'neutral'
+      now: Date.now()
     })
+    const waiting = snapshot.waiting
+    try {
+      await orca.host.call('statusBar.update', {
+        id: STATUS_ITEM,
+        text: `等你 ${waiting}`,
+        tone: waiting > 0 ? 'accent' : 'neutral'
+      })
+    } catch {
+      // Desktop only; the panel still shows the count.
+    }
     orca.panels.post('captain.changed', { waiting })
   }
 
-  /** Runs one refresh at a time; a request that arrives meanwhile runs once more afterwards. */
-  function run(structure: boolean): Promise<void> {
-    if (inFlight) {
-      again = again || structure
-      return inFlight
+  /** One CLI pass at a time; a request during a pass runs once more afterwards. */
+  function runCli(): Promise<void> {
+    if (busy) {
+      queued = true
+      return busy
     }
-    inFlight = (async () => {
+    busy = (async () => {
       try {
-        await refresh(structure)
+        const changed = await cliPass()
+        if (changed || !snapshot) await publish()
       } catch (error) {
-        orca.log(`refresh failed: ${error instanceof Error ? error.message : 'unknown'}`)
+        orca.log(`cli pass failed: ${error instanceof Error ? error.message : 'unknown'}`)
       } finally {
-        inFlight = null
-        if (again) {
-          again = false
-          void run(true)
+        busy = null
+        if (queued) {
+          queued = false
+          void runCli()
         }
       }
     })()
-    return inFlight
+    return busy
   }
 
-  /** Event-driven refresh: debounced, and never closer than MIN_FULL_GAP_MS to the last one. */
-  function requestRefresh(): void {
-    if (debounce) return
-    const wait = Math.max(EVENT_DEBOUNCE_MS, MIN_FULL_GAP_MS - (Date.now() - lastFullAt))
-    debounce = setTimeout(() => {
-      debounce = null
-      void run(true)
+  /** Agent events: only while the panel is open; debounced and rate-limited. */
+  function onAgentEvent(): void {
+    if (!isOpen(Date.now()) || eventTimer) return
+    const wait = Math.max(EVENT_DEBOUNCE_MS, EVENT_MIN_GAP_MS - (Date.now() - lastHostAt))
+    eventTimer = setTimeout(() => {
+      eventTimer = null
+      void hostPass()
     }, wait)
   }
 
-  // Slow tick: full refresh while the panel is in use, count-only while it is closed.
-  setInterval(() => {
-    const now = Date.now()
-    if (panelVisible(now)) {
-      if (now - lastFullAt >= VISIBLE_FULL_MS) void run(true)
-    } else if (now - lastItemsAt >= HIDDEN_ITEMS_MS) {
-      void run(false)
-    }
-  }, TICK_MS)
-
-  orca.events.on('agent.status.changed', () => requestRefresh())
-  orca.events.on('workspace.changed', () => requestRefresh())
-  // The first read happens right away so the status bar shows 「等你 N」 before the panel opens.
-  void run(true)
+  // Tick: checks timestamps only; starts a process only when a pass is due.
+  setInterval(() => void runCli(), TICK_MS)
+  orca.events.on('agent.status.changed', onAgentEvent)
+  orca.events.on('workspace.changed', onAgentEvent)
+  void runCli()
 
   // ---- panel requests ----------------------------------------------------------------------
   orca.panels.handle('captain.snapshot', async () => {
+    const wasOpen = isOpen(Date.now())
     lastPanelSeen = Date.now()
-    if (!snapshot) await run(true)
-    else if (Date.now() - lastFullAt >= VISIBLE_FULL_MS) void run(true)
-    return snapshot ?? buildSnapshot({ bots, avatars, groups: null, cachedGroups, workers, mail: [], notices: ['尚未讀到資料'], now: Date.now() })
+    if (!snapshot) await runCli()
+    else void runCli()
+    if (!wasOpen) void hostPass()
+    return snapshot ?? EMPTY_SNAPSHOT(Date.now())
+  })
+
+  /** A bot's picture, sent on its own so each snapshot stays small. */
+  orca.panels.handle('captain.avatar', async ({ botId }: { botId: string }) => {
+    const folder = folders.find((f) => f.id === botId)
+    const key = folder ? avatarKeyOf(folder) : null
+    if (!folder || !key) return { dataUrl: null }
+    if (!avatarCache.has(key)) {
+      const read = readAvatarDataUrl(folder)
+      avatarCache.set(key, read.ok ? read.dataUrl : null)
+    }
+    return { dataUrl: avatarCache.get(key) ?? null }
   })
 
   orca.panels.handle('captain.open', async (target: OpenTarget): Promise<OpenResult> => {
@@ -211,5 +264,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '打開失敗' }
     }
+  })
+
+  // The status bar item runs this command; it opens the panel through the Orca CLI.
+  orca.commands.register(COMMAND_OPEN, async () => {
+    const res = await runOrca(['plugin', 'open', PLUGIN_KEY, '--panel', 'captain-room'])
+    return res.ok ? '已打開船長室' : res.message
   })
 }

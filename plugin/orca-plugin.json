@@ -24,13 +24,20 @@
       { "on": "agent.status.changed" },
       { "on": "workspace.changed" }
     ],
+    "commands": [
+      {
+        "id": "captain-room.open",
+        "title": "船長室：打開面板"
+      }
+    ],
     "statusBarItems": [
       {
         "id": "waiting",
         "text": "等你 0",
         "icon": "bell",
         "tone": "neutral",
-        "tooltip": "船長室：等你回覆的數量"
+        "tooltip": "船長室：等你回覆的數量；按一下打開面板",
+        "command": "captain-room.open"
       }
     ]
   },

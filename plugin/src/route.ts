@@ -1,16 +1,18 @@
 // Click routing: decides what a click does. Pure: the worker runs the plan it returns.
+import { folderWorkspaceKey } from './keys'
 import type { OpenTarget } from './model'
 
 export type Plan =
   /** Bot: the worker first looks up its Home Chat id, then runs `botChatOpenArgs`. */
   | { type: 'bot-home'; botName: string }
-  /** Run `orca <args>` (the worker adds `--json` only for reads). */
+  /** Run `orca <args>`; the worker adds `--json`. */
   | { type: 'cli'; args: string[]; note: string }
+  /** Show a workspace in Orca: `workspace.open`. `workspaceId` is the key it expects. */
   | { type: 'workspace'; workspaceId: string; note: string }
   | { type: 'terminal'; terminalId: string; note: string }
   | { type: 'none'; reason: string }
 
-/** Bot → its Home Chat. The worker looks the chat id up first, then runs the open command. */
+/** Bot → its Home Chat. The worker looks the chat id up first, then runs `botChatOpenArgs`. */
 export function planBot(botName: string): Plan {
   return { type: 'bot-home', botName }
 }
@@ -20,28 +22,28 @@ export function botChatOpenArgs(chatId: string, botName: string): string[] {
   return ['bot', 'chats', 'open', chatId, '--bot', botName, '--focus']
 }
 
-/** Group → its folder workspace. Needs the workspace id from the group record. */
+/**
+ * Group → its folder workspace. `workspace.open` takes the scoped key `folder:<id>`; the bare id
+ * in the group record is rejected by the scoped parser on the Orca side, so the prefix is added.
+ */
 export function planGroup(target: Extract<OpenTarget, { kind: 'group' }>): Plan {
-  if (!target.folderWorkspaceId) return { type: 'none', reason: `「${target.name}」沒有資料夾工作區，無法打開` }
-  return { type: 'workspace', workspaceId: target.folderWorkspaceId, note: '群組工作區' }
+  if (!target.folderWorkspaceId) {
+    return { type: 'none', reason: `「${target.name}」沒有資料夾工作區，無法打開` }
+  }
+  return { type: 'workspace', workspaceId: folderWorkspaceKey(target.folderWorkspaceId), note: '群組工作區' }
 }
 
 /**
- * Worker → its terminal when it has one (terminal.focus). A chat-type worker (every agent on the
- * first live machine) has no terminal id, so it opens through its bot's chat list with the
- * `chat:` prefix. That path is a candidate until a live test confirms it.
+ * Worker → its terminal when the row has one (`terminal.focus`). Otherwise the worktree is shown
+ * (`workspace.open` with the bare worktree id; a `worktree:` prefix would be read as a selector
+ * and break). That lands on the workspace, not on the conversation, and the message says so.
  */
 export function planWorker(target: Extract<OpenTarget, { kind: 'worker' }>): Plan {
   if (target.terminalId) return { type: 'terminal', terminalId: target.terminalId, note: '終端機' }
-  if (target.sessionId && target.botName) {
-    return {
-      type: 'cli',
-      args: ['bot', 'chats', 'open', `chat:${target.sessionId}`, '--bot', target.botName, '--focus'],
-      note: '對話（未實測）'
-    }
+  if (target.worktreeId && !target.worktreeId.startsWith('folder:')) {
+    return { type: 'workspace', workspaceId: target.worktreeId, note: '工作區（這個 worker 沒有終端機 id，無法直接切到對話）' }
   }
-  if (!target.botName) return { type: 'none', reason: '這個 worker 未標示 Bot，無法打開' }
-  return { type: 'none', reason: '查不到這個 worker 的對話 id' }
+  return { type: 'none', reason: '這個 worker 查不到工作區，無法打開' }
 }
 
 export function planOpen(target: OpenTarget): Plan {
