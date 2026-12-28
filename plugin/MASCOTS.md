@@ -22,3 +22,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## 部門徽章
+
+`src/crests/` 的四枚 SVG 徽章為本專案原創，隨外掛離線提供。群組標題、引導與設定共用相同圖形。先比對開發、軟體或 dev，再比對影音、影片或 video，最後比對直播、Vtube 或 live。英文忽略大小寫並比對完整單字，其餘使用通用徽章。徽章只作裝飾。

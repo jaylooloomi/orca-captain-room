@@ -185,10 +185,25 @@ function tasks(parent, rows) {
       'flat task ' + (w.state === 'working' ? '' : 'needs-you')
     )
 }
+function departmentCrest(parent, name) {
+  const kind = /開發|軟體|\bdev\b/i.test(name)
+    ? 'dev'
+    : /影音|影片|\bvideo\b/i.test(name)
+      ? 'video'
+      : /直播|\b(?:vtube|live)\b/i.test(name)
+        ? 'live'
+        : 'general'
+  const badge = el('img', parent, 'crest')
+  badge.dataset.crest = kind
+  badge.alt = ''
+  badge.setAttribute('aria-hidden', 'true')
+  badge.src = './crests/crest-' + kind + '.svg'
+  parent.prepend(badge)
+}
 function card(parent, name, fn) {
   const a = el('article', parent)
   if (fn) btn(a, name, fn, 'flat heading')
-  else label(el('h3', a), name)
+  else if (name) label(el('h3', a), name)
   return a
 }
 function tree(parent) {
@@ -216,6 +231,7 @@ function tree(parent) {
           folderWorkspaceId: g.folderWorkspaceId
         })
       )
+      departmentCrest(a.querySelector('.heading'), g.name)
       for (const b of g.members) {
         person(a, b)
         tasks(a, b.workers)
@@ -670,6 +686,7 @@ function departmentChoices(parent, options, change) {
       const hidden = current.hiddenGroups
       change({ ...current, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
     })
+    departmentCrest(row, g.name)
     const count = el('small', row, '', g.members.length + t(' 人', ' members'))
     row.querySelector('input').before(count)
     const members = el('div', group, 'members')
@@ -759,7 +776,7 @@ function setup() {
     [
       null,
       t('依勾選順序固定，至少選一位', 'Pin in selection order. Choose at least one.'),
-      departmentsTitle,
+      null,
       t('顯示模式', 'Display modes')
     ][step]
   )

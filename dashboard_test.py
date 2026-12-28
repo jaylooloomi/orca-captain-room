@@ -29,7 +29,7 @@ with sync_playwright() as engine:
     page.add_init_script(bridge+"""
     const projects=Array.from({length:6},(_,i)=>"Project "+(i+1))
     const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,worktreeId:null,botName:"bot",title:"測試工作 "+i,projectId:"p"+i%5,project:projects[i%5]}]}))
-    const groups=["創意部","製作部","開發部"].map((name,i)=>({id:"g"+i,name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
+    const groups=["Demo Live","Demo Video","Demo Dev"].map((name,i)=>({id:"g"+i,name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
     const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",workerCount:i===1?3:1,updatedAt:i===6?0:Date.now()-([0,5,120,1440,4320,12000][i]??10)*60000,open:{kind:"bot",botName:bots[i%13].name}}))
     mail[1].itemId="demo"
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
@@ -68,6 +68,7 @@ with sync_playwright() as engine:
         page.get_by_role("button",name=name,exact=True).first.click()
     def shot(name):
         assert page.evaluate("['body','main','header','section','.list','form'].every(s=>{const n=document.querySelector(s);return !n||n.scrollWidth<=n.clientWidth})"),name
+        page.evaluate("()=>Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))")
         page.screenshot(path=out/(name+".png"))
     page.locator(".mates input").nth(2).check()
     page.locator(".mates input").nth(0).check()
@@ -102,6 +103,11 @@ with sync_playwright() as engine:
     page.set_viewport_size(dict(width=700,height=800))
     click("下一步")
     assert page.locator(".departments input").count()==3
+    assert page.locator(".departments .crest").count()==3
+    def check_crests(selector):
+        assert page.locator(selector+" .crest").evaluate_all("""nodes=>nodes.length===3&&
+          nodes.every(n=>n.complete&&n.naturalWidth&&n.alt===''&&n.getAttribute('aria-hidden')==='true')""")
+    check_crests(".departments")
     shot("guide2")
     page.locator(".departments input").first.click()
     for width in [360,700]:
@@ -117,6 +123,27 @@ with sync_playwright() as engine:
     shot("guide3")
     click("進入船長室")
     assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
+    check_crests(".heading")
+    page.evaluate("async()=>{data.groups.push({id:'extra',name:'Demo',members:[],folderWorkspaceId:null});await update()}")
+    page.set_viewport_size(dict(width=700,height=1000))
+    for theme in ["light","dark"]:
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        page.locator(".crest").last.evaluate("n=>n.decode()")
+        assert page.locator(".crest").last.get_attribute("data-crest")=="general"
+        shot("crests-"+theme)
+    page.evaluate("async()=>{data.groups.pop();await update()}")
+    page.set_viewport_size(dict(width=700,height=800))
+    check("徽章優先序與完整單字","""async()=>{
+      for(const [name,expected] of Object.entries({
+        "軟體":"dev","測試開發":"dev","DeV live video":"dev","影片":"video","影音":"video",
+        "VIDEO 直播":"video","直播":"live","vTuBe":"live","LIVE":"live","device":"general",
+        "delivery":"general","Demo":"general","live2":"general","Demo Live":"live"})){
+        data.groups[0].name=name
+        await update()
+        if(document.querySelector('.heading .crest').dataset.crest!==expected)return false
+      }
+      return true
+    }""")
     click("加人到最上面")
     page.locator(".picker button").nth(0).click()
     assert page.locator(".picker button").nth(2).is_disabled()
@@ -200,6 +227,7 @@ with sync_playwright() as engine:
                 hover("."+target,target+"-"+key)
             click("設定")
             check("設定焦點",stable)
+            check_crests(".departments")
             shot(f"settings-{width}-{theme}")
             switches=page.locator(".departments input")
             assert switches.count()==3
@@ -243,6 +271,7 @@ with sync_playwright() as engine:
             page.evaluate("x=>document.documentElement.className=x",theme)
             for i,name in enumerate(["群組模式","全員模式","專案模式"]):
                 click(name)
+                assert page.locator(".crest").count()==(3 if i==0 else 0)
                 shot(f"{width}-{theme}-{i}")
             hover(".projectLink.muted",f"project-{width}-{theme}")
             page.locator(".projectLink.muted").first.click()
