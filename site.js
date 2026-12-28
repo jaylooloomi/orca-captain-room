@@ -1,75 +1,132 @@
-const root = document.documentElement
-const language = document.querySelector('#language')
-const theme = document.querySelector('#theme')
-const modes = [...document.querySelectorAll('.switch button')]
-const shot = document.querySelector('img')
-const narrow = matchMedia('(max-width: 600px)')
-narrow.addEventListener('change', render)
-let english = false
-let dark = matchMedia('(prefers-color-scheme: dark)').matches
-let current = 0
-
-for (const node of document.querySelectorAll('[data-en]')) node.dataset.zh = node.textContent
-function render() {
-  root.lang = english ? 'en' : 'zh-Hant'
-  root.classList.toggle('dark', dark)
-  language.textContent = english ? '繁中' : 'EN'
-  theme.setAttribute('aria-label', english ? theme.dataset.label : '深色模式')
-  theme.setAttribute('aria-pressed', dark)
-  const lang = english ? 'en' : 'zh'
-  for (const node of document.querySelectorAll('[data-en]')) {
-    node.textContent = node.dataset[lang].replace('|', '\n')
-  }
-  modes.forEach((button, i) => button.setAttribute('aria-pressed', current === i))
-  shot.src = (narrow.matches ? 'mobile-' : '') + lang + '-' + current + (dark ? '-dark.png' : '-light.png')
-  shot.parentElement.href = shot.src
-  shot.parentElement.setAttribute('aria-label', (english ? 'View full size · ' : '查看原圖 · ') + modes[current].textContent)
-  shot.alt = modes[current].textContent + (english ? ' · Two items need you' : ' · 兩項等我回覆')
-  document.querySelector('figcaption').textContent = (english ? 'Sample data · ' : '示範資料 · ') + modes[current].textContent
+﻿const page = document.documentElement,
+  $ = (s) => document.querySelector(s)
+const names = {
+  en: 'English',
+  zh: '简体中文',
+  'zh-Hant': '繁體中文',
+  ko: '한국어',
+  ja: '日本語',
+  es: 'Español',
+  fr: 'Français',
+  pt: 'Português',
+  ru: 'Русский',
+  tr: 'Türkçe',
+  de: 'Deutsch',
 }
-language.onclick = () => { english = !english; render() }
-theme.onclick = () => { dark = !dark; render() }
-modes.forEach((button, i) => button.onclick = () => { current = i; render() })
+const picker = $('select')
+for (const [tag, name] of Object.entries(names)) picker.add(new Option(name, tag))
+const videos = { en: '', 'zh-Hant': '' }
+const url = new URL(location.href)
+function read(k) {
+  try {
+    return localStorage.getItem('captain-' + k)
+  } catch {
+    return null
+  }
+}
+function save(k, v) {
+  try {
+    localStorage.setItem('captain-' + k, v)
+  } catch {}
+}
+const preferred = /^zh-(TW|HK|MO|Hant)/i.test(navigator.language)
+  ? 'zh-Hant'
+  : navigator.language.split('-')[0]
+picker.value = [url.searchParams.get('lang'), read('lang'), preferred, 'en'].find((l) =>
+  Object.hasOwn(names, l),
+)
+let light = read('theme') === 'light',
+  copyTimer
+// Wait until a crop approaches the viewport, including on a language change.
+const crops = [...document.querySelectorAll('.features img')]
+const nearby = new IntersectionObserver(
+  (entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      target.src = target.dataset.url
+      nearby.unobserve(target)
+    }
+  },
+  { rootMargin: '140px' },
+)
+
+function render() {
+  const lang = picker.value,
+    theme = light ? 'light' : 'dark',
+    text = translations[lang].split('|')
+  page.lang = lang
+  page.className = theme
+  save('lang', lang)
+  save('theme', theme)
+  $('#theme').setAttribute('aria-pressed', light)
+  document.querySelectorAll('[data-i]').forEach((el) => (el.textContent = text[el.dataset.i]))
+  $('#demo').src = 'demo/index.html?lang=' + lang + '&theme=' + theme
+  crops.forEach((img, i) => {
+    img.dataset.url = 'details/' + lang + '-' + theme + '-' + (i + 1) + '.webp'
+    img.removeAttribute('src')
+    nearby.unobserve(img)
+    nearby.observe(img)
+  })
+  const video = $('video'),
+    source = videos[lang === 'zh' ? 'zh-Hant' : lang]
+  video.hidden = !source
+  if (source) video.src = source
+  else video.removeAttribute('src')
+  $('#copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($('code').textContent)
+      $('#copy').textContent = text[14]
+      clearTimeout(copyTimer)
+      copyTimer = setTimeout(() => ($('#copy').textContent = translations[page.lang].split('|')[13]), 1500)
+    } catch {
+      window.getSelection().selectAllChildren($('code'))
+    }
+  }
+}
+picker.onchange = () => {
+  const y = scrollY
+  url.searchParams.set('lang', picker.value)
+  url.hash = location.hash
+  history.replaceState(null, '', url)
+  render()
+  scrollTo(0, y)
+}
+$('#theme').onclick = () => {
+  light = !light
+  render()
+}
 render()
 
-// Place optional local films beside this script as zh.mp4 and en.mp4.
-function loadFilm() {
-  const lang = english ? 'en' : 'zh'
-  const previous = document.querySelector('video')
-  if (previous) {
-    previous.pause()
-    previous.removeAttribute('src')
-    previous.load()
-    previous.parentElement.remove()
-  }
-  const section = document.createElement('section')
-  section.hidden = true
-  const video = document.createElement('video')
-  video.controls = true
-  video.playsInline = true
-  video.preload = 'auto'
-  video.setAttribute('aria-label', english ? 'CaptainRoom overview' : '船長室介紹')
-  video.oncanplay = () => { section.hidden = false }
-  video.onerror = () => { section.remove() }
-  section.append(video)
-  document.querySelector('.hero').after(section)
-  video.src = lang + '.mp4'
+// Measure the translated blocks with their actual font and wrapping width.
+// The temporary copies never participate in normal flow or accessibility.
+const blocks = [...document.querySelectorAll('.content :is(h2,p,dd)[data-i]')]
+const catalog = Object.entries(translations).map(([lang, words]) => [lang, words.split('|')])
+function fitLanguages() {
+  const widths = blocks.map((el) => el.getBoundingClientRect().width)
+  const probes = blocks.map((el, i) =>
+    catalog.map(([lang, text]) => {
+      const probe = el.cloneNode(false)
+      probe.lang = lang
+      probe.textContent = text[el.dataset.i]
+      probe.style.cssText =
+        'position:fixed;visibility:hidden;top:0;left:0;min-height:0;width:' + widths[i] + 'px'
+      el.after(probe)
+      return probe
+    }),
+  )
+  const heights = probes.map((group) =>
+    Math.ceil(Math.max(...group.map((el) => el.getBoundingClientRect().height))),
+  )
+  probes.flat().forEach((el) => el.remove())
+  blocks.forEach((el, i) => (el.style.minHeight = heights[i] + 'px'))
 }
-loadFilm()
-language.addEventListener('click', loadFilm)
-
-const copy = document.querySelector('#copy')
-const command = document.querySelector('#command')
-copy.onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(command.textContent)
-    copy.textContent = english ? 'Copied' : '已複製'
-  } catch {
-    const range = document.createRange()
-    range.selectNodeContents(command)
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-    copy.textContent = english ? 'Copy manually' : '請手動複製'
-  }
-}
+document.fonts.ready.then(() => {
+  fitLanguages()
+  let width = document.documentElement.clientWidth
+  new ResizeObserver(() => {
+    if (width !== document.documentElement.clientWidth) {
+      width = document.documentElement.clientWidth
+      fitLanguages()
+    }
+  }).observe(document.documentElement)
+})
