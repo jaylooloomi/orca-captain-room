@@ -303,6 +303,7 @@ function warn(message) {
 const stamp = (m) => JSON.stringify([m.key, m.updatedAt])
 let clickNumber = 0
 async function openTarget(target, m) {
+  if (editing) return
   const token = ++clickNumber
   const view = {
     mode,
@@ -543,7 +544,7 @@ function tree(parent) {
     const departments = el('div', columns)
     if (!snap.groups.length) el('p', departments, '', create)
     const groups = ordered(snap.groups, prefs.groupOrder)
-    const visible = groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
+    const visible = editing ? groups : groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
     if (snap.groups.length && !visible.length) {
       const info = el('article', departments)
       el(
@@ -570,6 +571,13 @@ function tree(parent) {
         groups.map((x) => x.id),
         (groupOrder) => save({ ...prefs, groupOrder })
       )
+      if (editing) {
+        const hidden = prefs.hiddenGroups
+        a.classList.toggle('dim', hidden.includes(g.id))
+        const l = choice(a, '', !hidden.includes(g.id), on => save({ ...prefs,
+          hiddenGroups: on ? hidden.filter(id => id !== g.id) : [...hidden, g.id] }))
+        l.querySelector('input').setAttribute('aria-label', g.name)
+      }
       memberList(a, g.members, g.id)
     }
     const side = el('div', columns)
@@ -847,7 +855,7 @@ function inbox() {
   for (const [k, title] of Object.entries(labels)) {
     const rows = mail.filter((m) => m.status === k)
     const count = k === 'needs-you' ? rows.length : rows.reduce((sum, m) => sum + (m.workerCount || 1), 0)
-    if ((k === 'failed' && !count) || (k === 'done' && !prefs.done)) continue
+    if ((k === 'failed' && !count)) continue
     const n = btn(
       nav,
       title,
@@ -859,6 +867,9 @@ function inbox() {
       'flat',
       filter === k
     )
+    if (!editing && k === 'done' && !prefs.done) n.style.visibility = 'hidden'
+    if (editing && k === 'done') mark(n, 'done')
+    else if (editing) n.onclick = null
     if (k === 'needs-you' && snap.countStatus !== 'live') {
       const value = snap.countStatus === 'stale' ? count + t(' 舊', ' old') : '?'
       el('span', n, '', value)
@@ -872,6 +883,7 @@ function inbox() {
       }
     }
   }
+  if (editing) return resetControls(list)
   for (const m of mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
@@ -1032,7 +1044,7 @@ document.addEventListener('keydown', (e) => {
   if (popup && e.key === 'Escape') {
     e.preventDefault()
     closePicker()
-  }
+  } else if (editing && !dragging && e.key === 'Escape') showSettings()
 })
 document.addEventListener('click', (e) => {
   if (popup && !popup.contains(e.target) && !e.target.closest('.plus')) closePicker()
@@ -1074,6 +1086,7 @@ async function resetRoom() {
     }
     prefs = null
     seen = {}
+    editing = false
     draft = defaults()
     step = 1
     mode = 0
@@ -1110,80 +1123,24 @@ function departmentChoices(parent, options, change) {
     }
   }
 }
+let editing = false, mailScroll = 0
 function showSettings() {
-  draft = structuredClone(prefs)
-  step = 0
+  if (!editing) mailScroll = root.querySelector('.list').scrollTop
+  editing = !editing
+  confirming = false
   render()
+  if (!editing) root.querySelector('.list').scrollTop = mailScroll
+  root.querySelector('.settingsButton').focus({ preventScroll: true })
 }
-function setup() {
-  pendingForm = false
-  const f = el('form', root)
-  f.onsubmit = (e) => e.preventDefault()
-  const names = [
-    settings,
-    t('選大副', 'Choose first mates'),
-    departmentsTitle,
-    t('進入船長室', 'Enter CaptainRoom')
-  ]
-  const top = el('div', f, 'top')
-  if (step) el('h2', top, '', step + ' / 3 · ' + names[step])
-  else {
-    top.classList.add('breadcrumb')
-    const back = () => {
-      draft = null
-      confirming = false
-      render()
-      root.querySelector('.settingsButton')?.focus()
-    }
-    const arrow = btn(top, '', back, 'flat back')
-    arrow.dataset.tip = t('返回', 'Back')
-    arrow.setAttribute('aria-label', arrow.dataset.tip)
-    arrow.append(glyph('chevron-left'))
-    btn(top, t('船長室', 'CaptainRoom'), back, 'flat')
-    el('span', top, '', '/').setAttribute('aria-hidden', 'true')
-    el('h2', top, '', settings)
-  }
-  if (!step) {
-    const a = card(f, t('固定在最上面的 Bot', 'Pinned bots')),
-      pins = el('div', a, 'pins')
-    for (const id of prefs.pins) {
-      const b = bots.find((b) => b.id === id)
-      const chip = el('div', pins, 'chip')
-      avatar(chip, b)
-      label(chip, b?.name || t('找不到 Bot', 'Missing bot'))
-      const remove = btn(chip, '', () => toggleBot(id), 'flat')
-      remove.append(glyph('x'))
-      remove.dataset.tip =
-        b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
-      remove.setAttribute('aria-label', remove.dataset.tip)
-    }
-    addButton(pins)
-    const display = card(f, t('工作檢視', 'Work views'))
-    for (const [key, name] of [
-      ['everyone', modes[1]],
-      ['projects', modes[2]]
-    ])
-      choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
-    el('hr', display)
-    el('h4', display, '', t('顯示的部門', 'Visible departments'))
-    el('small', display, 'hint', t('只影響部門群組', 'Only affects Departments'))
+function mark(n, key) {
+  n.classList.add('mark')
+  n.setAttribute('aria-pressed', prefs[key])
+  n.onclick = () => save({ ...prefs, [key]: !prefs[key] })
+}
+function resetControls(f) {
     if (prefs.groupOrder?.length)
-      btn(display, t('恢復部門原本順序', 'Restore original department order'),
+      btn(f, t('恢復部門原本順序', 'Restore original department order'),
         () => save({ ...prefs, groupOrder: [] }), 'flat')
-    departmentChoices(el('div', display), prefs, (next) => save(next))
-    const inbox = card(f, t('信箱', 'Inbox'))
-    const recent = choice(inbox, t('信箱顯示『剛完成』', 'Show “Recent” in the inbox'), prefs.done, (done) =>
-      save({ ...prefs, done })
-    )
-    const hint = el(
-      'small',
-      inbox,
-      'hint',
-      t('列出 24 小時內做完的工作', 'Lists work completed in the last 24 hours')
-    )
-    hint.id = 'recentHint'
-    recent.querySelector('input').setAttribute('aria-describedby', hint.id)
-    el('hr', f)
     const reset = card(f, t('重新設定', 'Reset'))
     el(
       'p',
@@ -1206,8 +1163,19 @@ function setup() {
         confirming = true
         render()
       })
-    return
-  }
+}
+function setup() {
+  pendingForm = false
+  const f = el('form', root)
+  f.onsubmit = (e) => e.preventDefault()
+  const names = [
+    settings,
+    t('選大副', 'Choose first mates'),
+    departmentsTitle,
+    t('進入船長室', 'Enter CaptainRoom')
+  ]
+  const top = el('div', f, 'top')
+  el('h2', top, '', step + ' / 3 · ' + names[step])
   const a = card(
     f,
     [
@@ -1320,31 +1288,52 @@ function render() {
   if (draft) setup()
   else {
     const h = el('header', root)
-    el('small', h, '', t('固定在最上面', 'Pinned bots'))
+    const top = el('div', h, 'top')
+    if (!editing) el('small', top, '', t('固定在最上面', 'Pinned bots'))
+    else {
+      top.classList.add('breadcrumb')
+      const back = showSettings
+    const arrow = btn(top, '', back, 'flat back')
+    arrow.dataset.tip = t('返回', 'Back')
+    arrow.setAttribute('aria-label', arrow.dataset.tip)
+    arrow.append(glyph('chevron-left'))
+    btn(top, t('船長室', 'CaptainRoom'), back, 'flat')
+    el('span', top, '', '/').setAttribute('aria-hidden', 'true')
+    el('h2', top, '', settings)
+  }
     const pins = el('div', h, 'pins')
     if (snap.botsReady && !available(prefs.pins).length) {
       btn(pins, t('找不到大副，重新選擇', 'First mate missing. Choose again'), () => {
-        draft = structuredClone(prefs)
-        step = 0
-        render()
+        showSettings()
       })
     }
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
-      if (b) sortable(person(pins, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
+      if (!b && !editing) continue
+      const chip = el('div', pins, 'chip')
+      if (b) sortable(person(chip, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
+      else label(chip, t('找不到 Bot', 'Missing bot'))
+      if (editing) {
+      const remove = btn(chip, '', () => toggleBot(id), 'flat')
+      remove.append(glyph('x'))
+      remove.dataset.tip =
+        b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
+      remove.setAttribute('aria-label', remove.dataset.tip)
+      }
     }
     addButton(pins)
     if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
       el('small', pins, '', t('部分大副找不到', 'Some first mates are unavailable'))
     const s = btn(pins, '', showSettings, 'iconButton settingsButton')
+    s.classList.toggle('selected', editing)
     s.append(glyph('settings'))
     s.dataset.tip = settings
     s.setAttribute('aria-label', settings)
     s.style.marginLeft = 'auto'
     const nav = el('nav', root)
     modes.forEach((name, i) => {
-      if ([true, prefs.everyone, prefs.projects][i])
-        btn(
+      {
+        const tab = btn(
           nav,
           name,
           () => {
@@ -1355,6 +1344,9 @@ function render() {
           '',
           mode === i
         )
+        if (!editing && ![true, prefs.everyone, prefs.projects][i]) tab.style.visibility = 'hidden'
+        if (editing && i) mark(tab, i === 1 ? 'everyone' : 'projects')
+      }
     })
     tree(el('section', root))
     splitter()

@@ -217,6 +217,25 @@ with sync_playwright() as engine:
     click("進入船長室")
     assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
     check_crests(".heading")
+    from PIL import Image
+    geometry = '''()=>[...document.querySelectorAll('.pins button[data-order],nav button,section article,.split')].flatMap(n=>{
+      const {x,y,width,height}=n.getBoundingClientRect()
+      return [x,y,width,height]
+    })'''
+    for width in [320,700,1200]:
+        page.set_viewport_size(dict(width=width,height=800))
+        before=page.evaluate(geometry)
+        shot(f"before-{width}")
+        click("設定")
+        after=page.evaluate(geometry)
+        assert len(before)==len(after) and max(abs(a-b) for a,b in zip(before,after))<=1,(before,after)
+        shot(f"after-{width}")
+        pair=Image.new("RGB",(2*width,800))
+        for i,name in enumerate(["before","after"]):
+            pair.paste(Image.open(out/f"{name}-{width}.png"),(i*width,0))
+        pair.save(out/f"pair-{width}.png")
+        page.keyboard.press("Escape")
+        assert page.locator(".settingsButton").evaluate("n=>document.activeElement===n")
     agents=page.locator(".row .agent")
     assert agents.nth(1).get_attribute("aria-label")=="3 位 worker：Codex 2、Claude 1"
     assert agents.nth(1).locator(".workerCount").all_text_contents()==["x2","x1"]
@@ -264,9 +283,9 @@ with sync_playwright() as engine:
         assert tools.first.evaluate("n=>document.activeElement===n")
         shot("icons-focus-"+theme)
         tools.last.press("Enter")
-        crumb=page.locator(".top")
+        crumb=page.locator(".breadcrumb")
         assert crumb.text_content().strip()=="船長室/設定",repr(crumb.text_content())
-        assert crumb.bounding_box()["height"]==37
+        assert crumb.bounding_box()["height"]==28
         assert crumb.locator("svg[data-icon=chevron-left]").count()==1
         shot("icons-settings-"+theme)
         crumb.get_by_role("button",name="船長室" if theme=="dark" else "返回").press("Enter")
@@ -451,26 +470,20 @@ with sync_playwright() as engine:
             click("設定")
             assert page.locator(".top button svg").count()==1
             assert page.locator(".chip button svg").count()>0
-            check("設定焦點",stable)
-            check_crests(".departments")
-            assert page.locator("form article h3").all_text_contents()==["固定在最上面的 Bot","工作檢視","信箱","重新設定"]
-            assert page.locator("form article hr + h4").inner_text()=="顯示的部門"
-            assert page.locator("form").bounding_box()["width"]==width
-            recent=page.get_by_role("switch",name="信箱顯示『剛完成』")
-            assert recent.get_attribute("aria-describedby")=="recentHint"
-            assert page.locator("#recentHint").inner_text()=="列出 24 小時內做完的工作"
-            assert page.locator("form").evaluate("n=>n.scrollWidth<=n.clientWidth")
+            check("設定焦點","async()=>{await update();return document.activeElement.matches('button')}")
+            click("部門群組")
+            assert page.locator(".mark").count()==3
             for panel in [320,459,460,619,620,960,1200,width]:
                 page.set_viewport_size(dict(width=panel,height=800))
                 shot(f"settings-{panel}-{theme}")
 
-            recent.scroll_into_view_if_needed()
+            page.locator("footer .mark").scroll_into_view_if_needed()
             shot(f"settings-inbox-{width}-{theme}")
-            switches=page.locator(".departments input")
+            switches=page.locator(".grouped input")
             assert switches.count()==3
             switches.first.click()
             assert page.evaluate("db.preferences.hiddenGroups.join()==='g0'")
-            hover(".departments .choice","switch-"+key)
+            hover(".grouped .choice","switch-"+key)
             shot(f"partial-{width}-{theme}")
             for index in range(2):
                 switches.nth(index).screenshot(path=out/f"switch-{index}-{key}.png")
@@ -481,7 +494,7 @@ with sync_playwright() as engine:
             shot("zoom-"+key)
             switches.evaluate_all("ns=>ns.forEach(n=>n.style.zoom='')")
             page.set_viewport_size(dict(width=width,height=520))
-            scroll_shots("form","settings-"+key)
+            scroll_shots("section","settings-"+key)
             page.set_viewport_size(dict(width=width,height=800))
             switches.nth(1).click()
             switches.nth(2).click()
@@ -585,7 +598,7 @@ with sync_playwright() as engine:
     headings.first.drag_to(headings.nth(1))
     assert page.evaluate("db.preferences.groupOrder[0]") == "g1"
     click("設定")
-    assert "Demo Video" in page.locator(".department").first.inner_text()
+    assert "Demo Video" in page.locator(".grouped article").first.inner_text()
     click("返回")
     people=page.locator(".person")
     people.first.drag_to(people.nth(4))
@@ -749,20 +762,20 @@ with sync_playwright() as engine:
           window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
           await setAvatar('mascot:B1')
         }""")
-        page.locator("form input").first.focus()
-        page.evaluate("document.querySelector('form').scrollTop=36")
+        page.locator("section input").first.focus()
+        page.evaluate("document.querySelector('section').scrollTop=36")
         shot("avatar-before-"+key)
         assert page.evaluate("""async()=>{
-          const focused=document.activeElement, form=document.querySelector('form')
+          const focused=document.activeElement, form=document.querySelector('section')
           await setAvatar('demo-a')
-          return shows('B1')&&form.scrollTop===36&&focused===document.activeElement
+          return shows('B1')&&document.querySelector("section").scrollTop===36&&document.activeElement.matches("section input")
         }""")
         page.evaluate("deliver({dataUrl:icons.D1})")
         page.wait_for_function("shows('D1')")
         shot("avatar-upload-"+key)
         page.evaluate("async()=>{data.bots[1].name='Demo '+innerWidth;await update()}")
         assert page.locator(".chip").first.inner_text().startswith("Demo "+str(width))
-        assert page.evaluate("document.activeElement===document.querySelector('form input')&&document.querySelector('form').scrollTop===36")
+        assert page.evaluate("document.activeElement===document.querySelector('section input')&&document.querySelector('section').scrollTop===36")
         click("加人到最上面")
         page.locator(".picker button").nth(1).focus()
         page.evaluate("""async()=>{
@@ -793,12 +806,12 @@ with sync_playwright() as engine:
         click("設定")
     page.set_viewport_size(dict(width=320,height=680))
     page.evaluate("window.failSave=true")
-    page.locator(".departments input").last.click()
-    assert page.locator(".departments input").last.is_checked()
-    page.get_by_role("switch",name="信箱顯示『剛完成』").click()
-    assert not page.get_by_role("switch",name="信箱顯示『剛完成』").is_checked()
+    page.locator(".grouped input").last.click()
+    assert page.locator(".grouped input").last.is_checked()
+    page.locator("footer .mark").click()
+    assert page.locator("footer .mark").get_attribute("aria-pressed")=="false"
     page.evaluate("window.failSave=false")
-    page.locator(".departments input").first.click()
+    page.locator(".grouped input").first.click()
     click("返回")
     check("改名與新部門","""async()=>{
       data.groups[0].name='Renamed'
@@ -808,7 +821,7 @@ with sync_playwright() as engine:
     }""")
     page.evaluate("async()=>{data.groups=[];await update()}")
     click("設定")
-    page.locator('input[role=switch]').first.click()
+    page.locator(".mark").first.click()
     assert page.evaluate("db.preferences.hiddenGroups.join()==='g0'")
     page.evaluate("window.failSave=false;window.failDelete='preferences'")
     click("重新設定船長室")
