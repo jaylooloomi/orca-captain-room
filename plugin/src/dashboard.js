@@ -255,12 +255,36 @@ function sortable(node, scope, id, ids, commit) {
       target
     const line = el('div', document.body, 'dropLine')
     line.hidden = true
+    const area = node.closest('header,section')
+    let pointer, frame
+    function scrollEdge() {
+      frame = null
+      if (!pointer || !area) return
+      const { clientX: x, clientY: y } = pointer
+      const box = area.getBoundingClientRect()
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return
+      const step = y < box.top + 24 ? -6 : y > box.bottom - 24 ? 6 : 0
+      if (!step) return
+      const before = area.scrollTop
+      area.scrollTop += step
+      if (before !== area.scrollTop) {
+        place(pointer)
+        frame = requestAnimationFrame(scrollEdge)
+      }
+    }
+    const onScroll = () => { if (pointer) place(pointer) }
+    document.addEventListener('scroll', onScroll, true)
     node.onpointermove = (event) => {
       if (event.pointerId !== e.pointerId) return
       if (!moved && Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 5) return
       moved = true
       hideTip()
       node.classList.add('moving')
+      pointer = event
+      place(event)
+      if (frame == null) frame = requestAnimationFrame(scrollEdge)
+    }
+    function place(event) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       const list = peers()
       target =
@@ -281,6 +305,9 @@ function sortable(node, scope, id, ids, commit) {
       })
     }
     dragging = (event) => {
+      if (moved && event?.type === 'pointerup') place(event)
+      document.removeEventListener('scroll', onScroll, true)
+      if (frame != null) cancelAnimationFrame(frame)
       node.onpointermove = node.onpointerup = node.onpointercancel = node.onlostpointercapture = null
       dragging = null
       line.remove()
@@ -626,6 +653,7 @@ function splitter() {
     if (e.button || saving || dragging) return
     bar.setPointerCapture(e.pointerId)
     bar.classList.add('moving')
+    const initial = ratio
     const start = e.clientY,
       height = tree.offsetHeight
     let moved = false
@@ -636,13 +664,17 @@ function splitter() {
         (height + event.clientY - start) / Math.max(1, root.clientHeight - tree.offsetTop - bar.offsetHeight)
       )
     }
-    dragging = () => {
+    dragging = (event) => {
       bar.onpointermove = bar.onlostpointercapture = bar.onpointerup = bar.onpointercancel = null
       if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId)
       bar.classList.remove('moving')
       dragging = null
-      if (moved) commit(ratio)
-      else if (deferredRender) render()
+      if (moved && event?.type === 'pointerup') commit(ratio)
+      else {
+        ratio = initial
+        layout()
+        if (deferredRender) render()
+      }
       deferredRender = false
     }
     bar.onlostpointercapture = bar.onpointerup = bar.onpointercancel = dragging
@@ -650,6 +682,25 @@ function splitter() {
   bar.resize = () => layout()
   layout()
 }
+// Esc 可能比放開滑鼠早很多，攔下這次手勢的合成點擊，下一次按下即解除。
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !dragging) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const cleanup = () => {
+    window.removeEventListener('click', block, true)
+    window.removeEventListener('pointerdown', cleanup, true)
+  }
+  function block(click) {
+    if (!click.detail) return
+    click.preventDefault()
+    click.stopImmediatePropagation()
+    cleanup()
+  }
+  window.addEventListener('click', block, true)
+  window.addEventListener('pointerdown', cleanup, true)
+  dragging()
+}, true)
 window.addEventListener('blur', () => dragging?.())
 window.addEventListener('resize', () => root.querySelector('.split')?.resize())
 for (const event of ['pointerdown', 'pointermove'])
@@ -957,6 +1008,9 @@ function setup() {
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
     el('strong', display, '', t('顯示的部門', 'Visible departments'))
     el('small', display, 'hint', t('只影響群組模式', 'Only affects group mode'))
+    if (prefs.groupOrder?.length)
+      btn(display, t('恢復部門原本順序', 'Restore original department order'),
+        () => save({ ...prefs, groupOrder: [] }), 'flat')
     departmentChoices(el('div', display), prefs, (next) => save(next))
     const inbox = card(f, t('信箱', 'Inbox'))
     const recent = choice(inbox, t('信箱顯示『剛完成』', 'Show “Recent” in the inbox'), prefs.done, (done) =>

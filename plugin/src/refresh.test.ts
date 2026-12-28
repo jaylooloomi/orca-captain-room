@@ -528,3 +528,58 @@ test('群組紀錄損壞或成員欄位不符時，不推算未分組', async ()
     assert.equal(h.refresher.snapshot()?.groupsFresh, false)
   }
 })
+
+const pendingQuestion = { uid: 'demo', owner: 'id-0', chat: 'home', title: '問題', status: 'needs_you' as const, updatedAt: 100 }
+
+test('詳情已回覆後，舊待答不復活，同項目新提問仍出現', async () => {
+  let rows = [pendingQuestion]
+  const h = harness({ readQuestions: async () => rows })
+  await h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = [{ ...pendingQuestion, updatedAt: 101 }]
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  await h.refresher.dismiss('demo')
+  rows = []
+  await h.minutes(1)
+  rows = [pendingQuestion]
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('較早開始的查詢不可跨過詳情確認或覆蓋較新的查詢', async () => {
+  let resolveRead!: (rows: typeof pendingQuestion[]) => void
+  const h = harness({ readQuestions: () => new Promise(resolve => { resolveRead = resolve }) })
+  const first = h.refresher.tick()
+  resolveRead([pendingQuestion])
+  await first
+  const beforeDismiss = h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  resolveRead([{ ...pendingQuestion, updatedAt: 101 }])
+  await beforeDismiss
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  const slow = h.refresher.tick()
+  const old = resolveRead
+  const latest = h.refresher.tick()
+  resolveRead([{ ...pendingQuestion, updatedAt: 102 }])
+  await latest
+  old([])
+  await slow
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('只有 CLI 時不標舊，同一項目下一次提問可再出現', async () => {
+  const item = { uid: 'q', title: '提問', status: 'needs-you', chat: { id: 'home' }, updatedAt: 100 }
+  const h = harness({ names: ['demo'], items: { demo: [item] } })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+  await h.refresher.dismiss('q')
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  item.updatedAt++
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+})

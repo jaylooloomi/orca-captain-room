@@ -109,7 +109,9 @@ export function createRefresher(deps: RefreshDeps) {
   const changedIds = new Set<string>()
   /** Items per stable bot id. A bot whose read failed keeps its previous items. */
   let questions: QuestionRow[] | null = null
-  const dismissed = new Set<string>()
+  // 詳情比同一版的待答清單新。只在項目離開待答或再次更新後解除。
+  const dismissed = new Map<string, number>()
+  let readSequence = 0
   const questionStale = () => !!deps.readQuestions && questions === null
   let itemsByBot = new Map<string, MailItem[]>()
   let groupsRead: GroupRecord[] | null = null
@@ -439,7 +441,7 @@ export function createRefresher(deps: RefreshDeps) {
           cached
             .filter(
               (m) =>
-                !(m.status === 'needs-you' && dismissed.has(m.itemId ?? '')) &&
+                !(m.status === 'needs-you' && m.updatedAt <= (dismissed.get(m.itemId ?? '') ?? NEVER)) &&
                 (questions === null || m.status === 'failed' ||
                   (m.linkedOnly && !live.some((q) => q.uid === m.itemId)))
             )
@@ -568,16 +570,27 @@ export function createRefresher(deps: RefreshDeps) {
       if (eventTimer !== null) deps.clearTimeout(eventTimer)
       eventTimer = null
     },
-    /** Refreshes what is due and retries what failed; starts a process only for due passes. */
     async dismiss(id: string) {
-      dismissed.add(id)
+      ++readSequence
+      const row = questions?.find((q) => q.uid === id) ??
+        [...itemsByBot.values()].flat().find((m) => m.itemId === id && m.status === 'needs-you')
+      dismissed.set(id, row?.updatedAt ?? 0)
       await publish()
       await syncStatus()
     },
+    /** Refreshes what is due and retries what failed; starts a process only for due passes. */
     async tick() {
       if (deps.readQuestions) {
-        questions = await deps.readQuestions().catch(() => null)
-        if (questions) dismissed.clear()
+        const sequence = ++readSequence
+        const rows = await deps.readQuestions().catch(() => null)
+        if (sequence !== readSequence) return
+        questions = rows
+        if (rows) {
+          for (const [uid, updatedAt] of dismissed) {
+            const pending = rows.find((row) => row.uid === uid && row.status === 'needs_you')
+            if (!pending || pending.updatedAt > updatedAt) dismissed.delete(uid)
+          }
+        }
         if (snapshot) {
           await publish()
           await syncStatus()

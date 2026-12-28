@@ -270,6 +270,10 @@ export type QuestionRow = {
   dispatchIds?: string[]
 }
 
+export function questionReaderFor(platform: string) {
+  return platform === 'win32' ? readQuestions : undefined
+}
+
 export async function readQuestions(path?: string): Promise<QuestionRow[] | null> {
   if (!path) {
     if (process.platform !== 'win32' || !process.env.APPDATA) return null

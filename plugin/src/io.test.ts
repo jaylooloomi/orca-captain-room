@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  questionReaderFor,
   readQuestions,
   avatarKeyOf,
   readAvatarDataUrl,
@@ -174,13 +175,50 @@ test('即時待答只讀未結案項目，欄位改變時退回 CLI', async () =
   const path = join(dir, 'items.sqlite')
   const db = new DatabaseSync(path)
   try {
-    db.exec(
-      "CREATE TABLE items(uid, owner_bot_id, chat_id, title, status, updated_at, closed_at); INSERT INTO items VALUES ('i','b','c','問題','needs_you',123,NULL)"
-    )
+    // Orca 1.4.322 的欄位與約束，內容全部為測試資料。
+    db.exec(`
+CREATE TABLE "items" (
+    uid TEXT PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    owner_bot_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    made_by TEXT,
+    title TEXT NOT NULL,
+    description TEXT,
+    done_means TEXT,
+    status TEXT NOT NULL
+      CHECK(status IN ('planned','working','waiting','needs_you','done','canceled')),
+    question_event INTEGER,
+    close_note TEXT,
+    version INTEGER NOT NULL,
+    last_event_id INTEGER NOT NULL,
+    last_activity_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    others_last_event_id INTEGER NOT NULL DEFAULT 0,
+    snoozed_until INTEGER,
+    wait_event INTEGER,
+    assignee_kind TEXT,
+    reassign_event INTEGER,
+    acts_for_accounts TEXT
+  );
+CREATE TABLE "item_links" (
+    item_uid TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('dispatch','pr','url','file','automation')),
+    ref TEXT NOT NULL,
+    added_event INTEGER NOT NULL,
+    PRIMARY KEY (item_uid, kind, ref)
+  );
+    INSERT INTO items(uid, number, owner_bot_id, chat_id, source, title, status,
+      question_event, version, last_event_id, last_activity_at, created_at, updated_at)
+    VALUES ('i',1,'b','c','demo','問題','needs_you',1,1,1,123,100,123);
+    `)
     assert.deepEqual(await readQuestions(path), [
       { uid: 'i', owner: 'b', chat: 'c', title: '問題', updatedAt: 123, status: 'needs_you' }
     ])
-    db.exec("CREATE TABLE item_links(item_uid, kind, ref, added_event); INSERT INTO item_links VALUES ('i','dispatch','d',1)")
+    db.exec("INSERT INTO item_links VALUES ('i','dispatch','d',1)")
     db.exec("UPDATE items SET status='working'")
     assert.deepEqual((await readQuestions(path))?.[0].dispatchIds, ['d'])
     assert.equal((await readQuestions(path))?.[0].status, 'working')
@@ -194,4 +232,10 @@ test('即時待答只讀未結案項目，欄位改變時退回 CLI', async () =
     db.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('不支援的平台不提供資料庫讀取器，Windows 讀取失敗仍可辨識', () => {
+  assert.equal(questionReaderFor('darwin'), undefined)
+  assert.equal(questionReaderFor('linux'), undefined)
+  assert.equal(questionReaderFor('win32'), readQuestions)
 })

@@ -6,7 +6,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import {
   avatarKeyOf,
   readAvatarDataUrl,
-  readQuestions,
+  questionReaderFor,
+  type readQuestions,
   readGroupRows,
   runOrca,
   scanBotFolders,
@@ -48,7 +49,7 @@ export interface WorkerIo {
 
 export const defaultIo: WorkerIo = {
   cli: (args, signal) => runOrca(args, 20000, undefined, signal),
-  readQuestions,
+  readQuestions: questionReaderFor(process.platform),
   readGroups: () => readGroupRows(),
   scanFolders: () => scanBotFolders(),
   readAvatar: (folder) => readAvatarDataUrl(folder)

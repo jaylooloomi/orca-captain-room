@@ -418,6 +418,25 @@ with sync_playwright() as engine:
     assert pins.count() >= 2
     before = page.evaluate("db.preferences.pins")
     page.evaluate("window.last=null")
+    split_before=page.evaluate("db.preferences.split")
+    height=page.locator("section").evaluate("n=>n.offsetHeight")
+    bar.hover()
+    page.mouse.down()
+    box=bar.bounding_box()
+    page.mouse.move(box["x"]+20,box["y"]-40)
+    assert page.locator("section").evaluate("n=>n.offsetHeight")!=height
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    assert page.locator("section").evaluate("n=>n.offsetHeight")==height
+    assert page.evaluate("db.preferences.split")==split_before
+    pins.first.hover()
+    page.mouse.down()
+    pins.nth(1).hover()
+    page.keyboard.press("Escape")
+    assert not page.locator(".dropLine").count()
+    page.wait_for_timeout(80)
+    page.mouse.up()
+    assert page.evaluate("last===null") and page.evaluate("db.preferences.pins")==before
     pins.first.hover()
     page.mouse.down()
     pins.nth(1).hover()
@@ -441,7 +460,47 @@ with sync_playwright() as engine:
     people.first.drag_to(people.nth(1))
     assert page.evaluate("db.preferences.memberOrder.g1[0]") == "b6"
     page.locator(".autoOrder").first.click()
-    page.locator(".heading").first.press("Alt+ArrowDown")
+    click("設定")
+    for theme in ["light","dark"]:
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        shot("reset-order-"+theme)
+    click("恢復部門原本順序")
+    assert not page.get_by_text("恢復部門原本順序").count()
+    assert page.evaluate("db.preferences.groupOrder.length===0")
+    click("← 返回")
+    assert "Demo Live" in headings.first.inner_text()
+    page.evaluate("async()=>{data.groups.push(...Array.from({length:25},(_,i)=>({id:'extra'+i,name:'Team '+i,members:[],folderWorkspaceId:null})));await update()}")
+    area=page.locator("section")
+    area.evaluate("n=>n.scrollTop=0")
+    headings.first.hover()
+    page.mouse.down()
+    rect=area.bounding_box()
+    page.mouse.move(rect["x"]+60,rect["y"]+rect["height"]-6)
+    page.wait_for_function("document.querySelector('section').scrollTop>40",timeout=2000)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    assert page.evaluate("db.preferences.groupOrder.length===0")
+    # 游標留在原處，捲動後放置線和實際儲存的目標都要跟著變。
+    area.evaluate("n=>n.scrollTop=0")
+    headings.first.hover()
+    page.mouse.down()
+    x,y=rect["x"]+60,rect["y"]+100
+    page.mouse.move(x,y)
+    target=headings.nth(4)
+    target_id=target.get_attribute("data-key")
+    area.evaluate("(n,d)=>n.scrollTop+=d",target.bounding_box()["y"]+8-y)
+    page.wait_for_function('''() => {
+        const line=document.querySelector(".dropLine")
+        const card=document.querySelectorAll(".heading")[4].closest("article")
+        return !line.hidden && Math.abs(line.getBoundingClientRect().top-card.getBoundingClientRect().bottom)<1
+    }''',timeout=2000)
+    shot("scroll-drop")
+    page.mouse.up()
+    assert page.evaluate("db.preferences.groupOrder.slice(3,5)")==[target_id,"g0"]
+    click("設定")
+    click("恢復部門原本順序")
+    click("← 返回")
+    page.evaluate("async()=>{data.groups.splice(3);await update()}")
     for selector,kind in [(".pins button","bot"),(".heading","group"),(".task","worker")]:
         page.locator(selector).first.click()
         assert page.evaluate("last.kind")==kind
