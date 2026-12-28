@@ -92,7 +92,7 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 | 2b | 吉祥物（`mascot:<id>`）圖能否讀取 | **未能讀取，維持占位**。吉祥物圖是渲染程序的 Vite 資源（`bot-mascot-cutouts/*.webp`、`shared/bot-mascots/*.svg?url`），建置後檔名帶雜湊，沒有穩定路徑，也沒有宿主 API 回傳它。另一外掛「能讀取」的說法在本機與上游都沒有找到對應做法，未查到。沒有打包 Orca 的圖。 |
 | 3 | CPU：事件每 30 秒全面更新、面板關閉時也一樣 | **已修正**。面板關閉：事件不觸發讀取，只有每小時的慢速計數。面板打開：事件只觸發宿主 API 讀取（`workspace.list` + `agents.list`，不啟動程序），事件之間至少 60 秒。CLI 的項目與 agent 清單每 30 分鐘（打開時）或每 60 分鐘（關閉時）讀一次。 |
 | 4 | Worker 大多沒有 Bot，點擊是死路 | **已修正（退而求其次）**。上游沒有提供「由 worker 找對話」的公開路由（`bot chats open` 只列 Bot 自己的對話），所以改為 `workspace.open` 打開 worker 所在的工作區，結果訊息說明「不是對話」。有終端機 id 時改用 `terminal.focus`。 |
-| 5 | 「等我回覆」只算項目；「進行中」沒有列工作中的 agent | **已修正**。「等我回覆」＝項目（needs-you）＋ blocked／waiting 的 agent；「進行中」＝項目（in-progress）＋ working 的 agent。同一個 session 只列一次（以項目為準）。 |
+| 5 | 「等我回覆」只算項目；「進行中」沒有列工作中的 agent | **已修正**。「等我回覆」＝項目（needs-you）＋ blocked／waiting 的 agent；「進行中」＝項目（in-progress）＋ working 的 agent。項目依 uid 去重；agent 只在同一對話且同一狀態有項目時省略（以項目為準），不同狀態的項目不會遮住 agent。 |
 | 6 | Bot 自己的對話（`folder:` 工作區）被畫成 worker | **已修正**。這類 agent 不列入 worker 樹，但仍用於 Bot 的等待計數與信箱。 |
 | 7 | 紅色數字為 0 時仍顯示 | **已修正**。為 0 時不顯示。 |
 | 8 | 狀態列按下沒有反應 | **已實作，未實測**。狀態列項目指定 `command: captain-room.open`，指令以 worker 執行 `orca plugin open local.captain-room --panel captain-room`（外掛文件列出的用法）。不再寫死金鑰：先以 `orca plugin list --json` 找出宣告 `captain-room.open` 的外掛金鑰。找不到時回報「查不到船長室外掛」。 |
@@ -116,13 +116,40 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 其他實機形狀的檢查：agent list、worktree ps、bot list、bot chats、plugin list 的欄位都已與實機輸出比對（只記欄位名稱，不記真實名稱或 id）。item 的 `status` 實機觀察到 `waiting`、`in_progress`、`planned`，未觀察到 `needs_you`／`needs-you`。
 
+## 第五輪審查處理（98366c7）
+
+先在 `a7a2245` 上加入新測試並執行（測試 commit `9dfcd6e`）：96 項中 7 項失敗、89 項通過。失敗輸出：
+
+| 測試 | 失敗訊息（a7a2245） |
+|---|---|
+| a CLI row newer than the last good host pass is shown when the host pass fails | `'等你 0' !== '等你 1'` |
+| a host row still shown after its pass failed makes the count stale | 狀態為「等你 1」，應為「等你 1（資料舊）」 |
+| a failed host pass is not retried by an event or an explicit call before its retry time | `host pass ran 2 times inside its backoff` |
+| a group cache write that keeps failing is retried with backoff | `storage write attempted 60 times in an hour` |
+| a picture whose file is missing shows a notice | 找不到提示文字 |
+| a bot chat that is waiting, with no item, opens that bot's own chat | `'none' !== 'bot-chat'` |
+| a folder workspace with no bot opens that workspace | `'none' !== 'workspace'` |
+
+「較新的 host 列不被較舊的 CLI 列取代」一項在修正前就通過（作為回歸測試保留）。
+
+| # | 問題 | 修正 | 測試（修正後通過） |
+|---|---|---|---|
+| 1a | host 先回 working，之後 `workspace.list` 失敗；CLI 回 waiting，但舊 host 列蓋掉它，狀態列仍顯示「等你 0」 | 同一 session 的 host 列與 CLI 列，取讀取時間較新的一筆；畫面採用失敗前讀到的 host 列時，計數為過期（「等你 N（資料舊）」）。較新的 host 列不被較舊的 CLI 列取代 | refresh-backoff「a CLI row newer than…」「a host row still shown after its pass failed…」「a host row newer than the last CLI read…」 |
+| 1b | hostPass 失敗後，事件與補跑繞過 `hostRetryAt` | 退避閘門放在 singleFlight 內部的執行處，事件、補跑、面板請求、tick 都經過同一個閘門 | refresh-backoff「a failed host pass is not retried by an event or an explicit call before its retry time」 |
+| 2 | Bot 自己的對話在等回覆、但沒有項目時，點了得到「這個 worker 查不到工作區」 | agent 列若是 Bot 對話且有 botName 與 sessionId，點擊走 `bot chats open <sessionId>`；沒有 botName 的資料夾工作區（例如群組）打開該工作區，id 保留原本的 `folder:<id>`，訊息說明打開的是工作區 | mail-identity「a bot chat that is waiting, with no item…」「a folder workspace with no bot…」；logic「a worker with nothing to open refuses…」已改為：資料夾工作區打開工作區，沒有任何 id 仍拒絕 |
+| 3 | 本文件仍寫「同一 session 只列一次」，與依 uid 與狀態合併的規則矛盾；parse 註解仍稱未核對實機 | 已改正（本文件上方與 `parse.ts` 註解） | 文字 |
+| 4 | 群組快取寫入持續失敗時，每分鐘重寫一次 | 寫入失敗後依退避重試（5 分鐘起，加倍，上限 30 分鐘）；成功後重設 | refresh-backoff「a group cache write that keeps failing is retried with backoff…」（一小時內最多 6 次） |
+| 5 | 頭像 `missing` 無提示 | 面板顯示「頭像檔案找不到，稍後會再試」 | panel-review「a picture whose file is missing shows a notice…」 |
+
+注意：logic.test.ts 中「資料夾工作區打開的是 worker 自己」的舊斷言（回傳 `none`）是第二項刻意改變的行為，已更新。
+
 ## 離線檢查（已完成，最後一次）
 
 | 檢查 | 結果 |
 |---|---|
 | `orca plugin validate plugin --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
 | `orca plugin inspect plugin --json` | 通過，列出權限與貢獻（見下方核准清單） |
-| `orca plugin test plugin --json` | 88 項全部通過，10 個測試檔（e1a132e，約 4.5 秒） |
+| `orca plugin test plugin --json` | 96 項全部通過，10 個測試檔（98366c7，約 4.5 秒） |
 | `orca plugin check plugin --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
 | TypeScript 嚴格型別檢查（`tsc --noEmit`，Orca 的型別，使用另一份已安裝的 TypeScript 編譯器） | 通過 |
 
