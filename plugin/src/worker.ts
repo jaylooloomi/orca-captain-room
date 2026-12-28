@@ -32,6 +32,12 @@ export const PANEL_ID = 'captain-room'
 function cliFailure(code: string, fallback: string) {
   return code === 'orca_not_found' ? 'cliMissing' : code === 'timeout' ? 'cliTimeout' : fallback
 }
+function panelCommandFailure(code: string, fallback: string) {
+  if (code === 'bad_json') return 'cliInvalid'
+  if (code === 'cancelled') return 'cliCancelled'
+  return cliFailure(code, fallback)
+}
+
 const STATUS_ITEM = 'waiting'
 const MINUTE = 60_000
 /** Retry a file still being written after a few seconds. */
@@ -446,7 +452,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     if (!pluginKey) {
       const lookup = () => io.cli(['plugin', 'list'])
       const list = await (token === undefined ? lookup() : bounded(lookup))
-      if (!list.ok) return { ok: false, message: cliFailure(list.code, 'pluginsMissing') }
+      if (!list.ok) return { ok: false, message: panelCommandFailure(list.code, 'pluginsMissing') }
       pluginKey = findPluginKey(list.result, COMMAND_OPEN)
       if (!pluginKey) return { ok: false, message: 'pluginMissing' }
     }
@@ -455,7 +461,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const key = pluginKey
     const reveal = () => io.cli(['plugin', 'open', key, '--panel', PANEL_ID])
     const res = await (token === undefined ? reveal() : bounded(reveal))
-    return res.ok ? { ok: true, message: 'panelOpened' } : { ok: false, message: cliFailure(res.code, 'panelFailed') }
+    return res.ok ? { ok: true, message: 'panelOpened' } : { ok: false, message: panelCommandFailure(res.code, 'panelFailed') }
   }
   orca.commands.register(COMMAND_OPEN, async () => {
     const result = await showPanel()

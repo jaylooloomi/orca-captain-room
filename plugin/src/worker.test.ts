@@ -667,3 +667,25 @@ test('重啟先用上次面板語言，讀寫失敗仍能切換', async () => {
   assert.ok(status().startsWith('要返信'))
   stop()
 })
+
+test('打開面板指令依命令失敗原因顯示不同德文訊息', async () => {
+  const f = fakeOrca()
+  let code = 'action_failed'
+  const { io } = fakeIo({ cliAnswer: args => {
+    if (args[0] !== 'plugin') return ok({})
+    if (args[1] === 'list') return ok({plugins:[{ pluginKey:'demo', commands:[{id:COMMAND_OPEN}] }]})
+    return { ok:false, code, message:'private' }
+  } })
+  const dispose = activate(f.orca, io, 0)
+  try {
+    await f.call('captain.snapshot', {locale:'de'})
+    const open = f.commands.get(COMMAND_OPEN)!
+    assert.equal(await open(), 'CaptainRoom · Orca konnte das CaptainRoom-Panel nicht öffnen')
+    code = 'bad_json'
+    assert.equal(await open(), 'CaptainRoom · Ungültige Antwort des Orca-Befehls')
+    code = 'cancelled'
+    assert.equal(await open(), 'CaptainRoom · Orca-Befehl abgebrochen')
+  } finally {
+    dispose()
+  }
+})

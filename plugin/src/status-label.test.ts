@@ -7,7 +7,8 @@ test('狀態列與提示跟隨面板語言，沒有資料時不顯示零', () =>
     assert.ok(statusLabel(locale, 'live', 2).endsWith(' 2'))
     assert.ok(statusLabel(locale, 'stale', 2).length > statusLabel(locale, 'live', 2).length)
     assert.ok(statusAction(locale).length > 0)
-    const reasons = ['pluginsMissing','pluginMissing','cliMissing','cliTimeout','superseded','panelFailed']
+    const reasons = ['pluginsMissing','pluginMissing','cliMissing','cliTimeout','superseded','panelFailed','cliInvalid','cliCancelled']
+    for (const reason of reasons) assert.notEqual(commandText(locale, reason), statusAction(locale, false))
     assert.equal(new Set(reasons.map(code => commandText(locale, code))).size, reasons.length)
     assert.notEqual(statusAction(locale, true), statusAction(locale, false))
   }
