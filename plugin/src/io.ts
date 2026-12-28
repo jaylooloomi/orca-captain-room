@@ -259,3 +259,76 @@ export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
     return { ok: false, reason: 'unavailable' }
   }
 }
+
+export type QuestionRow = {
+  status: 'needs_you' | 'working' | 'in_progress'
+  uid: string
+  owner: string
+  chat: string
+  title: string
+  updatedAt: number
+  dispatchIds?: string[]
+}
+
+export function questionReaderFor(platform: string) {
+  return platform === 'win32' ? readQuestions : undefined
+}
+
+export async function readQuestions(path?: string): Promise<QuestionRow[] | null> {
+  if (!path) {
+    if (process.platform !== 'win32' || !process.env.APPDATA) return null
+    path = join(process.env.APPDATA, 'orca', 'bot-items.sqlite')
+  }
+  try {
+    const { db } = await openReadOnly(path)
+    try {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+      const rows = db
+        .prepare(
+          `SELECT uid, owner_bot_id AS owner, chat_id AS chat, title,
+        updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
+        )
+        .all()
+      const refs = new Map<string, string[]>()
+      try {
+        for (const { id, record } of db.prepare(
+          `SELECT item_uid AS id, ref AS record FROM item_links
+           JOIN items ON uid = item_uid WHERE closed_at IS NULL AND kind = 'dispatch'`
+        ).all()) {
+          if (typeof id !== 'string' || typeof record !== 'string' || !record) continue
+          if (!refs.has(id)) refs.set(id, [])
+          refs.get(id)!.push(record)
+        }
+      } catch {
+        // 舊版沒有連結欄位時只使用 CLI 已確認的派工對應。
+      }
+      const result: QuestionRow[] = []
+      for (const raw of rows) {
+        const { uid, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
+        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you'].includes(status))
+          return null
+        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress') continue
+        if (
+          typeof uid !== 'string' ||
+          !uid ||
+          typeof owner !== 'string' ||
+          !owner ||
+          typeof chat !== 'string' ||
+          !chat ||
+          typeof title !== 'string' ||
+          !title ||
+          typeof updatedAt !== 'number' ||
+          !Number.isSafeInteger(updatedAt)
+        )
+          return null
+        const dispatchIds = refs.get(uid)
+        result.push({ status, uid, owner, chat, title, updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
+      }
+      return result
+    } finally {
+      db.close()
+    }
+  } catch {
+    return null
+  }
+}

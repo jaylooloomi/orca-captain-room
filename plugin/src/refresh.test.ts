@@ -8,6 +8,7 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  readQuestions?: RefreshDeps['readQuestions']
   names?: string[]
   scan?: RefreshDeps['scanFolders']
   worktrees?: unknown[]
@@ -42,6 +43,7 @@ function harness(overrides: Overrides = {}) {
     return ok({})
   }
   const deps: RefreshDeps = {
+    readQuestions: overrides.readQuestions,
     cli: async (args) => {
       const key = args.join(' ')
       cliCalls.push(key)
@@ -251,7 +253,7 @@ test('a row with no bot name never becomes a bot click target', async () => {
   const { planBot } = await import('./route')
   assert.equal(planBot('').type, 'none')
   assert.equal(planBot('未標示 Bot').type, 'bot-home')
-  assert.equal(planBot('沒有 Bot 的工作').type, 'bot-home')
+  assert.equal(planBot('自由船員').type, 'bot-home')
 })
 test('未結案單頁上限與不完整提示', async () => {
   const h = harness({ nextCursor: 'more' })
@@ -457,4 +459,127 @@ test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
     assert.equal(h.refresher.snapshot()?.groups[0].members[0].avatarKey, key)
   }
   assert.deepEqual(h.cliCalls.slice(start), ['agent list'])
+})
+
+test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程序', async () => {
+  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123, status: 'needs_you' as const }
+  let rows: (typeof q)[] | null = []
+  const h = harness({
+    readQuestions: async () => rows,
+    items: { 'bot-01': [{ uid: 'i', title: '舊問題', status: 'needs_you', chat: { id: 'c' } }] }
+  })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = [q]
+  await h.minutes(1)
+  assert.equal(h.statuses.at(-1), '等你 1')
+  assert.equal(h.refresher.snapshot()?.mail[0].text, '確認')
+  await h.refresher.dismiss('i')
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = []
+  await h.minutes(1)
+  rows = null
+  await h.minutes(1)
+  assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
+  assert.equal(h.cliCalls.length, 16)
+})
+
+test('未識別的擁有者不影響其他項目，回覆後改列進行中，結案移除', async () => {
+  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123 }
+  const names = ['demo']
+  let rows: Awaited<ReturnType<NonNullable<RefreshDeps['readQuestions']>>> = [
+    { ...q, status: 'needs_you' }, { ...q, uid: 'next', owner: 'id-1', status: 'needs_you' }
+  ]
+  const h = harness({ names, readQuestions: async () => rows,
+    items: { demo: [{ uid: 'i', title: '舊', status: 'working', chat: { id: 'c' } }] } })
+  const mail = () => h.refresher.snapshot()?.mail.map(m => [m.itemId, m.status])
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+  assert.deepEqual(mail(), [['i','needs-you']])
+  names.push('new')
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 2)
+  rows = [{ ...q, status: 'working' }, { ...q, uid: 'new', status: 'working', updatedAt: 124 }]
+  await h.minutes(1)
+  assert.deepEqual(mail(), [['new','in-progress'],['i','in-progress']])
+  rows = []
+  await h.minutes(1)
+  assert.deepEqual(mail(), [])
+})
+
+test('即時進行中項目使用精確派工對應合併新 worker', async () => {
+  const h = harness({
+    agents: [{ orcaSessionId: 's', state: 'working', title: '任務', updatedAt: 123 }],
+    dispatches: new Map([['d', 's']]),
+    readQuestions: async () => [{
+      uid: 'i', owner: 'id-0', chat: 'home', title: '工作', updatedAt: 123,
+      status: 'working', dispatchIds: ['d']
+    }]
+  })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.mail.length, 1)
+  assert.equal(h.refresher.snapshot()?.mail[0].workerCount, 1)
+})
+
+test('群組紀錄損壞或成員欄位不符時，不推算未分組', async () => {
+  for (const record of ['{', '{}', '{"members":[{"id":"demo"}]}']) {
+    const h = harness({ groupRows: () => [{ id: 'demo', record }] })
+    await h.refresher.tick()
+    assert.equal(h.refresher.snapshot()?.groupsFresh, false)
+  }
+})
+
+const pendingQuestion = { uid: 'demo', owner: 'id-0', chat: 'home', title: '問題', status: 'needs_you' as const, updatedAt: 100 }
+
+test('詳情已回覆後，舊待答不復活，同項目新提問仍出現', async () => {
+  let rows = [pendingQuestion]
+  const h = harness({ readQuestions: async () => rows })
+  await h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = [{ ...pendingQuestion, updatedAt: 101 }]
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  await h.refresher.dismiss('demo')
+  rows = []
+  await h.minutes(1)
+  rows = [pendingQuestion]
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('較早開始的查詢不可跨過詳情確認或覆蓋較新的查詢', async () => {
+  let resolveRead!: (rows: typeof pendingQuestion[]) => void
+  const h = harness({ readQuestions: () => new Promise(resolve => { resolveRead = resolve }) })
+  const first = h.refresher.tick()
+  resolveRead([pendingQuestion])
+  await first
+  const beforeDismiss = h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  resolveRead([{ ...pendingQuestion, updatedAt: 101 }])
+  await beforeDismiss
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  const slow = h.refresher.tick()
+  const old = resolveRead
+  const latest = h.refresher.tick()
+  resolveRead([{ ...pendingQuestion, updatedAt: 102 }])
+  await latest
+  old([])
+  await slow
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('只有 CLI 時不標舊，同一項目下一次提問可再出現', async () => {
+  const item = { uid: 'q', title: '提問', status: 'needs-you', chat: { id: 'home' }, updatedAt: 100 }
+  const h = harness({ names: ['demo'], items: { demo: [item] } })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+  await h.refresher.dismiss('q')
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  item.updatedAt++
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
 })

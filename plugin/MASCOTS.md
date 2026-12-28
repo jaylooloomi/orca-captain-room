@@ -1,3 +1,5 @@
+自由船員圖示（src/crests/free-crew.svg）為原創。
+
 Orca mobile/assets/bot-mascots（已縮成 64×64 像素並重新編碼為 WebP）
 https://github.com/stablyai/orca/tree/3a5cf77093bfa7b9cc2f64f26920662479bcb806/mobile/assets/bot-mascots
 

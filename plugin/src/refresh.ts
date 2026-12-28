@@ -1,7 +1,7 @@
 // The refresh logic, with every side effect injected so it can be tested without Orca.
 // The worker wires the real CLI, storage and timers into `createRefresher`. Agent state comes from
 // `orca agent list` only; the host API is used only when a worker is clicked (see worker.ts).
-import type { BotFolder, FolderScan, GroupRead } from './io'
+import type { BotFolder, FolderScan, GroupRead, QuestionRow } from './io'
 import { avatarKeyOf } from './io'
 import {
   parseAgents,
@@ -50,6 +50,7 @@ export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數�
 export interface RefreshDeps {
   locale?: string
   cli(args: string[]): Promise<Envelope>
+  readQuestions?(): Promise<QuestionRow[] | null>
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
   storageGet(key: string): Promise<unknown>
@@ -107,6 +108,11 @@ export function createRefresher(deps: RefreshDeps) {
   let renameFailures = 0
   const changedIds = new Set<string>()
   /** Items per stable bot id. A bot whose read failed keeps its previous items. */
+  let questions: QuestionRow[] | null = null
+  // 詳情比同一版的待答清單新。只在項目離開待答或再次更新後解除。
+  const dismissed = new Map<string, number>()
+  let readSequence = 0
+  const questionStale = () => !!deps.readQuestions && questions === null
   let itemsByBot = new Map<string, MailItem[]>()
   let groupsRead: GroupRecord[] | null = null
   let cachedGroups: GroupRecord[] | null = null
@@ -199,9 +205,10 @@ export function createRefresher(deps: RefreshDeps) {
     const previous = dispatches
     const before = groupsKey
     const rows = await deps.readGroups()
-    if (rows.ok) {
+    const parsed = rows.ok ? parseGroupRows(rows.rows, true) : null
+    if (rows.ok && parsed) {
       dispatches = rows.dispatches ?? new Map()
-      groupsRead = parseGroupRows(rows.rows)
+      groupsRead = parsed
       cachedGroups = groupsRead
       groupFailure = null
       groupsFails = 0
@@ -223,8 +230,8 @@ export function createRefresher(deps: RefreshDeps) {
       }
     } else {
       groupsRead = null
-      groupFailure = rows.reason
-      groupsKey = `fail:${rows.reason}`
+      groupFailure = rows.ok ? '群組紀錄格式不符' : rows.reason
+      groupsKey = `fail:${groupFailure}`
       groupsFails = Math.min(groupsFails + 1, 10)
       groupsRetryAt = now + retryDelay(groupsFails)
       await loadCachedGroups()
@@ -374,6 +381,7 @@ export function createRefresher(deps: RefreshDeps) {
     if (incomplete.size) out.push('部分 Bot 超過 100 筆，只顯示第一頁，信箱與數量不完整')
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
+    if (questionStale()) out.push('待答與進行中項目讀取失敗，顯示命令列資料（可能已過期）')
     if (stale.items || renameFailures) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
@@ -417,20 +425,43 @@ export function createRefresher(deps: RefreshDeps) {
             }
           : a
       ),
-      items: bots.flatMap(({ id, name }) =>
-        (itemsByBot.get(id) ?? [])
-          .filter((m) => !expired(m))
-          .map((m) =>
-            m.botName === name
-              ? m
-              : { ...m, botName: name, open: m.open?.kind === 'bot' ? { ...m.open, botName: name } : m.open }
-          )
-      ),
+      items: bots.flatMap(({ id, name }) => {
+        const cached = itemsByBot.get(id) ?? []
+        const live = (questions ?? []).filter((q) => q.owner === id && (q.status !== 'needs_you' || !dismissed.has(q.uid)))
+        const pending: MailItem[] = live.flatMap((q) =>
+          parseItems({ items: [{ ...q, chat: { id: q.chat } }] }, name).map((m) => ({
+            ...m,
+            dispatchIds: [...new Set([
+              ...(q.dispatchIds ?? []),
+              ...(cached.find((c) => c.itemId === q.uid)?.dispatchIds ?? [])
+            ])]
+          }))
+        )
+        return pending.concat(
+          cached
+            .filter(
+              (m) =>
+                !(m.status === 'needs-you' && m.updatedAt <= (dismissed.get(m.itemId ?? '') ?? NEVER)) &&
+                (questions === null || m.status === 'failed' ||
+                  (m.linkedOnly && !live.some((q) => q.uid === m.itemId)))
+            )
+            .filter((m) => !expired(m))
+            .map((m) =>
+              m.botName === name
+                ? m
+                : {
+                    ...m,
+                    botName: name,
+                    open: m.open?.kind === 'bot' ? { ...m.open, botName: name } : m.open
+                  }
+            )
+        )
+      }),
 
       notices: notices(),
       itemsAt: incomplete.size ? null : itemsAt,
       agentsAt,
-      itemsStale: stale.items || renameFailures > 0,
+      itemsStale: questionStale() || stale.items || renameFailures > 0,
       agentsStale: stale.agents,
       now
     })
@@ -539,7 +570,33 @@ export function createRefresher(deps: RefreshDeps) {
       if (eventTimer !== null) deps.clearTimeout(eventTimer)
       eventTimer = null
     },
+    async dismiss(id: string) {
+      ++readSequence
+      const row = questions?.find((q) => q.uid === id) ??
+        [...itemsByBot.values()].flat().find((m) => m.itemId === id && m.status === 'needs-you')
+      dismissed.set(id, row?.updatedAt ?? 0)
+      await publish()
+      await syncStatus()
+    },
     /** Refreshes what is due and retries what failed; starts a process only for due passes. */
-    tick: () => runCli()
+    async tick() {
+      if (deps.readQuestions) {
+        const sequence = ++readSequence
+        const rows = await deps.readQuestions().catch(() => null)
+        if (sequence !== readSequence) return
+        questions = rows
+        if (rows) {
+          for (const [uid, updatedAt] of dismissed) {
+            const pending = rows.find((row) => row.uid === uid && row.status === 'needs_you')
+            if (!pending || pending.updatedAt > updatedAt) dismissed.delete(uid)
+          }
+        }
+        if (snapshot) {
+          await publish()
+          await syncStatus()
+        }
+      }
+      await runCli()
+    }
   }
 }

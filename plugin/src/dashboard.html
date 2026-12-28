@@ -81,7 +81,11 @@
         background: var(--fg);
         color: var(--bg);
       }
+      [data-order] { user-select: none; }
+      .moving { opacity: .5; cursor: grabbing; }
+      .dropLine { position: fixed; pointer-events: none; z-index: 1000; background: var(--orca-accent, Highlight); }
       button:disabled {
+        opacity: .5;
         cursor: default;
       }
       span {
@@ -141,6 +145,8 @@
         display: flex;
         width: 100%;
       }
+      .ungrouped h3 { display: flex; align-items: center; gap: 6px; }
+      h3.person { align-items: center; gap: 6px; }
       .person {
         padding-left: 13px;
       }
@@ -287,6 +293,8 @@
       form article {
         margin: 0 0 12px;
       }
+      form hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+      form .hint { display: block; white-space: normal; overflow-wrap: anywhere; }
       form h3 {
         margin: 0 0 8px;
       }
