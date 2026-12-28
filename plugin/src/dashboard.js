@@ -323,7 +323,7 @@ async function openTarget(target, m) {
     if (!r.ok) return warn(traditional ? r.message : t('Couldnotopenorsave'))
     active = target.kind === 'bot' ? target.botName : ''
     if (m?.status === 'done') {
-      const recent = new Set(snap.mail.filter((row) => row.status === 'done').map(stamp))
+      const recent = new Set(recentRows().map(stamp))
       seen = Object.fromEntries(Object.entries(seen).filter(([key]) => recent.has(key)))
       seen[stamp(m)] = true
       await orca.storage.set('seen', seen)
@@ -842,17 +842,28 @@ window.addEventListener('resize', () => root.querySelector('.split')?.resize())
 for (const event of ['pointerdown', 'pointermove'])
   document.addEventListener(event, () => document.documentElement.removeAttribute('data-keyboard'), true)
 document.addEventListener('keydown', () => document.documentElement.setAttribute('data-keyboard', ''), true)
+let renderedRecent = 0
+function recentRows() {
+  const now = Date.now()
+  return (snap.recent ?? snap.mail).flatMap(m => {
+    if (m.status !== 'done' || now - (m.doneAt ?? m.updatedAt) >= 86400000) return []
+    if (!m.completions) return [m]
+    const agents = m.completions.filter(c => now - c.at < 86400000).map(c => c.agent)
+    return agents.length ? [{ ...m, agents, agent: agents[0], workerCount: agents.length }] : []
+  })
+}
 function inbox() {
   const foot = el('footer', root),
     nav = el('nav', foot),
     list = el('div', foot, 'list')
+  renderedRecent = recentRows().reduce((sum, m) => sum + (m.workerCount || 1), 0)
   const mail = snap.mail.filter((m) => {
     if (m.status === 'failed') return m.settledAt == null || Date.now() - m.settledAt <= 604800000
     return m.status !== 'done' || (prefs.done && Date.now() - (m.doneAt ?? m.updatedAt) < 86400000)
   })
   if (filter === 'failed' && !mail.some((m) => m.status === 'failed')) filter = 'all'
   for (const [k, title] of Object.entries(labels)) {
-    const rows = mail.filter((m) => m.status === k)
+    const rows = k === 'done' ? recentRows() : mail.filter((m) => m.status === k)
     const count = k === 'needs-you' ? rows.length : rows.reduce((sum, m) => sum + (m.workerCount || 1), 0)
     if ((k === 'failed' && !count)) continue
     const n = btn(
@@ -882,7 +893,7 @@ function inbox() {
     }
   }
   if (editing) return resetControls(list)
-  for (const m of mail) {
+  for (const m of filter === 'done' ? recentRows() : mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
       name = m.botName || crewName
@@ -1239,18 +1250,19 @@ function relative(ms) {
   return new Date(ms).toLocaleDateString(locale, {month:'numeric',day:'numeric'})
 }
 function updateTimes() {
+  const currentMail = filter === 'done' ? recentRows() : snap.mail
   const list = root.querySelector('.list')
   if (list?.moveBefore) {
     const rows = new Map([...list.querySelectorAll('time')].map((n) => [n.dataset.key, n.parentNode]))
     let cursor = list.firstElementChild
-    for (const m of snap.mail) {
+    for (const m of currentMail) {
       const row = rows.get(m.key)
       if (!row) continue
       if (row !== cursor) list.moveBefore(row, cursor)
       cursor = row.nextElementSibling
     }
   }
-  const byKey = new Map(snap.mail.map((m) => [m.key, m.updatedAt]))
+  const byKey = new Map(currentMail.map((m) => [m.key, m.updatedAt]))
   for (const n of root.querySelectorAll('time')) {
     const ms = byKey.get(n.dataset.key),
       row = n.parentNode
@@ -1452,6 +1464,7 @@ async function refresh() {
         snap.unassigned,
         snap.projects,
         [...snap.mail].sort((a, b) => a.key.localeCompare(b.key)),
+        snap.recent,
         snap.countStatus,
         snap.notice,
         snap.botsReady
@@ -1516,6 +1529,7 @@ async function heartbeat() {
   if (hidden) return
   if (snap && !draft) {
     updateTimes()
+    if (renderedRecent !== recentRows().reduce((sum, m) => sum + (m.workerCount || 1), 0)) render()
     const byId = new Map(snap.mail.map((m) => [m.key, m]))
     if (
       [...root.querySelectorAll('time')].some((n) => {

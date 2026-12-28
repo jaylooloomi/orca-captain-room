@@ -19,6 +19,7 @@ export interface WorkerRow {
   /** Name of the bot the worktree sits under, or null when Orca does not say. */
   botName: string | null
   worktreeId: string | null
+  inBotHome?: boolean
   isBotChat: boolean
 }
 
@@ -54,6 +55,7 @@ export interface MailItem {
   linkedOnly?: boolean
   agents?: string[]
   workerCount?: number
+  completions?: { at: number; agent: string }[]
   doneAt?: number
   settledAt?: number
   project?: string
@@ -76,6 +78,7 @@ export interface Snapshot {
   groups: GroupCard[]
   /** Workers whose worktree has no bot. The panel supplies the localized label. */
   unassigned: WorkerRow[]
+  recent?: MailItem[]
   mail: MailItem[]
   /** The 「等你 N」 count: distinct needs-you entries (items plus blocked or waiting agents). */
   waiting: number

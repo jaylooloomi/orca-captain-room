@@ -127,7 +127,7 @@ with sync_playwright() as engine:
     for locale,names in [("en-US",["Departments","Everyone","Projects"]),("zh-TW",["部門群組","全員集合","專案總覽"])]:
         narrow=browser.new_page(locale=locale,viewport={"width":320,"height":800})
         narrow.add_init_script(fixture+"""
-        Object.assign(db.preferences,{everyone:true,projects:true,hiddenGroups:["g1"],groupOrder:["g2","g1","g0"]})
+        Object.assign(db.preferences,{everyone:true,projects:true,done:true,hiddenGroups:["g1"],groupOrder:["g2","g1","g0"]})
         Object.assign(data.mail[2],{agents:["claude","claude"],workerCount:2})
         Object.assign(data.mail[3],{agents:["","codex",""],workerCount:3})
         const types=["gemini","codex","claude","pi"]
@@ -157,6 +157,20 @@ with sync_playwright() as engine:
         assert working.get_attribute("data-tip")==("7 workers, 6 tasks" if locale=="en-US" else "7 位 worker，6 項工作")
         working.click()
         assert badges.count()==6
+        narrow.evaluate('''async()=>{
+          data.mail=[{...data.mail[0],workerCount:1,agents:['gemini']}]
+          const at=Date.now()-60000
+          data.recent=[{...data.mail[0],status:'done',updatedAt:at,doneAt:at,workerCount:2,
+            completions:[{agent:'codex',at},{agent:'codex',at:at-1000}]}]
+          await update()
+        }''')
+        assert working.inner_text().endswith('1')
+        done=narrow.locator('footer nav button').last
+        assert done.inner_text().endswith('2')
+        done.click()
+        assert narrow.locator('.row').count()==1 and badges.inner_text()=='x2'
+        narrow.locator('footer nav button').first.click()
+        assert narrow.locator('.row.in-progress').count()==1 and narrow.locator('.row').count()==1
         narrow.close()
     page.add_init_script("window.coldStart=true;window.details="+details)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())

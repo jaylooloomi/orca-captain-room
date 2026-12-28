@@ -281,7 +281,7 @@ export async function sendItemLink(
 
 export type QuestionRow = {
   number?: number
-  status: 'needs_you' | 'working' | 'in_progress'
+  status: 'needs_you' | 'working' | 'in_progress' | 'done'
   uid: string
   owner: string
   chat: string
@@ -306,15 +306,16 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
       const rows = db
         .prepare(
           `SELECT uid, number, owner_bot_id AS owner, chat_id AS chat, title,
-        updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
+        CASE WHEN status = 'done' THEN COALESCE(closed_at, updated_at) ELSE updated_at END AS updatedAt,
+        status FROM items WHERE closed_at IS NULL OR (status = 'done' AND closed_at > ?)`
         )
-        .all()
+        .all(Date.now() - 86400000)
       const refs = new Map<string, string[]>()
       try {
         for (const { id, record } of db.prepare(
           `SELECT item_uid AS id, ref AS record FROM item_links
-           JOIN items ON uid = item_uid WHERE closed_at IS NULL AND kind = 'dispatch'`
-        ).all()) {
+           JOIN items ON uid = item_uid WHERE (closed_at IS NULL OR (items.status = 'done' AND closed_at > ?)) AND kind = 'dispatch'`
+        ).all(Date.now() - 86400000)) {
           if (typeof id !== 'string' || typeof record !== 'string' || !record) continue
           if (!refs.has(id)) refs.set(id, [])
           refs.get(id)!.push(record)
@@ -325,9 +326,9 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
       const result: QuestionRow[] = []
       for (const raw of rows) {
         const { uid, number, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
-        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you'].includes(status))
+        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you', 'done'].includes(status))
           return null
-        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress') continue
+        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress' && status !== 'done') continue
         if (
           typeof uid !== 'string' ||
           !uid ||

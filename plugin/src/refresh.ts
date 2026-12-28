@@ -11,6 +11,7 @@ import {
   parseItems,
   projectMap,
   parseWorktreeBots,
+  botHomes,
   type BotInfo,
   type Envelope,
   type GroupRecord
@@ -99,6 +100,7 @@ export function createRefresher(deps: RefreshDeps) {
   const expired = (m: MailItem) =>
     m.status === 'failed' && m.settledAt !== undefined && deps.now() - m.settledAt > 7 * 86400000
   let projects = projectMap(null)
+  let homes = new Set<string>()
   let botByWorktree = new Map<string, string>()
   // A worktree may keep reporting its original bot name after a rename.
   let treeOwners = new Map<string, { raw: string; id: string }>()
@@ -317,6 +319,7 @@ export function createRefresher(deps: RefreshDeps) {
       if (wt.ok) {
         const previous = treeOwners
         treeOwners = new Map()
+        homes = botHomes(wt.result)
         botByWorktree = parseWorktreeBots(wt.result)
         const byName = new Map(bots.map((b) => [b.name, b.id]))
         const byId = new Map(bots.map((b) => [b.id, b.name]))
@@ -455,6 +458,7 @@ export function createRefresher(deps: RefreshDeps) {
         a.worktreeId
           ? {
               ...a,
+              inBotHome: homes.has(a.worktreeId),
               botName: botByWorktree.get(a.worktreeId) ?? null,
               project: projects.get(a.worktreeId)?.name ?? '',
               projectId: projects.get(a.worktreeId)?.id ?? ''
@@ -464,7 +468,12 @@ export function createRefresher(deps: RefreshDeps) {
       items: bots.flatMap(({ id, name }) => {
         const cached = itemsByBot.get(id) ?? []
         const live = (questions ?? []).filter((q) => q.owner === id && (q.status !== 'needs_you' || !dismissed.has(q.uid)))
-        const pending: MailItem[] = live.flatMap((q) =>
+        const pending: MailItem[] = live.flatMap((q): MailItem[] =>
+          q.status === 'done' ? [{
+            key: q.uid, itemId: q.uid, botName: name, text: q.title, sessionId: q.chat,
+            status: 'done', updatedAt: q.updatedAt, doneAt: q.updatedAt,
+            dispatchIds: q.dispatchIds ?? [], open: { kind: 'bot', botName: name, chatId: q.chat }
+          }] :
           parseItems({ items: [{ ...q, chat: { id: q.chat } }] }, name).map((m) => ({
             ...m,
             dispatchIds: [...new Set([

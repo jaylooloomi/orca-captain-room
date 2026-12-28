@@ -52,7 +52,7 @@ export function agentMail(rows: WorkerRow[], now = Date.now()): MailItem[] {
           : row.completedAt && now >= row.completedAt && now - row.completedAt < 86400000
             ? 'done'
             : null
-    if (!status || (status === 'done' && row.kind === 'chat' && row.isBotChat && row.botName)) continue
+    if (!status || (status === 'done' && (row.inBotHome || (row.isBotChat && row.botName)))) continue
     out.push({
       key: `agent:${row.key}`,
       // The label is display text only: a click goes to the worker itself, never to a bot named by it.
@@ -136,15 +136,16 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }))
 
   const sessions = new Map(input.agents.filter((a) => a.sessionId).map((a) => [a.sessionId, a]))
+  const agentRows = agentMail(input.agents, input.now)
   const original = sortMail(
     combineMail(
       input.items
-        .filter((m) => !m.linkedOnly)
+        .filter((m) => !m.linkedOnly && m.status !== 'done')
         .map((m) => {
           const a = sessions.get(m.sessionId)
           return a ? { ...m, project: a.project ?? '', agent: m.agent || a.agent || '' } : m
         }),
-      agentMail(input.agents, input.now)
+      agentRows
     )
   )
   const mail = mergeDispatches(input, original)
@@ -161,6 +162,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     groups,
     unassigned: sortWorkers(workerRows.filter((w) => !input.bots.some((b) => b.name === w.botName))),
     mail,
+    recent: recentMail(input, agentRows),
     waiting: mail.filter((m) => m.status === 'needs-you').length,
     countStatus: countStatusOf({
       itemsAt: input.itemsAt ?? null,
@@ -208,7 +210,8 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
   }
   for (const [id, rows] of items) {
     const workers = linked.get(id) ?? []
-    const candidates = [...rows.filter((r) => !r.linkedOnly), ...workers]
+    const candidates = [...rows.filter((r) => !r.linkedOnly && (r.status !== 'done' ||
+      (!r.dispatchIds?.length && input.now >= r.updatedAt && input.now - r.updatedAt < 86400000))), ...workers]
     if (!candidates.length) continue
     const best = sortMail(candidates)[0]
     const base = rows.find((m) => m.key === id) ?? rows[0]
@@ -230,6 +233,49 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
       ...(first?.project ? { project: first.project } : {}),
       ...(agent ? { agent } : {})
     })
+  }
+  return sortMail(result)
+}
+
+// Recent is independent of the status that wins in All. Keep individual times
+// so an open panel can age out workers separately without another CLI read.
+function recentMail(input: SnapshotInput, agents: MailItem[]): MailItem[] {
+  const items = new Map<string, MailItem>()
+  const owner = new Map<string, string>()
+  for (const m of input.items) {
+    const id = m.itemId ?? m.key
+    if (!items.has(id) || m.key === id) items.set(id, m)
+    for (const ref of m.dispatchIds ?? []) {
+      const session = input.dispatches?.get(ref)
+      if (session) owner.set(session, id)
+    }
+  }
+  const groups = new Map<string, MailItem[]>()
+  const seen = new Set<string>()
+  const result: MailItem[] = []
+  for (const m of sortMail(agents.filter(a => a.status === 'done'))) {
+    const key = m.sessionId || m.key
+    if (seen.has(key)) continue
+    seen.add(key)
+    const id = m.sessionId && owner.get(m.sessionId)
+    if (!id) result.push({ ...m, updatedAt: m.doneAt! })
+    else {
+      if (!groups.has(id)) groups.set(id, [])
+      groups.get(id)!.push(m)
+    }
+  }
+  for (const [id, m] of items) {
+    const rows = groups.get(id)
+    if (!rows) {
+      const at = m.doneAt ?? m.updatedAt
+      if (m.status === 'done' && !m.dispatchIds?.length && at <= input.now && input.now - at < 86400000)
+        result.push({ ...m, updatedAt: at, workerCount: 1 })
+      continue
+    }
+    const completions = rows.map(r => ({ at: r.doneAt!, agent: r.agent ?? '' })).sort((a,b) => b.at - a.at)
+    const at = completions[0].at
+    result.push({ ...m, key: id, status: 'done', updatedAt: at, doneAt: at, completions,
+      workerCount: rows.length, agents: completions.map(c => c.agent), agent: completions[0].agent })
   }
   return sortMail(result)
 }

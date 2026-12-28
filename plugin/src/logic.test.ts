@@ -393,3 +393,32 @@ test('a worker with nothing to open refuses instead of guessing', () => {
   assert.equal(planWorker({ kind: 'worker', sessionId: null, worktreeId: 'folder:fw-1', botName: 'bot-alpha' }).type, 'workspace')
   assert.equal(planWorker({ kind: 'worker', sessionId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
 })
+
+test('混合派工在全部只有一列，進行中一人，剛完成兩人且不重複', () => {
+  const a = worker({ key:'a', sessionId:'a', agent:'claude', state:'done', completedAt:90 })
+  const snap = buildSnapshot({
+    bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now: 100,
+    dispatches: new Map([['one','a'],['two','b'],['three','c']]),
+    agents: [a, a, worker({ key:'b', sessionId:'b', agent:'codex', state:'done', completedAt:95 }),
+      worker({ key:'c', sessionId:'c', agent:'gemini', state:'working' })],
+    items: [item({ key:'mixed', status:'in-progress', dispatchIds:['one','two','three'] })]
+  })
+  assert.equal(snap.mail.length, 1)
+  assert.equal(snap.mail[0].status, 'in-progress')
+  assert.equal(snap.mail[0].workerCount, 1)
+  assert.equal(snap.recent?.length, 1)
+  assert.equal(snap.recent?.[0].workerCount, 2)
+  assert.deepEqual(snap.recent?.[0].agents, ['codex','claude'])
+  assert.equal(snap.recent?.[0].updatedAt, 95)
+})
+
+test('剛完成只額外計算無派工的近期完成項目，排除家目錄與過期資料', () => {
+  const snap = buildSnapshot({
+    bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now: 86400001,
+    agents: [worker({ state:'done', inBotHome:true, completedAt:90 })],
+    items: [item({ key:'solo', status:'done', updatedAt:95 }),
+      item({ key:'old', status:'done', updatedAt:1 }),
+      item({ key:'linked', status:'done', updatedAt:95, dispatchIds:['ref'] })]
+  })
+  assert.deepEqual(snap.recent?.map(m => m.key), ['solo'])
+})

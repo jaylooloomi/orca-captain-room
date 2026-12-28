@@ -36,6 +36,18 @@ export const isFolderKey = (worktreeId: string | null): boolean =>
   worktreeId !== null && worktreeId.startsWith('folder:')
 
 /** `orca agent list --json` → result.agents. Rows without a session id still get a key. */
+export function botHomes(result: unknown): Set<string> {
+  const ids = new Set<string>()
+  if (isObject(result) && Array.isArray(result.worktrees)) {
+    for (const row of result.worktrees) {
+      if (!isObject(row) || typeof row.worktreeId !== 'string') continue
+      const path = str(row.path) ?? str(row.worktreePath)
+      if (path && /(^|\/)\.orca\/bots\//i.test(path.replaceAll('\\', '/'))) ids.add(row.worktreeId)
+    }
+  }
+  return ids
+}
+
 export function parseAgents(result: unknown, botByWorktree: Map<string, string>): WorkerRow[] {
   const list = isObject(result) && Array.isArray(result.agents) ? result.agents : []
   const rows: WorkerRow[] = []
@@ -49,7 +61,8 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       state: normalizeState(raw.state),
       ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}),
       ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
-      ...(raw.state === 'done' && typeof raw.updatedAt === 'number' ? { completedAt: raw.updatedAt } : {}),
+      ...(raw.state === 'done' && typeof raw.stateStartedAt === 'number' ? { completedAt: raw.stateStartedAt } :
+        raw.state === 'done' && typeof raw.updatedAt === 'number' ? { completedAt: raw.updatedAt } : {}),
       kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
       sessionId,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
