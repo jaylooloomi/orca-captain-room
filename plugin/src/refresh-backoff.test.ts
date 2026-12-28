@@ -16,6 +16,10 @@ interface Opts {
   items?: Record<string, unknown[]>
   /** When true, workspace.list reports one working workspace, so agents.list is called. */
   busyWorkspace?: boolean
+  /** The rows `orca agent list` returns. */
+  cliAgents?: () => unknown[]
+  /** When true, the group cache write throws. */
+  storageFails?: () => boolean
 }
 
 function harness(opts: Opts = {}) {
@@ -38,6 +42,7 @@ function harness(opts: Opts = {}) {
       return { ok: true, result: { items: opts.items?.[bot] ?? [] } }
     }
     if (key === 'worktree ps') return { ok: true, result: { worktrees: [] } }
+    if (key === 'agent list') return { ok: true, result: { agents: opts.cliAgents?.() ?? [] } }
     return { ok: true, result: { agents: [] } }
   }
   const deps: RefreshDeps = {
@@ -68,6 +73,7 @@ function harness(opts: Opts = {}) {
     storageGet: async () => null,
     storageSet: async () => {
       storageWrites++
+      if (opts.storageFails?.()) throw new Error('disk full')
     },
     setStatus: async (text) => {
       statuses.push(text)
@@ -183,4 +189,72 @@ test('a slow older host pass cannot overwrite a newer result', async () => {
   resolveFirst({ agents: [{ orcaSessionId: 'host-s1', state: 'blocked', title: '等待', terminalId: 'term-1' }] })
   await Promise.all([first, second])
   assert.equal(h.refresher.snapshot()?.waiting, 0, 'the newer pass (done) must win over the older one (blocked)')
+})
+
+// ---- host rows and CLI rows: the newer successful read wins; a shown host row that failed is stale --
+test('a CLI row newer than the last good host pass is shown when the host pass fails', async () => {
+  let cli: unknown[] = []
+  let hostDown = false
+  const h = harness({
+    busyWorkspace: true,
+    cliAgents: () => cli,
+    hostFails: () => hostDown,
+    agentsList: () => ({ agents: [{ sessionId: 'sess-1', state: 'working', title: '工作', terminalId: 'term-1' }] })
+  })
+  h.refresher.touchPanel()
+  await h.refresher.hostPass() // the host says working
+  cli = [{ orcaSessionId: 'sess-1', state: 'waiting', title: '等待' }]
+  await h.minutes(1, () => h.refresher.heartbeat()) // the CLI read is newer and says waiting
+  hostDown = true
+  await h.refresher.hostPass() // the host pass now fails
+  assert.equal(h.statuses.at(-1), '等你 1', 'the newer CLI row must not be hidden by the older host row')
+})
+
+test('a host row still shown after its pass failed makes the count stale', async () => {
+  let hostDown = false
+  const h = harness({
+    busyWorkspace: true,
+    hostFails: () => hostDown,
+    agentsList: () => ({ agents: [{ sessionId: 'sess-2', state: 'blocked', title: '等待', terminalId: 'term-2' }] })
+  })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat()) // the CLI list is read (empty), so the count is known
+  await h.refresher.hostPass() // the host says blocked
+  hostDown = true
+  await h.refresher.hostPass()
+  assert.equal(h.statuses.at(-1), '等你 1（資料舊）', `status was ${h.statuses.at(-1)}`)
+})
+
+test('a host row newer than the last CLI read is not replaced by the older CLI row', async () => {
+  const h = harness({
+    busyWorkspace: true,
+    cliAgents: () => [{ orcaSessionId: 'sess-3', state: 'waiting', title: '等待' }],
+    agentsList: () => ({ agents: [{ sessionId: 'sess-3', state: 'done', title: '完成', terminalId: 'term-3' }] })
+  })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat()) // CLI read: waiting
+  await h.refresher.hostPass() // host read later: done
+  assert.equal(h.statuses.at(-1), '等你 0', `status was ${h.statuses.at(-1)}`)
+})
+
+// ---- every entry point honours the host retry time -----------------------------------------------
+test('a failed host pass is not retried by an event or an explicit call before its retry time', async () => {
+  const h = harness({ busyWorkspace: true, hostFails: () => true })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  await h.refresher.hostPass() // fails; the next try is due 5 minutes later
+  const before = h.host.filter((m) => m === 'workspace.list').length
+  h.refresher.onAgentEvent() // an event: debounced, then a host pass
+  await h.refresher.hostPass() // an explicit call, such as the panel asking for a snapshot
+  await h.minutes(2, () => h.refresher.heartbeat()) // still inside the backoff
+  const after = h.host.filter((m) => m === 'workspace.list').length
+  assert.equal(after - before, 0, `host pass ran ${after - before} times inside its backoff`)
+})
+
+// ---- a group cache write that keeps failing is retried with backoff ------------------------------
+test('a group cache write that keeps failing is retried with backoff, not every minute', async () => {
+  const h = harness({ storageFails: () => true })
+  h.refresher.touchPanel()
+  await h.minutes(60, () => h.refresher.heartbeat())
+  assert.ok(h.storageWrites() <= 6, `storage write attempted ${h.storageWrites()} times in an hour while it keeps failing`)
 })

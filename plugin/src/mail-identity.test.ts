@@ -121,3 +121,32 @@ test('a click on an item opens its own chat, not the Home Chat', () => {
 test('a bot click without a chat still goes through the Home Chat lookup', () => {
   assert.equal(planOpen({ kind: 'bot', botName: 'bot-01' }).type, 'bot-home')
 })
+
+// ---- a bot's own chat that needs a reply, with no item, opens that bot's chat --------------------
+const botChatRow = (over: Partial<WorkerRow>): WorkerRow => ({
+  key: 'sess-a',
+  title: '等回覆',
+  state: 'waiting',
+  kind: 'chat',
+  source: 'cli',
+  sessionId: 'sess-a',
+  terminalId: null,
+  botName: 'bot-a',
+  worktreeId: 'folder:fake-folder-a',
+  isBotChat: true,
+  ...over
+})
+
+test('a bot chat that is waiting, with no item, opens that bot\'s own chat by its session id', () => {
+  const snap = buildSnapshot(emptyInput([botChatRow({})], []))
+  const plan = planOpen(snap.mail[0].open)
+  assert.equal(plan.type, 'bot-chat', 'a bot chat must open its conversation, not the worker')
+  assert.deepEqual(plan.type === 'bot-chat' ? { botName: plan.botName, chatId: plan.chatId } : null, { botName: 'bot-a', chatId: 'sess-a' })
+})
+
+test('a folder workspace with no bot opens that workspace with its own folder id, not a second prefix', () => {
+  const snap = buildSnapshot(emptyInput([botChatRow({ botName: null, isBotChat: true, sessionId: null, worktreeId: 'folder:fake-folder-b' })], []))
+  const plan = planOpen(snap.mail[0].open)
+  assert.equal(plan.type, 'workspace', 'a folder workspace must be shown as a workspace')
+  assert.equal(plan.type === 'workspace' ? plan.workspaceId : null, 'folder:fake-folder-b')
+})

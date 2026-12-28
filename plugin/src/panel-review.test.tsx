@@ -37,6 +37,18 @@ test('a picture that is missing is asked for again on the next refresh', async (
   await view.unmount()
 })
 
+test('a picture whose file is missing shows a notice that it will be tried again', async () => {
+  const host = mockHost({
+    requests: {
+      'captain.snapshot': () => withPicture('gone-bot:1'),
+      'captain.avatar': () => ({ dataUrl: null, reason: 'missing' })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: '頭像檔案找不到，稍後會再試' }), 'a missing picture must be visible on the panel')
+  await view.unmount()
+})
+
 test('a picture that cannot be read for a moment shows a notice that it will be tried again', async () => {
   const host = mockHost({
     requests: {
