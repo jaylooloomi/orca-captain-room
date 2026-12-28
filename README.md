@@ -18,6 +18,14 @@
   <a href="docs/media/captain-en.mp4"><img src="docs/images/captain-en.webp" width="900" alt="Animated preview of CaptainRoom in Orca's right sidebar, using fake data in dark and light themes. It shows the Departments, Everyone and Projects views and the inbox filters. Click to watch the full video."></a>
 </p>
 
+## Core value: hand work to a department, not to one bot
+
+Once your bots are sorted into departments, you hand one task to a whole department. Its bots split the work among themselves, get it done, and report back to you.
+
+With a single bot you often have to spell out every detail and keep checking on it. With a department, the bots divide and hand off the work themselves, and you come back only when a decision is needed. That frees your attention.
+
+Departments are Orca bot groups. Splitting work, @-mentioning each other to hand off, and reporting back happen in Orca's group room and depend on each bot's own instructions. CaptainRoom shows you, at a glance, who in each department is doing what and what is waiting for you.
+
 ## What it solves
 
 When several bots work in parallel, the hard part is knowing which one needs you, which one failed, and which one is still running. CaptainRoom shows that in one panel next to your chat, so you check in only when something needs a decision.
