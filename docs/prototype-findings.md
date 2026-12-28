@@ -251,7 +251,7 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
-內容雜湊（clean checkout：`git archive HEAD plugin` 解到暫存目錄後執行 `orca plugin inspect`，plugin/ 內容與 09122e4 相同）：`063b6ebd5bcdc9632c5d6b4a239a74c2f7f1143a2a2f05f22c6884d15d85f8f6`，31 個檔案，160660 bytes。前一版（3b1fa4a）為 `ad896f1c…`。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
+內容雜湊（clean checkout：`git archive HEAD plugin` 解到暫存目錄後執行 `orca plugin inspect`，plugin/ 內容與 9eaacf8 相同）：`0e7e26adbb12fb4ba5fcd58be5e15baef8c497651226ec9455a681455ce6193a`，30 個檔案，151459 bytes。前一版（09122e4）為 `063b6ebd…`。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
 
 要載入（擁有者自行執行，我沒有執行）：
 
