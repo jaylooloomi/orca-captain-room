@@ -207,6 +207,9 @@ with sync_playwright() as engine:
     assert probe.get_by_text("所有卡片都已隱藏，按齒輪即可開啟。").count()==1
     assert probe.evaluate("!db.preferences.showCrew && !db.preferences.showLoose && db.preferences.pins.length===2")
     probe.close()
+    # Orca 樣式規格，2026-12-29 右側欄量測。對比下限為船長室明暗主題回歸門檻。
+    spec=dict(visible=True,gap=4,padding=8,height=28,icon=16,border=0,graySpread=10,
+              contrast=1.7,shift=1,center=.5,widthDelta=.5,hit=24,badge=14)
     maxima=[0,0,0]
     for lang in ['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de']:
         sample=browser.new_page(locale='fr' if lang=='en' else 'en',viewport={'width':320,'height':800})
@@ -218,6 +221,16 @@ with sync_playwright() as engine:
           /\\p{L}/u.test(s) && JSON.stringify(s.match(/[{][^}]+[}]/g))===JSON.stringify(row[0].match(/[{][^}]+[}]/g)))) &&
           ['zh-TW','zh-Hant','zh-HK','zh-MO','zh-Hans','zh-CN','zz'].map(language).join()==='zh-Hant,zh-Hant,zh-Hant,zh-Hant,zh,zh,en' &&
           Object.values(messages).every(row=>row.every((s,i)=>[1,2,4].includes(i)||!/[一-鿿]/.test(s)))''')
+        # 直接測排序函式，不依賴 DOM。
+        assert sample.evaluate("""()=>{
+          const rows=['010-X','Zulu','02-X','Alpha','01-X','中文','00-X','Alpha','A']
+            .map((name,id)=>({name,id:String(id),workers:[1,8].includes(id)?[{}]:[]}))
+          const ids=()=>orderEveryone([...rows].reverse(),locale).map(b=>b.id).join('')
+          const tail='Alpha'.localeCompare('中文',locale)<0?'375':'537'
+          if(ids()!=='816420'+tail) return false
+          rows[0].name='00-A'
+          return ids()==='810642'+tail
+        }"""),lang
         for width in [320,596,700,1200]:
             sample.set_viewport_size(dict(width=width,height=800))
             for theme in ['light','dark']:
@@ -233,10 +246,68 @@ with sync_playwright() as engine:
                         const r=range.getBoundingClientRect(), b=t.getBoundingClientRect()
                         return [Math.abs(r.left+r.right-b.left-b.right)/2,Math.abs(r.top+r.bottom-b.top-b.bottom)/2]
                       })
-                      return [Math.max(...widths)-Math.min(...widths),...offsets.flat(),
-                        ...Array.from(document.querySelectorAll('nav,nav button span'),n=>Math.max(0,n.scrollWidth-n.clientWidth))]
+                      const pins=[...document.querySelectorAll('.chip button[aria-pressed]')]
+                      const rect=n=>n.getBoundingClientRect()
+                      const measurements={}
+                      const boxes=[]
+                      for(const [label,nodes] of [['檢視分頁',tabs],['Bot',pins]]) {
+                        nodes.forEach((n,i)=>{
+                          const r=rect(n), style=getComputedStyle(n), key=label+i
+                          boxes.push(r.x,r.y,r.width,r.height)
+                          if(i && r.y===rect(nodes[i-1]).y)
+                            measurements[key+' 間隔']=['gap',r.x-rect(nodes[i-1]).right]
+                          measurements[key+' 左留白']=['padding',parseFloat(style.paddingLeft)]
+                          measurements[key+' 右留白']=['padding',parseFloat(style.paddingRight)]
+                          if(nodes===tabs) measurements[key+' 高度']=['height',r.height]
+                        })
+                      }
+                      const rgb=color=>{
+                        const ctx=document.createElement('canvas').getContext('2d')
+                        ctx.fillStyle=color
+                        ctx.fillRect(0,0,1,1)
+                        return [...ctx.getImageData(0,0,1,1).data]
+                      }
+                      const lum=c=>rgb(c).slice(0,3).reduce((sum,x,i)=>{
+                        x/=255
+                        return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+                      },.05)
+                      const card=getComputedStyle(document.querySelector('section article'))
+                      const ratio=lum(card.borderTopColor)/lum(card.backgroundColor)
+                      measurements['卡片框線對比']=['contrast',Math.max(ratio,1/ratio),'>=']
+                      const sel=getComputedStyle(tabs[0]), gray=rgb(sel.backgroundColor).slice(0,3)
+                      measurements['選取灰底色差']=['graySpread',Math.max(...gray)-Math.min(...gray),'<=']
+                      measurements['選取背景可見']=['visible',rgb(sel.backgroundColor)[3]===255 && lum(sel.backgroundColor)!==lum(card.backgroundColor)]
+                      measurements['選取框線']=['border',parseFloat(sel.borderWidth)]
+                      measurements['設定圖示']=['icon',rect(document.querySelector('.settingsButton svg')).width]
+                      for(const [i,n] of document.querySelectorAll('.chip .flat').entries()){
+                        const r=rect(n)
+                        measurements['叉號'+i]=['hit',Math.min(r.width,r.height),'>=']
+                        measurements['叉號範圍'+i]=['gap',r.right-rect(n.parentNode).right,'<=']
+                      }
+                      const labels=[...document.querySelectorAll('main>nav button span,.chip button[aria-pressed] span:last-child')]
+                      for(const [i,n] of document.querySelectorAll('main>nav .corner,.chip .corner').entries()){
+                        const r=rect(n), parent=rect(n.closest('nav,header'))
+                        measurements['標記大小'+i]=['badge',r.width]
+                        measurements['標記完整且避開文字'+i]=['visible',r.top>=parent.top && r.right<=parent.right &&
+                          document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===n.closest('button') &&
+                          labels.every(l=>{const b=rect(l);return r.left>=b.right || r.right<=b.left || r.bottom<=b.top || r.top>=b.bottom})]
+                      }
+                      return [boxes,measurements,[Math.max(...widths)-Math.min(...widths),...offsets.flat(),
+                        ...Array.from(document.querySelectorAll('nav,nav button span'),n=>Math.max(0,n.scrollWidth-n.clientWidth))]]
                     }""")
-                    assert max(values)<=.5,(lang,width,setting,values)
+                    boxes,measurements,values=values
+                    if setting:
+                        measurements['設定前後最大位移']=['shift',max(abs(a-b) for a,b in zip(boxes,normal,strict=True)),'<=']
+                    else:
+                        normal=boxes
+                    measurements['分頁寬差']=['widthDelta',values[0],'<=']
+                    measurements['文字置中偏移']=['center',max(values[1:7]),'<=']
+                    for component,(key,actual,*op) in measurements.items():
+                        expected=spec[key]
+                        relation=op[0] if op else '='
+                        ok={'=':actual==expected,'<=':actual<=expected,'>=':actual>=expected}[relation]
+                        assert ok,f'{lang} {width} {theme} 設定={setting} {component} 應為 {relation} {expected}，實際 {actual}'
+                    assert max(values[7:])==0,(lang,width,setting,values)
                     for i,v in enumerate([values[0],max(values[1:7:2]),max(values[2:7:2])]):
                         maxima[i]=max(maxima[i],v)
                     if setting: sample.keyboard.press("Escape")
@@ -254,8 +325,8 @@ with sync_playwright() as engine:
             assert sample.evaluate('''()=>[...document.querySelectorAll('.corner')].every(icon=>{
               const rect=icon.getBoundingClientRect(), button=icon.closest('button')
               const label=button.closest('.chip')?.querySelector('button span:last-child') || button.querySelector('span:last-of-type')
-              return rect.width===17 && rect.height===17 && button.offsetHeight>=24 && button.offsetWidth>=24 &&
-                (!label || label.getBoundingClientRect().right<=rect.left+1)
+              return rect.width===14 && rect.height===14 && button.offsetHeight>=24 && button.offsetWidth>=24 &&
+                (!label || label.getBoundingClientRect().right<=rect.left+1 || label.getBoundingClientRect().top>=rect.bottom)
             }) && [...document.querySelectorAll('.grouped .choice input')].every(n=>{
               const r=n.getBoundingClientRect(), card=n.closest('article'), h=card.querySelector('.heading,.extraHeading').getBoundingClientRect()
               return Math.abs((r.top+r.bottom-h.top-h.bottom)/2)<1 && Math.abs(card.getBoundingClientRect().right-r.right-11)<1
@@ -567,6 +638,29 @@ with sync_playwright() as engine:
             crew.hover()
             assert page.locator(".tip").inner_text()=="沒有 Bot 負責的 Agent"
             page.screenshot(path=out/("crew-"+mode+"-"+theme+".png"))
+    click("全員集合")
+    page.evaluate("""async()=>{
+        const [first,second,idle]=data.bots
+        const extras=["010-資料","Beta","02-設計","測試","00-編輯","測試","01-工程","Alpha"]
+            .map((name,i)=>({...idle,id:"demo"+i,name,workers:[]}))
+        data.bots=[...extras.reverse(),{...first,name:"Zulu"},second]
+        await update()
+    }""")
+    def everyone_ids():
+        return page.locator("section article").evaluate_all("""cards=>cards.map(card=>
+            card.querySelector('[data-portrait]')?.dataset.portrait ?? 'crew')""")
+    active=["b2","b0","crew"]
+    mixed=page.evaluate("""()=>data.bots.filter(b=>!b.workers.length && !/^0/.test(b.name))
+        .sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant') || a.id.localeCompare(b.id)).map(b=>b.id)""")
+    assert mixed.index("demo3") < mixed.index("demo5")
+    for width in [596,700]:
+        page.set_viewport_size(dict(width=width,height=950))
+        assert everyone_ids()==active+["demo4","demo6","demo2","demo0"]+mixed
+        page.mouse.move(0,0)
+        page.screenshot(path=out/f"everyone-{width}.png",full_page=True)
+    page.evaluate("async()=>{data.bots.find(b=>b.id==='demo0').name='03-資料';await update()}")
+    page.evaluate("async()=>{data.bots.find(b=>b.id==='demo2').name='09-設計';await update()}")
+    assert everyone_ids()==active+["demo4","demo6","demo0","demo2"]+mixed
     click("部門群組")
     page.evaluate("async()=>{data=originalData;await update()}")
     for width in [360,700]:

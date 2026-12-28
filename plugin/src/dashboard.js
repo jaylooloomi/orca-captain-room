@@ -569,6 +569,13 @@ function memberList(parent, rows, groupId = null) {
     tasks(parent, b.workers)
   }
 }
+function orderEveryone(people, locale) {
+  return people.sort((a, b) => {
+    if (a.workers.length || b.workers.length) return Number(!a.workers.length) - Number(!b.workers.length)
+    return a.name.localeCompare(b.name, locale, { numeric: true }) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  })
+}
 function tree(parent) {
   const columns = el('div', parent, 'columns')
   const people = [...bots]
@@ -647,7 +654,7 @@ function tree(parent) {
       }
     }
   } else if (mode === 1) {
-    for (const b of people.sort((a, b) => Number(!a.workers.length) - Number(!b.workers.length))) {
+    for (const b of orderEveryone(people, locale)) {
       const a = el('article', columns, b.workers.length ? '' : 'muted')
       person(a, b)
       for (const p of new Set(b.workers.map((w) => w.project || noProject))) {
