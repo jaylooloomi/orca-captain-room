@@ -1,0 +1,548 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import tempfile
+import subprocess
+import json
+
+# Exercise the production parser on a synthetic item show reply before rendering.
+details = subprocess.check_output(["node", "--input-type=module", "-"], input=r"""
+import { itemDetail } from './plugin/src/parse.ts'
+const text = '說明\n\n題目？\n   - 選項一\n   - 選項二'
+const ask = {context:'說明',questions:[
+  {prompt:'題目？',options:[{label:'選項一',detail:'包含測試資料'},{label:'選項二'}]},
+  {prompt:'其他建議？'}
+]}
+const event = {id:'current',kind:'commented',data:{text,ask,images:[{},{}]}}
+const item = {uid:'demo',title:'確認下一次更新內容',status:'needs-you',question:{eventId:'current',text,
+  decisions:[{question:'題目？',replies:[{label:'選項一'},{label:'選項二'}]}]}}
+const read = (item,events)=>itemDetail({ok:true,result:{item,events}},'demo')
+console.log(JSON.stringify({
+  waiting:read(item,[event]),
+  plain:read(item,[{id:'current',data:{text}}]),
+  unavailable:read({...item,question:null,lastEventId:'later'},[event])
+}))
+""", cwd=Path(__file__).parent, encoding="utf8")
+if not details.strip():
+    raise RuntimeError("Node 未輸出待答測試資料，無法啟動面板測試")
+try:
+    fixtures = json.loads(details)
+except json.JSONDecodeError as error:
+    raise RuntimeError("Node 輸出的待答測試資料不是有效的 JSON") from error
+for name, state in {"waiting": "waiting", "plain": "waiting", "unavailable": "unavailable"}.items():
+    fixture = fixtures.get(name) if isinstance(fixtures, dict) else None
+    if not isinstance(fixture, dict) or fixture.get("state") != state:
+        raise RuntimeError(f"待答測試資料缺少 {name} 或狀態不符，預期為 {state}")
+
+out = Path(tempfile.mkdtemp(prefix="captain-"))
+print(out)
+with sync_playwright() as engine:
+    browser = engine.chromium.launch(channel="msedge", ignore_default_args=["--hide-scrollbars"])
+    page = browser.new_page(locale="zh-TW", viewport={"width":700,"height":800})
+    page.set_default_timeout(2500)
+    page.on("pageerror",lambda error:print(error))
+    errors=[]
+    page.on("console",lambda m:errors.append(m.text) if m.type=="error" else None)
+    checker=(Path(__file__).parent/"plugin/src/strict-json.js").read_text(encoding="utf8")
+    bridge=checker.replace("export function strictJson","function strictJson")+"""
+    const wire=value=>structuredClone(strictJson(value))
+    function checked(host){
+      const {request}=host.plugin, {get,set}=host.storage
+      host.plugin.request=async (key,...args)=>{
+        const reply=await request(key,...wire(args))
+        try{return wire(reply)}
+        catch {throw Object.assign(Error("private-fixture answered with a non-JSON value"),{code:"invalid_result"})}
+      }
+      host.storage.get=async k=>wire(await get(k))
+      host.storage.set=async (k,v)=>set(k,wire(v))
+      return host
+    }
+    """
+    page.add_init_script(bridge+"""
+    const projects=Array.from({length:6},(_,i)=>"Project "+(i+1))
+    const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,worktreeId:null,botName:"bot",title:"測試工作 "+i,projectId:"p"+i%5,project:projects[i%5]}]}))
+    const groups=["Demo Live","Demo Video","Demo Dev"].map((name,i)=>({id:"g"+i,name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
+    const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",workerCount:i===1?3:1,updatedAt:i===6?0:Date.now()-([0,5,120,1440,4320,12000][i]??10)*60000,open:{kind:"bot",botName:bots[i%13].name}}))
+    mail[1].itemId="demo"
+    window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
+    window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
+    window.clearInterval=id=>intervals.delete(id)
+    window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
+    window.clearTimeout=id=>delays.delete(id)
+    window.data={botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
+    window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
+    if(location.hash==="#legacy")Object.assign(db.preferences,{hiddenGroups:{},split:"bad"})
+    if(location.hash==="#restore"){
+      db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
+      data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
+    }
+    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    calls[k]=(calls[k]||0)+1
+    if(k==="captain.detail"){
+      if(window.details[window.detail])return {...window.details[window.detail],updatedAt:Date.now()}
+      if(window.detail==="loading")return new Promise(()=>{})
+      return {state:window.detail||"waiting",title:"確認下一次更新內容",updatedAt:Date.now(),
+        text:"請確認這次的發布範圍。",attachments:2,questions:Array.from({length:window.long?20:1},()=>({
+          question:"這次要包含哪些功能？",options:["部門顯示與回覆預覽","僅調整部門顯示","<img src=x> 保留文字"]}))}
+    }
+    if(k==="captain.fault"){faults.push(v);if(window.failFault)throw Error();return {ok:true}}
+    if(k==="captain.heartbeat")return {version:window.version||1}
+    if(k==="captain.avatar" && window.avatarReply)return avatarReply(v)
+    if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
+    if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
+    if(k==="captain.snapshot"){if(!data)throw Error();return data}
+    window.last=v;return {ok:true}
+    }}})
+    """)
+    page.add_init_script("window.coldStart=true;window.details="+details)
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
+    assert "讀取中" in page.locator("main").inner_text()
+    assert not page.locator("form").count()
+    page.evaluate("async()=>{coldStart=false;await update()}")
+    def click(name):
+        page.get_by_role("button",name=name,exact=True).first.click()
+    def shot(name):
+        assert page.evaluate("['body','main','header','section','.list','form'].every(s=>{const n=document.querySelector(s);return !n||n.scrollWidth<=n.clientWidth})"),name
+        page.evaluate("()=>Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))")
+        page.screenshot(path=out/(name+".png"))
+    page.locator(".mates input").nth(2).check()
+    page.locator(".mates input").nth(0).check()
+    failures=[]
+    def check(name,expr):
+        if not page.evaluate(expr): failures.append(name)
+    stable="async()=>{const s=document.querySelector('form input');s.focus();await update();return document.activeElement===s&&s.checked}"
+    check("引導焦點",stable)
+    def scroll_shots(selector,name):
+        area=page.locator(selector).first
+        area.evaluate("n=>n.scrollTop=0")
+        assert area.evaluate("n=>n.scrollHeight>n.clientHeight && getComputedStyle(n,'::-webkit-scrollbar').width==='12px'"),name
+        box=area.bounding_box()
+        page.mouse.move(1,1)
+        shot("scroll-"+name)
+        page.mouse.move(box["x"]+box["width"]-6,box["y"]+15)
+        shot("thumb-"+name)
+        page.mouse.move(1,1)
+    def hover(selector,name):
+        target=page.locator(selector).first
+        target.hover()
+        page.wait_for_timeout(180)
+        print(name,target.evaluate("""n=>{let p=n.parentElement
+          while(p.parentElement&&getComputedStyle(p).backgroundColor==='rgba(0, 0, 0, 0)')p=p.parentElement
+          return [getComputedStyle(n).backgroundColor,getComputedStyle(p).backgroundColor]}"""))
+        shot("hover-"+name)
+    shot("guide1")
+    assert page.evaluate("""async()=>{
+      const input=document.querySelector('.mates input')
+      data.bots[0].avatarKey='mascot:B1'
+      await update()
+      return input.checked && document.activeElement===input && document.querySelector('.mates img').src===icons.B1
+    }""")
+    shot("avatar-guide")
+    page.evaluate("async()=>{data.bots[0].avatarKey='mascot:A1';await update()}")
+    for theme in ["light","dark"]:
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        page.set_viewport_size(dict(width=360,height=500))
+        scroll_shots(".mates","guide-"+theme)
+    page.set_viewport_size(dict(width=700,height=800))
+    click("下一步")
+    assert page.locator(".departments input").count()==3
+    assert page.locator(".departments .crest").count()==3
+    def check_crests(selector):
+        assert page.locator(selector+" .crest").evaluate_all("""nodes=>nodes.length===3&&
+          nodes.every(n=>n.complete&&n.naturalWidth&&n.alt===''&&n.getAttribute('aria-hidden')==='true')""")
+    check_crests(".departments")
+    shot("guide2")
+    page.locator(".departments input").first.click()
+    for width in [360,700]:
+        for theme in ["light","dark"]:
+            page.set_viewport_size(dict(width=width,height=800))
+            page.evaluate("x=>document.documentElement.className=x",theme)
+            shot(f"guide2-{width}-{theme}")
+    page.locator(".departments input").first.click()
+    click("下一步")
+    assert page.locator("input").count()==2 and not page.locator("input:checked").count()
+    assert not page.get_by_text("全部顯示").count()
+    for i in range(2): page.locator("input").nth(i).check()
+    shot("guide3")
+    click("進入船長室")
+    assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
+    check_crests(".heading")
+    page.evaluate("async()=>{data.groups.push({id:'extra',name:'Demo',members:[],folderWorkspaceId:null});await update()}")
+    page.set_viewport_size(dict(width=700,height=1000))
+    for theme in ["light","dark"]:
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        page.locator(".crest").last.evaluate("n=>n.decode()")
+        assert page.locator(".crest").last.get_attribute("data-crest")=="general"
+        shot("crests-"+theme)
+    page.evaluate("async()=>{data.groups.pop();await update()}")
+    page.set_viewport_size(dict(width=700,height=800))
+    check("徽章優先序與完整單字","""async()=>{
+      for(const [name,expected] of Object.entries({
+        "軟體":"dev","測試開發":"dev","DeV live video":"dev","影片":"video","影音":"video",
+        "VIDEO 直播":"video","直播":"live","vTuBe":"live","LIVE":"live","device":"general",
+        "delivery":"general","Demo":"general","live2":"general","Demo Live":"live"})){
+        data.groups[0].name=name
+        await update()
+        if(document.querySelector('.heading .crest').dataset.crest!==expected)return false
+      }
+      return true
+    }""")
+    click("加人到最上面")
+    page.locator(".picker button").nth(0).click()
+    assert page.locator(".picker button").nth(2).is_disabled()
+    page.locator(".picker button").nth(2).press("Enter")
+    assert page.evaluate("db.preferences.pins.join()==='b2'")
+    page.evaluate("window.failSave=true")
+    page.locator(".picker button").nth(0).click()
+    assert page.evaluate("db.preferences.pins.join()==='b2'")
+    page.evaluate("window.failSave=false")
+    page.locator(".picker button").nth(0).click()
+    page.locator(".picker button").nth(1).click()
+    assert page.evaluate("db.preferences.pins.join()==='b2,b0,b1'")
+    check("加人清單改名","async()=>{data.bots[2].name='NewName';await update();return document.querySelector('.picker').innerText.includes('NewName')}")
+    check("保留清單","async()=>{const p=document.querySelector('.picker');p.scrollTop=70;data.notice='demo';await update();return p.isConnected&&p.scrollTop===70}")
+    page.keyboard.press("Escape")
+    assert page.locator(".plus").evaluate("n=>document.activeElement===n")
+    page.evaluate("async()=>{data.notice='';await update()}")
+    for width in [360,700]:
+        page.set_viewport_size(dict(width=width,height=800))
+        for theme in ["light","dark"]:
+            page.evaluate("x=>document.documentElement.className=x",theme)
+            assert page.get_by_role("separator").count()==1
+            key=f"{width}-{theme}"
+            shot(f"mail-{key}")
+            bar=page.get_by_role("separator")
+            bar.press("Home")
+            shot("top-"+key)
+            bar.press("End")
+            shot("bottom-"+key)
+            before=page.evaluate("db.preferences.split")
+            box=bar.bounding_box()
+            page.mouse.move(100,box["y"]+5)
+            page.mouse.down()
+            page.mouse.move(100,400)
+            check("拖動保留","async()=>{const b=document.querySelector('.moving');data.notice='demo';await update();return b&&b.isConnected}")
+            assert page.evaluate("db.preferences.split")==before
+            shot("drag-"+key)
+            page.mouse.up()
+            assert page.evaluate("db.preferences.split")!=before
+            bar.dblclick()
+            assert page.evaluate("db.preferences.split")==0.6
+            page.evaluate("async()=>{data.notice='';await update()}")
+            for state in ["waiting","plain","unavailable","long","error","answered","missing","loading"]:
+                page.evaluate("s=>{window.detail=s==='long'?null:s;window.long=s==='long'}",state)
+                n=page.evaluate("calls['captain.detail']||0")
+                page.locator(".row").nth(1).click()
+                assert page.locator("dialog").is_visible()
+                assert not page.locator(".detailBody img").count()
+                body=page.locator(".detailBody").inner_text()
+                if state in ["waiting","plain"]:
+                    assert all(body.count(part)==1 for part in ["說明","題目？","選項一","選項二"])
+                if state=="waiting":
+                    assert "包含測試資料" in body and "其他建議？" in body
+                if state=="unavailable":
+                    assert "無法讀取內容，請到對話中查看" in body and "題目？" not in body
+                shot(state+"-"+key)
+                if state=="long":
+                    scroll_shots(".detailBody","dialog-"+key)
+                    check("保留詳情位置","async()=>{const n=document.querySelector('.detailBody');n.scrollTop=120;data.notice='demo';await update();return n.scrollTop===120&&n.isConnected}")
+                    page.evaluate("async()=>{data.mail[1].status='done';await update()}")
+                    assert "不再需要" in page.locator("dialog").inner_text()
+                    page.evaluate("async()=>{data.mail[1].status='needs-you';data.notice='';await update()}")
+                if state=="error":
+                    click("去回覆")
+                    assert page.evaluate("last.kind==='bot'")
+                elif state=="waiting":
+                    page.mouse.click(1,1)
+                elif state=="answered": click("關閉")
+                else: page.keyboard.press("Escape")
+                assert not page.locator("dialog").count()
+                assert page.evaluate("calls['captain.detail']")==n+1
+            assert page.evaluate("calls['captain.cancel']>0 && document.activeElement.dataset.key==='k1'")
+            hover("main>nav button[aria-pressed=true]","selected-"+key)
+            hover("main>nav button[aria-pressed=false]","tab-"+key)
+            scroll_shots(".list","mail-"+key)
+            page.set_viewport_size(dict(width=width,height=520))
+            scroll_shots("section","tree-"+key)
+            page.set_viewport_size(dict(width=width,height=800))
+            click("加人到最上面")
+            shot(f"picker-{width}-{theme}")
+            page.set_viewport_size(dict(width=width,height=480))
+            scroll_shots(".picker","picker-"+key)
+            page.set_viewport_size(dict(width=width,height=800))
+            page.keyboard.press("Escape")
+            for target in ["task","row"]:
+                page.locator("."+target).first.hover()
+                assert page.locator("."+target).first.evaluate("n=>getComputedStyle(n).boxShadow==='none'")
+                hover("."+target,target+"-"+key)
+            click("設定")
+            check("設定焦點",stable)
+            check_crests(".departments")
+            shot(f"settings-{width}-{theme}")
+            switches=page.locator(".departments input")
+            assert switches.count()==3
+            switches.first.click()
+            assert page.evaluate("db.preferences.hiddenGroups.join()==='g0'")
+            hover(".departments .choice","switch-"+key)
+            shot(f"partial-{width}-{theme}")
+            for index in range(2):
+                switches.nth(index).screenshot(path=out/f"switch-{index}-{key}.png")
+            page.set_viewport_size(dict(width=width,height=1400))
+            shot("full-"+key)
+            for index in range(2):
+                switches.nth(index).evaluate("n=>n.style.zoom=3")
+            shot("zoom-"+key)
+            switches.evaluate_all("ns=>ns.forEach(n=>n.style.zoom='')")
+            page.set_viewport_size(dict(width=width,height=520))
+            scroll_shots("form","settings-"+key)
+            page.set_viewport_size(dict(width=width,height=800))
+            switches.nth(1).click()
+            switches.nth(2).click()
+            shot(f"off-{width}-{theme}")
+            click("← 返回")
+            assert not page.locator(".heading").count()
+            shot(f"hidden-{width}-{theme}")
+            click("去設定")
+            for index in range(3): switches.nth(index).click()
+            click("重新設定船長室")
+            shot(f"reset-{width}-{theme}")
+            click("取消")
+            click("← 返回")
+    assert page.locator("time").nth(6).inner_text()=="—"
+    page.evaluate("async()=>{data.mail[1].open={kind:'worker',sessionId:'demo'};await update()}")
+    page.locator(".row").nth(1).click()
+    assert page.evaluate("last.kind==='worker'&&!document.querySelector('dialog')")
+    page.evaluate("async()=>{data.mail[1].open={kind:'bot',botName:'demo'};await update()}")
+    assert "3 位 worker" in page.locator(".row").nth(1).get_attribute("data-tip")
+    assert page.locator(".row").count()==20
+    for width in [360,700,960]:
+        page.set_viewport_size(dict(width=width,height=800))
+        for theme in ["light","dark"]:
+            page.evaluate("x=>document.documentElement.className=x",theme)
+            for i,name in enumerate(["群組模式","全員模式","專案模式"]):
+                click(name)
+                assert page.locator(".crest").count()==(3 if i==0 else 0)
+                shot(f"{width}-{theme}-{i}")
+            hover(".projectLink.muted",f"project-{width}-{theme}")
+            page.locator(".projectLink.muted").first.click()
+            assert page.evaluate("last.workspaceId==='main5'")
+            page.locator(".projectLink.heading").first.click()
+            assert page.evaluate("last.workspaceId==='main0'")
+    click("群組模式")
+    page.set_viewport_size(dict(width=320,height=680))
+    page.evaluate("window.detail='waiting'")
+    page.locator(".row").nth(1).click()
+    shot("detail-320")
+    page.keyboard.press("Escape")
+    page.set_viewport_size(dict(width=1000,height=800))
+    page.evaluate("window.detail='waiting'")
+    page.locator(".row").nth(1).click()
+    shot("detail-1000")
+    click("關閉")
+    bar.press("ArrowUp")
+    assert 0.55 < page.evaluate("db.preferences.split") < 0.57
+    box=bar.bounding_box()
+    page.mouse.move(100,box["y"]+5)
+    page.mouse.down()
+    page.mouse.move(100,365)
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.mouse.up()
+    assert not page.locator(".moving").count()
+    page.evaluate("window.failSave=true")
+    bar.press("Home")
+    assert page.locator("section").evaluate("n=>n.offsetHeight") == 120
+    assert "無法儲存分隔線位置" in page.locator("aside").inner_text()
+    page.evaluate("window.failSave=false")
+    bar.dblclick()
+    for selector,kind in [(".pins button","bot"),(".heading","group"),(".task","worker")]:
+        page.locator(selector).first.click()
+        assert page.evaluate("last.kind")==kind
+    click("等我回覆")
+    page.locator(".row").first.click()
+    click("專案模式")
+    assert page.locator(".row").count()==2
+    click("剛完成")
+    page.locator(".row").first.click()
+    assert page.locator(".row.muted").count()==1 and page.locator(".row").count()==3
+    click("全部")
+    click("群組模式")
+    def check_waiting(state):
+        page.locator(".list").evaluate("n=>n.scrollTop=0")
+        shot(state)
+        check(state+" 列與圖示顏色","""()=>{
+            const row=document.querySelector('.row.needs-you')
+            const expected=getComputedStyle(document.querySelector(data.countStatus==='live'?'.alert':'.row.in-progress')).color
+            return [row,row.querySelector('i')].every(n=>getComputedStyle(n).color===expected)
+        }""")
+    check_waiting("live")
+    check("只改時間不重畫","async()=>{const n=document.querySelector('.row');n.focus();data.mail[0].updatedAt-=60000;await update();return document.activeElement===n&&n.querySelector('time').textContent==='1 分鐘前'}")
+    check("即時紅圈","document.querySelector('footer b')?.textContent==='2'")
+    check("捲動","async()=>{document.querySelector('.list').scrollTop=120;await update();return document.querySelector('.list').scrollTop===120}")
+    check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")
+    check("心跳版本","async()=>{const beat=[...intervals.keys()][0],n=calls['captain.snapshot'];await beat();if(calls['captain.snapshot']!==n)return false;window.version=2;await beat();window.version=1;return calls['captain.snapshot']===n+1}")
+    check("頭像重試與去重","""async()=>{
+        data.bots[0].avatarKey='upload:1'
+        await update()
+        await update()
+        const [fn,ms]=[...delays][0]||[]
+        if(ms!==5000)return false
+        delays.delete(fn)
+        await fn()
+        await update()
+        return calls['captain.avatar']===2
+    }""")
+    check("過期失敗","async()=>{data.mail[2].settledAt=Date.now()-604790000;await update();const now=Date.now;Date.now=()=>now()+20000;await [...intervals.keys()][0]();Date.now=now;return !document.querySelector('.failed')}")
+    page.evaluate("async()=>{data.countStatus='stale';data.notice='資料已過期，顯示上次結果';await update()}")
+    check_waiting("stale")
+    check("舊數字","!document.querySelector('footer b')&&document.querySelector('footer nav').innerText.includes('舊')")
+    page.evaluate("async()=>{data.notice='資料不完整';data.countStatus='unknown';await update()}")
+    check_waiting("unknown")
+    page.evaluate("async()=>{data.notice='';data.bots=data.bots.slice(1);data.botsReady=false;await update()}")
+    check("尚未讀到 Bot","!document.querySelector('header').innerText.includes('重新選擇')")
+    page.evaluate("async()=>{data.botsReady=true;data.countStatus='live';await update()}")
+    check("部分遺失","document.querySelector('header').innerText.includes('部分大副')")
+    page.evaluate("async()=>{data.bots=data.bots.slice(2);await update()}")
+    shot("missing")
+    check("大副遺失","document.querySelector('header').innerText.includes('重新選擇')")
+    page.evaluate("async()=>{data.mail=[];data.countStatus='unknown';await update()}")
+    shot("unknown-empty")
+    check("未知","document.querySelector('footer nav').innerText.includes('?')&&document.querySelector('.list').innerText.includes('資料不完整')")
+    page.set_viewport_size(dict(width=320,height=680))
+    assert page.locator("body").evaluate("n=>n.scrollWidth===320")
+    check("無 Bot 標示","async()=>{data.mail=[{key:'test',status:'needs-you',botName:'',text:'Demo'}];await update();return document.querySelector('.row').textContent.includes('沒有 Bot 的工作')}")
+    page.evaluate("async()=>{data={countStatus:'live',groups:[],bots:[],unassigned:[],mail:[]};await update()}")
+    shot("empty")
+    check("空清單內距","document.querySelector('.list p').getBoundingClientRect().left>0")
+    page.evaluate("async()=>{data.invalid={field:undefined};await update()}")
+    check("紀錄送至 worker","faults.some(f=>f.source==='refresh'&&f.code==='invalid_result')")
+    assert not any("private-fixture" in e for e in errors)
+    shot("error")
+    check("退避","async()=>{for(const ms of [5000,10000,20000,40000,60000,60000]){const [fn,d]=[...delays][0]||[];if(d!==ms)return false;delays.delete(fn);await fn()}return true}")
+    check("持續失敗只記一次","""async()=>{
+        const retry=async()=>{const [fn]=delays.keys();delays.delete(fn);await fn()}
+        for(let i=0;i<60;i++)await retry()
+        const count=()=>faults.filter(f=>f.source==='refresh'&&f.code==='invalid_result').length
+        if(count()!==1)return false
+        delete data.invalid;await retry()
+        window.failFault=true;data.invalid={field:undefined};await update()
+        await retry()
+        return count()===2&&!JSON.stringify(faults).includes("private-fixture")
+    }""")
+    check("隱藏","()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));return !intervals.size&&!delays.size}")
+    page.evaluate("async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await Promise.resolve()}")
+    check("卸載","()=>{dispatchEvent(new Event('pagehide'));return !intervals.size&&!delays.size}")
+    english=browser.new_page(locale="en-US",viewport={"width":320,"height":680})
+    english.add_init_script(bridge+"window.orca=checked({storage:{get:async()=>null},plugin:{on(){},request:async()=>({bots:[],groups:[],mail:[],unassigned:[]})}})")
+    english.goto(page.url)
+    english.get_by_text("Choose first mate",exact=False).first.wait_for()
+    page.set_viewport_size(dict(width=320,height=680))
+    assert page.locator("body").evaluate("n=>n.scrollWidth===320")
+    page.goto("about:blank")
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
+    assert page.wait_for_selector(".heading")
+    assert page.evaluate("db.preferences.hiddenGroups.length===0&&db.preferences.split===0.6")
+    click("設定")
+    assert page.evaluate("db.preferences.pins.join()==='b1,b2'&&!db.preferences.done")
+    page.evaluate("""()=>{
+      window.setAvatar=async key=>{data.bots[1].avatarKey=key;await update()}
+      window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+      window.shows=icon=>{
+        const nodes=[...document.querySelectorAll('[data-portrait=b1]')]
+        return nodes.length>0&&nodes.every(n=>n.src===icons[icon])
+      }
+      window.retryAvatar=async()=>{
+        const [fn,ms]=[...delays][0]
+        delays.delete(fn)
+        await fn()
+        return ms
+      }
+    }""")
+    for width,theme in [(360,"light"),(700,"dark")]:
+        page.set_viewport_size(dict(width=width,height=620))
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        key=f"{width}-{theme}"
+        page.evaluate("""async()=>{
+          window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+          await setAvatar('mascot:B1')
+        }""")
+        page.locator("form input").first.focus()
+        page.evaluate("document.querySelector('form').scrollTop=36")
+        shot("avatar-before-"+key)
+        assert page.evaluate("""async()=>{
+          const focused=document.activeElement, form=document.querySelector('form')
+          await setAvatar('demo-a')
+          return shows('B1')&&form.scrollTop===36&&focused===document.activeElement
+        }""")
+        page.evaluate("deliver({dataUrl:icons.D1})")
+        page.wait_for_function("shows('D1')")
+        shot("avatar-upload-"+key)
+        page.evaluate("async()=>{data.bots[1].name='Demo '+innerWidth;await update()}")
+        assert page.locator(".chip").first.inner_text().startswith("Demo "+str(width))
+        assert page.evaluate("document.activeElement===document.querySelector('form input')&&document.querySelector('form').scrollTop===36")
+        click("加人到最上面")
+        page.locator(".picker button").nth(1).focus()
+        page.evaluate("""async()=>{
+          window.picker=document.querySelector('.picker')
+          window.focused=document.activeElement
+          window.avatarReply=async()=>({dataUrl:'data:image/png;base64,AA=='})
+          await setAvatar('demo-b')
+        }""")
+        page.wait_for_function("delays.size===1")
+        assert page.evaluate("shows('D1')&&picker.isConnected&&document.activeElement===focused")
+        page.evaluate("()=>{window.avatarReply=async v=>({dataUrl:v.reload?icons.E1:icons.A1})}")
+        assert page.evaluate("retryAvatar()")==5000
+        assert page.evaluate("shows('E1')&&picker.isConnected&&document.activeElement===focused")
+        shot("avatar-picker-"+key)
+        page.evaluate("""async()=>{
+          window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+          await setAvatar('late')
+          await setAvatar('mascot:F1')
+          deliver({dataUrl:icons.A1})
+        }""")
+        assert page.evaluate("shows('F1')&&picker.isConnected")
+        page.keyboard.press("Escape")
+        shot("avatar-builtin-"+key)
+        click("← 返回")
+        page.evaluate("async()=>{window.avatarReply=async()=>({dataUrl:icons.B1});await setAvatar('demo-a')}")
+        page.wait_for_function("shows('B1')")
+        shot("avatar-main-"+key)
+        click("設定")
+    page.set_viewport_size(dict(width=320,height=680))
+    page.evaluate("window.failSave=true")
+    page.locator(".departments input").last.click()
+    assert page.locator(".departments input").last.is_checked()
+    page.locator("form input").nth(2).click()
+    assert not page.locator("form input").nth(2).is_checked()
+    page.evaluate("window.failSave=false")
+    page.locator(".departments input").first.click()
+    click("← 返回")
+    check("改名與新部門","""async()=>{
+      data.groups[0].name='Renamed'
+      data.groups.push({id:'new',name:'New',members:[],folderWorkspaceId:null})
+      await update()
+      return document.querySelectorAll('.heading').length===3&&!document.querySelector('section').innerText.includes('Renamed')
+    }""")
+    page.evaluate("async()=>{data.groups=[];await update()}")
+    click("設定")
+    page.locator('input[role=switch]').first.click()
+    assert page.evaluate("db.preferences.hiddenGroups.join()==='g0'")
+    page.evaluate("window.failSave=false;window.failDelete='preferences'")
+    click("重新設定船長室")
+    click("確認重新設定")
+    assert page.evaluate("db.seen.demo&&db.preferences.pins.length===2")
+    page.evaluate("window.failDelete=null")
+    click("確認重新設定")
+    assert page.evaluate("Object.keys(db).join()==='other'")
+    assert page.locator(".mates input").count()==13
+    page.goto("about:blank")
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#restore")
+    page.wait_for_selector(".row")
+    assert page.locator(".list").evaluate("n=>n.scrollTop")==52
+    assert page.locator("section").evaluate("n=>n.scrollTop")==40
+    assert page.locator(".pins button").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.locator(".row.in-progress").count()==14
+    page.locator(".pins button").first.click()
+    assert page.evaluate("last.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
+    assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
+    browser.close()
+    assert not failures,failures
+    print("PASS")

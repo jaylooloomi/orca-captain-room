@@ -31,19 +31,25 @@ function release(): void {
 export type ExecLike = (
   file: string,
   args: string[],
-  options: { windowsHide: boolean; timeout: number; maxBuffer: number },
+  options: { signal?: AbortSignal; windowsHide: boolean; timeout: number; maxBuffer: number },
   callback: (error: unknown, stdout: string | { toString(): string }) => void
 ) => unknown
 
 /** Runs `orca <args> --json` and returns its JSON envelope. Never throws. */
-export async function runOrca(args: string[], timeoutMs = 20000, exec: ExecLike = realExecFile as ExecLike): Promise<Envelope> {
+export async function runOrca(
+  args: string[],
+  timeoutMs = 20000,
+  exec: ExecLike = realExecFile as ExecLike,
+  signal?: AbortSignal
+): Promise<Envelope> {
   await acquire()
   try {
+    if (signal?.aborted) return { ok: false, code: 'cancelled', message: '' }
     return await new Promise<Envelope>((resolve) => {
       exec(
         'orca',
         [...args, '--json'],
-        { windowsHide: true, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
+        { ...(signal ? { signal } : {}), windowsHide: true, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
         (error, stdout) => {
           // A non-zero exit still prints the JSON envelope with the reason.
           const parsed = parseEnvelope(String(stdout ?? ''))
@@ -73,7 +79,12 @@ interface SqliteDatabase {
 }
 
 export type GroupRead =
-  | { ok: true; rows: { id: string; record: string }[]; driver: 'bun:sqlite' | 'node:sqlite' }
+  | {
+      ok: true
+      dispatches?: Map<string, string>
+      rows: { id: string; record: string }[]
+      driver: 'bun:sqlite' | 'node:sqlite'
+    }
   | { ok: false; reason: string }
 
 /** How long a read waits for Orca's own writer before giving up. */
@@ -117,8 +128,23 @@ export async function readGroupRowsFrom(dbPath: string): Promise<GroupRead> {
     opened = await openReadOnly(dbPath)
     opened.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     // Plain objects: the SQLite drivers return null-prototype rows.
-    const rows = opened.db.prepare('select id, record from bot_groups').all().map((r) => ({ id: r.id, record: r.record }))
-    return { ok: true, rows, driver: opened.driver }
+    const rows = opened.db
+      .prepare('select id, record from bot_groups')
+      .all()
+      .map((r) => ({ id: r.id, record: r.record }))
+    // Identity only. Older databases may not have this table.
+    const dispatches = new Map<string, string>()
+    try {
+      for (const r of opened.db
+        .prepare(
+          'SELECT id, assignee_orca_session_id AS record FROM dispatch_contexts WHERE assignee_orca_session_id IS NOT NULL'
+        )
+        .all())
+        if (r.id && r.record) dispatches.set(r.id, r.record)
+    } catch {
+      /* Without an exact match leave the rows separate. */
+    }
+    return { ok: true, rows, dispatches, driver: opened.driver }
   } catch (error) {
     const code = errorCode(error)
     return { ok: false, reason: `群組資料暫時讀不到（${code}）；Orca 可能正在使用，或此執行環境沒有 SQLite` }
@@ -141,13 +167,14 @@ function errorCode(error: unknown): string {
 
 // ---- bot folders and pictures -------------------------------------------------------------------
 export interface BotFolder {
+  name?: string
   id: string
   dir: string
   avatar: string
   avatarRevision: string
 }
 
-export type FolderScan = { ok: true; folders: BotFolder[] } | { ok: false; reason: string }
+export type FolderScan = { ok: true; folders: BotFolder[]; unreadable?: string[] } | { ok: false; reason: string }
 
 const MAX_BOT_JSON = 64 * 1024
 /** Orca accepts pictures up to 2 MB; this is the same ceiling. */
@@ -176,36 +203,43 @@ export function scanBotFolders(root: string = botsRoot()): FolderScan {
     return { ok: false, reason: `讀不到 Bot 資料夾（${errorCode(error)}）` }
   }
   const folders: BotFolder[] = []
+  const unreadable: string[] = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dir = join(root, entry.name)
     const file = join(dir, 'bot.json')
     try {
-      if (statSync(file).size > MAX_BOT_JSON) continue
+      if (statSync(file).size > MAX_BOT_JSON) {
+        unreadable.push(dir)
+        continue
+      }
       const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-      if (typeof data.id !== 'string') continue
+      if (typeof data.id !== 'string') {
+        unreadable.push(dir)
+        continue
+      }
       folders.push({
         id: data.id,
+        ...(typeof data.name === 'string' && data.name ? { name: data.name } : {}),
         dir,
         avatar: typeof data.avatar === 'string' ? data.avatar : '',
         avatarRevision: String(data.avatarRevision ?? '')
       })
     } catch {
-      // A bot folder without a readable bot.json is skipped. Only that folder is affected.
+      unreadable.push(dir)
     }
   }
-  return { ok: true, folders }
+  return { ok: true, folders, ...(unreadable.length ? { unreadable } : {}) }
 }
 
-/** `<botId>:<avatarRevision>` for an uploaded picture; null for a mascot or no picture. */
+/** Identity of an uploaded picture including its revision; null for a mascot or no picture. */
 export function avatarKeyOf(folder: BotFolder): string | null {
   if (!folder.avatar.startsWith('upload:')) return null
-  return `${folder.id}:${folder.avatarRevision}`
+  return JSON.stringify([folder.id, folder.avatar, folder.avatarRevision])
 }
 
 export type AvatarRead =
-  | { ok: true; dataUrl: string }
-  | { ok: false; reason: 'mascot' | 'missing' | 'too-large' | 'unavailable' }
+  { ok: true; dataUrl: string } | { ok: false; reason: 'mascot' | 'missing' | 'too-large' | 'unavailable' }
 
 /**
  * Reads an uploaded picture (`upload:` with `avatar.png`) as a data URL. Mascot pictures need

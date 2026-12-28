@@ -5,6 +5,11 @@ export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
 /** One agent row. `isBotChat` rows belong to a bot's own folder chat: they are not workers. */
 export interface WorkerRow {
+  projectId?: string
+  project?: string
+  agent?: string
+  updatedAt?: number
+  completedAt?: number
   /** Stable key: the Orca session id or terminal id, or a synthetic key when neither exists. */
   key: string
   title: string
@@ -21,7 +26,7 @@ export interface BotCard {
   id: string
   name: string
   /**
-   * `<botId>:<avatarRevision>` for an uploaded picture. The picture itself is fetched
+   * `[botId, avatar, avatarRevision]` for an uploaded picture. The picture itself is fetched
    * separately with `captain.avatar`, so snapshots stay small. Null draws the placeholder.
    */
   avatarKey: string | null
@@ -38,12 +43,20 @@ export interface GroupCard {
   members: BotCard[]
 }
 
-export type MailStatus = 'needs-you' | 'in-progress'
+export type MailStatus = 'needs-you' | 'in-progress' | 'failed' | 'done'
 
 export type CountStatus = 'live' | 'stale' | 'unknown'
 
 /** One line of the mail-style list. */
 export interface MailItem {
+  itemId?: string
+  dispatchIds?: string[]
+  linkedOnly?: boolean
+  workerCount?: number
+  doneAt?: number
+  settledAt?: number
+  project?: string
+  agent?: string
   key: string
   botName: string
   text: string
@@ -56,8 +69,11 @@ export interface MailItem {
 }
 
 export interface Snapshot {
+  botsReady?: boolean
+  bots?: BotCard[]
+  projects?: Project[]
   groups: GroupCard[]
-  /** Workers whose worktree has no bot. Shown as 「未標示 Bot」; never guessed. */
+  /** Workers whose worktree has no bot. The panel supplies the localized label. */
   unassigned: WorkerRow[]
   mail: MailItem[]
   /** The 「等你 N」 count: distinct needs-you entries (items plus blocked or waiting agents). */
@@ -78,7 +94,14 @@ export interface Snapshot {
   generatedAt: number
 }
 
+export interface Project {
+  id: string
+  name: string
+  workspaceId: string | null
+}
+
 export type OpenTarget =
+  | { kind: 'project'; workspaceId: string }
   /** `chatId` is the chat an item belongs to; without it the bot's Home Chat is opened. */
   | { kind: 'bot'; botName: string; chatId?: string | null }
   | { kind: 'group'; folderWorkspaceId: string | null; name: string }
@@ -90,7 +113,8 @@ export type OpenTarget =
     }
 
 export interface OpenResult {
-  ok: boolean
+  /** null means switching may still be in progress. */
+  ok: boolean | null
   message: string
 }
 

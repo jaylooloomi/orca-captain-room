@@ -2,12 +2,9 @@
 // not recognised is skipped, never guessed.
 import type { AgentState, MailItem, MailStatus, WorkerRow } from './model'
 
-export type Envelope =
-  | { ok: true; result: unknown }
-  | { ok: false; code: string; message: string }
+export type Envelope = { ok: true; result: unknown } | { ok: false; code: string; message: string }
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
 
@@ -50,6 +47,9 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       key: sessionId ?? `cli:${index}`,
       title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
       state: normalizeState(raw.state),
+      ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}),
+      ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
+      ...(raw.state === 'done' && typeof raw.updatedAt === 'number' ? { completedAt: raw.updatedAt } : {}),
       kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
       sessionId,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
@@ -85,6 +85,25 @@ export function parseWorktreeBots(result: unknown): Map<string, string> {
     if (id && bot) map.set(id, bot)
   }
   return map
+}
+
+export function projectMap(result: unknown) {
+  const projects = new Map<string, import('./model').Project>()
+  const byRepo = new Map<string, import('./model').Project>()
+  if (isObject(result) && Array.isArray(result.worktrees))
+    for (const w of result.worktrees) {
+      if (!isObject(w)) continue
+      const id = str(w.worktreeId),
+        repo = str(w.repo)
+      if (!id || !repo || isFolderKey(id)) continue
+      const repoId = str(w.repoId)
+      const key = JSON.stringify([w.hostId ?? null, repoId, repoId ? null : id])
+      const project = byRepo.get(key) ?? { id: key, name: repo, workspaceId: null }
+      if (repoId && w.isMainWorktree === true && !w.isArchived) project.workspaceId = id
+      byRepo.set(key, project)
+      projects.set(id, project)
+    }
+  return projects
 }
 
 export interface BotInfo {
@@ -149,18 +168,56 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
   list.forEach((raw, index) => {
     if (!isObject(raw)) return
     const status = mailStatus(raw.status)
-    if (!status) return
     const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? '（無內容）'
-    const updated = raw.updatedAt ?? raw.lastActivityAt
+    const updated = raw.updatedAt
     // Real shape (checked on the CLI): `uid` identifies the item; `chat.id` is the conversation,
     // the same kind of id as an agent's `orcaSessionId`.
     const chat = isObject(raw.chat) ? raw.chat : null
     const chatId = chat ? str(chat.id) : null
+    const links = Array.isArray(raw.links) ? raw.links.filter((l) => isObject(l) && l.kind === 'dispatch') : []
+    const itemId = str(raw.uid) ?? JSON.stringify([botName, index])
+    const dispatchIds = links.flatMap((l) => [str(l.ref), str(l.latest)]).filter((v): v is string => !!v)
+    const startIndex = items.length
+    if (raw.status !== 'done' && raw.status !== 'canceled' && raw.closedAt == null)
+      links.forEach((link, i) => {
+        if (!isObject(link) || link.kind !== 'dispatch' || link.state !== 'failed') return
+        const start = link.startedAt
+        if (
+          typeof start === 'number' &&
+          links.some((other) => typeof other.startedAt === 'number' && other.startedAt > start)
+        )
+          return
+        items.push({
+          key: 'failure:' + (str(link.ref) ?? JSON.stringify([botName, raw.uid ?? index, i])),
+          botName,
+          itemId,
+          dispatchIds,
+          text,
+          agent: str(link.agent) ?? '',
+          status: 'failed',
+          updatedAt: typeof updated === 'number' ? updated : 0,
+          ...(typeof link.settledAt === 'number' ? { settledAt: link.settledAt } : {}),
+          sessionId: chatId,
+          open: { kind: 'bot', botName, chatId }
+        })
+      })
+    if (
+      !status &&
+      (items.length !== startIndex ||
+        !dispatchIds.length ||
+        raw.closedAt != null ||
+        raw.status === 'done' ||
+        raw.status === 'canceled')
+    )
+      return
     items.push({
       key: str(raw.uid) ?? `${botName}:${index}`,
       botName,
       text,
-      status,
+      itemId,
+      dispatchIds,
+      status: status ?? 'in-progress',
+      ...(!status ? { linkedOnly: true } : {}),
       updatedAt: typeof updated === 'number' ? updated : 0,
       sessionId: chatId,
       open: { kind: 'bot', botName, chatId }
@@ -186,7 +243,7 @@ export function findPluginKey(result: unknown, commandId: string): string | null
 
 /** Needs-you first, then in progress; newest first inside each group. Does not mutate input. */
 export function sortMail(items: MailItem[]): MailItem[] {
-  const rank: Record<MailStatus, number> = { 'needs-you': 0, 'in-progress': 1 }
+  const rank: Record<MailStatus, number> = { 'needs-you': 0, failed: 1, 'in-progress': 2, done: 3 }
   return [...items].sort((a, b) => rank[a.status] - rank[b.status] || b.updatedAt - a.updatedAt)
 }
 
@@ -234,4 +291,44 @@ export function parseGroupRows(rows: { id: string; record: string }[]): GroupRec
     })
   }
   return groups
+}
+
+export function itemDetail(reply: Envelope, id: string) {
+  if (!reply.ok) return { state: reply.code === 'not_found' ? 'missing' : 'error' }
+  const data = reply.result
+  if (!isObject(data) || !isObject(data.item) || data.item.uid !== id) return { state: 'error' }
+  const item = data.item
+  if (typeof item.status !== 'string') return { state: 'error' }
+  if (mailStatus(item.status) !== 'needs-you' || item.closedAt != null) return { state: 'answered' }
+  const q = isObject(item.question) ? item.question : null
+  const list = (v: unknown): unknown[] => Array.isArray(v) ? v : []
+  const events = list(data.events).filter(isObject)
+  const last = events.at(-1)
+  // Without a question pointer, only a verified latest event can still be current.
+  const event = q
+    ? events.find(e => e.id != null && e.id === q.eventId)
+    : last?.id != null && last.id === item.lastEventId ? last : null
+  const body = isObject(event?.data) ? event.data : {}
+  const ask = isObject(body.ask) ? body.ask : null
+  const questions = list(ask?.questions).filter(isObject).flatMap(entry => {
+    const question = str(entry.prompt)
+    if (!question?.trim()) return []
+    const options = list(entry.options).filter(isObject).flatMap(option => {
+      const label = str(option.label)
+      const detail = str(option.detail)
+      return label ? [detail ? label + '\n' + detail : label] : []
+    })
+    return [{ question, options }]
+  })
+  // The full comment already contains the prompts and options.
+  const text = questions.length ? str(ask?.context) ?? '' : str(q?.text) ?? str(body.text) ?? ''
+  if ((!q && !questions.length) || (!questions.length && !text.trim())) return { state: 'unavailable' }
+  return {
+    state: 'waiting',
+    title: str(item.title) ?? '',
+    updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
+    text,
+    attachments: list(q?.images ?? body.images).length + list(body.attachments).length,
+    questions
+  }
 }

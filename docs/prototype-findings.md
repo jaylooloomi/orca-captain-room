@@ -273,7 +273,7 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
-內容雜湊（clean checkout：`git archive cec7c7b plugin` 解到暫存目錄後執行 `orca plugin inspect`、`plugin test`、`validate`、`check`；tsc 需把生成的 `plugin/.orca/types` 複製進去，否則 `orca/testing` 解析不到）：`50618da95ce3e2016281968f2153010304b293be1efffcd08df4246b83f3089b`，33 個檔案，174509 bytes。算法：對 plugin/ 內所有檔案依路徑排序（`LC_ALL=C`），每行 `相對路徑\0檔案 sha256`，整個清單再取 sha256。之前各版的算法沒有記錄，所以舊的數字（如 `0e7e26…`）不能與本次直接比較。前一版（9eaacf8）為 `0e7e26adbb…`，30 個檔案，151459 bytes。前一版（09122e4）為 `063b6ebd…`。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
+試驗版 `94d89bd` 乾淨匯出後，以 `orca plugin inspect` 取得的 content hash 為 `f1e4470bac4b7a5e5e1da5dd5b0f8cb14ddecd01deb25c012920ffdcaa35a6f4`。不再採用自訂算法。
 
 要載入（擁有者自行執行，我沒有執行）：
 
@@ -318,3 +318,89 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 4. 上游的 `bot_groups` 讀取沒有公開路由；唯讀資料庫仍是唯一的來源，而且執行環境不一定有 `node:sqlite`。
 5. 在 JSDoc 註解中寫 `*/`（例如 `bots/*/bot.json`）會提前結束註解，導致 Orca 的轉換器報錯，位置也會跑掉。
 6. 面板關閉時不應該有任何讀取；把「事件」與「計數」分開，才能讓關閉時的成本接近零。
+
+## 完整版補充（2026-12-28）
+
+- 使用者已確認試驗版能切到指定 Bot、群組與對話型 worker。終端機型仍待實測。
+- 初版調查（下方修正已取代此查詢）。逐 Bot 的預設 item 查詢只找到 20 筆 dispatch 連結，沒有 failed。加上 `--all --limit 1000` 後，已結案的項目也能讀到，觀察到 4 筆 failed。只取 `links[].kind=dispatch` 且 `state=failed`，用 ref 去重，保留 title、agent、settledAt，點開所屬項目的對話。stopped 不算失敗。唯讀資料庫 worker_dispatches 有 6 筆 failed，但缺少直接對應 Bot 項目對話的欄位，兩者涵蓋範圍不同。只使用 CLI 連結，不推測其他失敗。每個 Bot 只讀一頁，沒有連結或超出該頁的紀錄可能遺漏。
+- agent 狀態仍只取 agent list。只有明確 done 且 updatedAt 距現在未滿 24 小時才進剛完成。專案顯示 worktree ps 的 repo，無法連回工作樹的信件不猜專案。
+- 上游根目錄 LICENSE 為 MIT，20 款內建頭像對應 renderer 的 bot-mascots.ts 清單，使用 mobile/assets/bot-mascots 的透明 WebP 縮圖。未找到資產另訂條款。來源版本與原授權見 plugin/MASCOTS.md。
+
+### PR #2 複查後的規則
+
+- 唯讀比對 132 筆 latest 與 ref 不同的派工連結。逐一用 bot item show 與 bot item list 比對，state 全數相符。再用唯讀 worker_dispatches 核對，原派工 succeeded、後續 failed 的兩筆均顯示 failed，原派工 stopped、後續 succeeded 的一筆顯示 completed。故使用連結當下的 state，外掛不查 latest 或另讀派工表。
+- bot item list --help 明載預設只列未結案，每頁最多 100 筆。改用 --limit 100，不加 --all。回傳 nextCursor 時提示不完整並將計數標為未知，不加開程序。原先指定 1000 超過上限，不能視為保證讀到 1000 筆。
+- 排除結案、已重做與結算超過七天的失敗，無 settledAt 保留。背景每分鐘以快取檢查，面板心跳也獨立判斷。捲動區關閉瀏覽器自動捲動錨定，避免列高變動抵銷還原的位置。
+
+### 已知限制
+
+- 單次切換超過 5 秒，期間又點了別的目標時，無法取消的舊指令可能較晚完成並蓋過新目標。此時只補開船長室，不重送切換，以免畫面來回跳。
+
+- 面板等待快照重試期間會略過變更通知，最長 60 秒後自行補抓。
+- 離線 Bot 若未列在清單中，大副提示可能顯示「找不到大副」，此情況尚未驗證。
+
+## 0.3.0 信箱與選擇
+
+- 唯讀抽查 21 筆未結案 dispatch 連結。ref 全部對上 dispatch_contexts.id，13 筆 latest 可對上，透過 assignee_orca_session_id 與 agent list 的 orcaSessionId 比對，兩種欄位各有 9 筆可對到當下清單。兩者均採精確比對並以 session 去重。只在既有唯讀連線讀取這兩欄，不讀派工狀態。缺欄、無對應或同一 worker 對應多項目時不猜測，保留原有同對話去重。
+- agent list 抽查 67 筆 done 和 6 筆 working 都有毫秒 updatedAt，代表 agent 紀錄更新，無法證明就是完成或進度改變的時刻。21 筆 Bot 項目也有毫秒 updatedAt，代表項目更新。失敗用項目更新時間，settledAt 只管七天期限。合併時取項目與相符 worker 最新的 updatedAt，缺值或零不拿讀取時間替代。時間單獨變動時更新時間欄，心跳沿用原排程。
+- 舊 lead 與 pins 依序去重遷移，保留既有顯示設定。storage 沒有跨鍵交易，重設先把已讀記號備份在 preferences，刪除 seen 後才刪 preferences。若中途失敗則回復，寫入也失敗時下次載入可從備份恢復。群組快取不受影響。
+
+### 面板橋接的嚴格 JSON 限制
+
+Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一個巢狀欄位是 undefined，也會拒絕整份快照並回報 answered with a non-JSON value。合併列原本直接指定缺值的 settledAt、doneAt、project 與 agent，造成狀態列能更新但面板讀取失敗。現在只附上有值的選用欄位。
+
+原本的測試直接傳遞 JavaScript 物件，沒有模擬這道檢查。JSON.stringify 也會默默略過 undefined 或改寫非有限數字，不能用來驗證。worker 與無頭面板測試共用 strict-json.js，先檢查再傳遞。面板 API 無專用紀錄方法，讀取失敗時以 console.error 記錄來源、已知代碼和安全摘要，不輸出原始錯誤或資料。
+
+### 0.3.1 更新與切換
+
+- 唯讀查到 30 個可讀的 bot.json（另有 3 個不可讀目錄），bot list 回傳的 13 個 Bot 都能依 id 與 name 對到。比較前後兩次資料夾名單可避免封存資料夾與 CLI 結果不同而反覆重查。讀不到單一檔案時沿用該目錄前值，實際可用名單仍以 bot list 為準。若 bot list 連續失敗兩次，會先等 5 分鐘再等 10 分鐘，約 15 分鐘後才會再次查詢。信件快取依 id 保存，改名時同步改寫開啟目標。無 Bot 的列使用空名稱，顯示文字不參與路由。
+- 依 `orca skills get orca-plugin-authoring --reference references/manifest.md` 的 whenHidden 說明，HTML 面板預設 close，隱藏時頁面關閉，重新顯示時重新載入。Orca 1.4.291 起可選 keep，但不保證頁面常駐。未查到工作區切換必然保留頁面的保證，故點擊時先在 worker 暫存檢視狀態，再切換目標，成功後以快取金鑰執行一次 plugin open。worker 重啟會遺失這份暫存。尚未在實機切換驗證。
+- 面板 console.error 不會出現在 plugin logs。改用 captain.fault 傳白名單來源與代碼，由 worker 呼叫 orca.log。兩端各自去重，成功後才重設，worker 每分鐘最多 12 行，診斷傳送失敗不重試。
+
+點擊時，切換、查詢外掛金鑰和重新顯示各最多等待 5 秒。逾時只讓後續點擊繼續，不會取消底層指令；卡住的指令名額仍須等 20 秒 execFile 逾時並收到回呼才釋放。
+
+補開只恢復右側船長室，中間畫面仍可能停在晚到的切換目標。
+
+### 0.3.2 唯讀查核與離線驗收
+
+- 唯讀指令與真實事件：用 `bot item list` 的 uid 查 `orca bot item show`。成功回覆為 result.item 和 result.events。項目帶 uid、title、status、updatedAt、closedAt、lastEventId。真實 commented 事件的 data.text 是完整留言，已含說明、題目和選項。data.ask 另有 context、questions[].prompt 與 options[].label。找不到時錯誤碼為 not_found。
+- 依協調者對 Orca 1.4.322 程式的查核，needs-you 時 item.question 含 eventId、text、gist，可有 decisions、images。一般等待中項目可為 null，不能以手動改狀態的樣本推斷真實待答項目沒有 question。以 eventId 選取事件，結構化提問只顯示 ask.context 和 ask.questions。沒有 ask 時只顯示完整留言，不再附加 decisions。
+- 未實測的情況：選項 detail、多題、無選項、附件計數與 needs-you 但 question 為 null 的異常組合均以假資料測試。後者僅在最後一筆事件的 id 與 item.lastEventId 相同且有可用的 ask 時顯示，否則提示到對話查看。未實測其他附件格式。測試以正式解析器產生面板資料，確認題目和選項各出現一次。
+- 專案沿用 `worktree ps`。hostId 與 repoId 合併為索引，isMainWorktree 為真且未封存才取 worktreeId 交給 workspace.open。唯讀比對 `repo list` 的 hiddenAt，確認隱藏專案仍可能出現在工作樹清單，後者沒有 hiddenAt。沿用此範圍，不額外定時查詢。只有一台主機可供抽查。依 CLI 說明，同一執行環境可包含 SSH 目標，hostScope 未涵蓋的遠端不保證列出。未實測遠端開啟或隱藏專案開啟後的側欄行為。
+- preferences.hiddenGroups 僅記群組識別碼，不依目前名單刪除。split 是上下可用高度中上區的比例，預設 0.6。預留上方 120、下方 144 像素，總空間不足時按兩者比例縮小。拖動期間延後畫面重建。
+- 嚴格 JSON 測試涵蓋詳情、取消、專案與偏好。13 個模擬 Bot 每小時關閉 16、開啟 59、開啟且每分鐘有事件 89 個程序。詳情只在點擊時執行。沒有安裝、操作實機介面或傳送答案。
+
+#### 外觀比對
+
+以本機 renderer 的 switch、checkbox、tabs、card、separator、label 與共用樣式數值為參考。下表單位為 CSS 像素，主題變數由宿主提供。選取反白依船長室需求保留。截圖由 Edge 假資料頁產生，停用 Playwright 預設隱藏捲軸的參數。
+
+| 元件 | Orca 參考 | 船長室 |
+|---|---|---|
+| 按鈕與清單 | accent、accent-foreground、主題圓角 | 同色與圓角，150ms，無內框與色條 |
+| 分頁 | 水平 8、垂直 4、間距 6、圓角 md | 主分頁水平 8、垂直 4、間距 6，選取時前景與背景反白 |
+| 卡片 | card、border 50%、xl、shadow-sm | card、邊線 50%、主題圓角加 4、小陰影 |
+| 浮出清單 | popover、popover-foreground、浮層陰影 | 同色，陰影偏移 6、模糊 24 |
+| 勾選框 | 16 × 16、圓角 4、input 邊線 | 16 × 16、圓角 4、input 邊線，自繪勾號 |
+| 開關 | 36 × 20、邊線 1、內距 2、圓點 14、位移 16 | 相同尺寸，開為前景色、關為次要文字 30%、圓點為背景色，150ms |
+| 輸入焦點 | ring 50%、3 | 開關與勾選框同值，只限鍵盤 |
+| 分隔線 | border、水平線 1 | 線 1，拖動範圍 10，滑過線寬 3 |
+| 標籤 | 小標籤 12、內距 6 × 2 | 成員標籤 12、內距 6 × 2 |
+| 數字圓點 | 全圓角、警示色 | 全圓角、紅底白字、最小寬度 18 |
+| 捲軸 | 寬高 12、透明邊框 3、最短 28、方角、28%／48%／36% | 同值，前兩者用次要文字色，按下用前景色 |
+| 提示 | popover、圓角 md、12、小陰影 | 同色、主題圓角、12、小陰影，純文字 |
+
+離線計算色（淺／深）：worker、信箱列與未選分頁的底為 #ffffff／#191a20，開關卡片約 #fbfbfb／#1d1e24，滑過均為 #eaeaea／#353535。已選分頁滑過為 #383b40／#d9d9dd。實際宿主色彩仍取決於主題。
+
+#### 0.3.2 頭像自動更新
+
+- 修正前先執行測試，重現五項失敗與引導頁圖示未更新。原先只比較識別碼和名稱，換圖未必發布。上傳圖的舊鍵也未區分同一修訂號的不同圖片。
+- 面板開啟時沿用每分鐘的本機資料夾掃描，圖片或修訂號變動獨立觸發發布，不影響查詢 Bot 名單的條件。上傳圖改用 JSON 陣列字串 `[botId, avatar, avatarRevision]` 作鍵。worker 每次掃描清除失效鍵，請求鍵與磁碟不符時拒絕回傳另一張圖。只改頭像的三分鐘測試僅執行原本到期的一次 agent list。
+- 面板每個 Bot 只保留一張已確認圖片。新圖解碼後再次核對鍵，才替換主畫面、設定、引導、已開啟清單與預覽內的頭像。換圖不重建表單或清單。更新前的圖片不會掛到新鍵，晚到的結果會丟棄。設定頁改名仍重畫並恢復捲動與焦點。
+- 取代先前頭像五分鐘退避。worker 檔案讀取失敗從 3 秒開始退避，面板在 5、10、20、40 秒後重試，兩者上限均為 60 秒。檔案可讀但解碼失敗時重試會要求重新讀檔。切換圖片或隱藏面板時清除對應的重試計時器。
+- 離線測試含同修訂換圖、上傳與內建互換、半寫入的圖片、改名、焦點、捲動、保留引導勾選、選擇清單與過時回覆。未在實機更改任何 Bot。
+
+#### 0.3.2 審查補充
+
+- S1 時序按面板開啟、排程準時、資料可讀計算。worker 每 60 秒掃描一次，剛錯過掃描需等近 60 秒。refresh.test.ts「只換頭像在下一分鐘發布」驗證每次換圖的下一個 tick 都發布一次。publish 先遞增版本，再透過 deps.post 發送 captain.changed。dashboard.js 直接訂閱並呼叫 refresh，不需等下一次心跳。因此正常通知約一分鐘內開始更新。若漏掉通知，下一次 60 秒心跳比對版本後補抓，最壞接近 120 秒。兩者另加掃描、佇列、傳遞、讀檔與解碼時間，主機延遲或持續失敗時沒有固定完成上限。
+- S2 頭像重試限制的是間隔，沒有次數上限。面板的自動重試間隔加倍至 60 秒後，持續失敗時每分鐘一次。面板隱藏或關閉即清除計時器，worker 沒有獨立的圖片重試排程。
+- S3 載入偏好時，hiddenGroups 非陣列視為空陣列，split 不是有限數字則回到 0.6。離線測試以物件和非數字字串重現並驗證設定頁仍可開啟。

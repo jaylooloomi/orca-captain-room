@@ -60,6 +60,7 @@ test('a process killed by the timeout is reported as timeout', async () => {
 function makeGroupDb(dir: string, rows: [string, string][]): string {
   const path = join(dir, 'orchestration.db')
   const db = new DatabaseSync(path)
+  db.exec("create table dispatch_contexts (id text,assignee_orca_session_id text); insert into dispatch_contexts values ('demo','worker')")
   db.exec('create table bot_groups (id text primary key, record text)')
   for (const [id, record] of rows) {
     db.prepare('insert into bot_groups (id, record) values (?, ?)').run(id, record)
@@ -73,6 +74,7 @@ test('reads bot_groups rows from a database file, read-only', async () => {
   const path = makeGroupDb(dir, [['g1', '{"name":"甲組"}']])
   const res = await readGroupRowsFrom(path)
   assert.equal(res.ok, true)
+  if(res.ok)assert.equal(res.dispatches?.get('demo'),'worker')
   if (res.ok) assert.deepEqual(res.rows, [{ id: 'g1', record: '{"name":"甲組"}' }])
   rmSync(dir, { recursive: true, force: true })
 })
@@ -124,6 +126,7 @@ test('scans bot folders, skipping one whose bot.json is unreadable', () => {
   if (scan.ok) {
     assert.equal(scan.folders.length, 1)
     assert.equal(scan.folders[0].id, 'b1')
+    assert.equal(scan.folders[0].name, 'Bot A')
   }
   rmSync(root, { recursive: true, force: true })
 })
@@ -148,7 +151,7 @@ test('an uploaded picture reads as a data URL; a mascot is reported as a mascot'
   const read = readAvatarDataUrl(upload)
   assert.equal(read.ok, true)
   if (read.ok) assert.equal(read.dataUrl.startsWith('data:image/png;base64,'), true)
-  assert.equal(avatarKeyOf(upload), 'b1:2')
+  assert.equal(avatarKeyOf(upload), JSON.stringify(['b1', 'upload:x', '2']))
 
   const mascot = { id: 'b2', dir, avatar: 'mascot:cat', avatarRevision: '' }
   assert.deepEqual(readAvatarDataUrl(mascot), { ok: false, reason: 'mascot' })

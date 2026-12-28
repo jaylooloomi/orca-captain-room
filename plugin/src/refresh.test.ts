@@ -8,6 +8,12 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  names?: string[]
+  scan?: RefreshDeps['scanFolders']
+  worktrees?: unknown[]
+  agents?: unknown[]
+  dispatches?: Map<string, string>
+  nextCursor?: string
   cliFails?: (key: string) => boolean
   storageSetFails?: boolean
   items?: Record<string, unknown[]>
@@ -25,12 +31,13 @@ function harness(overrides: Overrides = {}) {
   const ok = (result: unknown): Envelope => ({ ok: true, result })
   const answer = (key: string): Envelope => {
     if (overrides.cliFails?.(key)) return { ok: false, code: 'action_failed', message: 'failed' }
-    if (key === 'bot list') return ok({ bots: BOT_NAMES.map((name, i) => ({ id: `id-${i}`, name })) })
-    if (key === 'worktree ps') return ok({ worktrees: [] })
-    if (key === 'agent list') return ok({ agents: [] })
+    if (key === 'bot list')
+      return ok({ bots: (overrides.names ?? BOT_NAMES).map((name, i) => ({ id: `id-${i}`, name })) })
+    if (key === 'worktree ps') return ok({ worktrees: overrides.worktrees ?? [] })
+    if (key === 'agent list') return ok({ agents: overrides.agents ?? [] })
     if (key.startsWith('bot item list')) {
       const bot = key.split(' ').pop() ?? ''
-      return ok({ items: overrides.items?.[bot] ?? [] })
+      return ok({ nextCursor: overrides.nextCursor, items: overrides.items?.[bot] ?? [] })
     }
     return ok({})
   }
@@ -42,9 +49,9 @@ function harness(overrides: Overrides = {}) {
     },
     readGroups: async () => {
       groupReads++
-      return { ok: true, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
+      return { ok: true, dispatches: overrides.dispatches, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
     },
-    scanFolders: () => ({ ok: true, folders: [] }),
+    scanFolders: overrides.scan ?? (() => ({ ok: true, folders: [] })),
     storageGet: async () => null,
     storageSet: async () => {
       if (overrides.storageSetFails) throw new Error('storage down')
@@ -105,7 +112,10 @@ test('a panel that sends heartbeats stays open past five minutes, so events stil
   const before = h.cliCalls.filter((c) => c === 'agent list').length
   h.refresher.onAgentEvent()
   await h.minutes(2, () => h.refresher.heartbeat())
-  assert.ok(h.cliCalls.filter((c) => c === 'agent list').length > before, 'an event after the idle period must bring a read')
+  assert.ok(
+    h.cliCalls.filter((c) => c === 'agent list').length > before,
+    'an event after the idle period must bring a read'
+  )
 })
 
 test('a heartbeat starts no CLI process', async () => {
@@ -143,9 +153,13 @@ test('an open panel re-reads the group list every minute, so a rename shows with
   h.refresher.touchPanel()
   await h.minutes(2, () => h.refresher.heartbeat())
   assert.equal(h.refresher.snapshot()?.groups[0]?.name, '甲組')
-  rows = [group('g1', '乙組', ['id-0'])]
+  rows = [group('g1', '乙組', ['id-1', 'id-2'])]
   await h.minutes(1, () => h.refresher.heartbeat())
   assert.equal(h.refresher.snapshot()?.groups[0]?.name, '乙組')
+  assert.deepEqual(
+    h.refresher.snapshot()?.groups[0].members.map((b) => b.id),
+    ['id-1', 'id-2']
+  )
 })
 
 test('an open panel reads the group database every minute with no extra process', async () => {
@@ -194,7 +208,7 @@ test('a bot list that fails at startup is not an empty success, and the retry br
   })
   h.refresher.touchPanel()
   await h.minutes(1, () => h.refresher.heartbeat())
-  assert.equal(h.statuses.at(-1), '等你 ?（尚未讀到）', 'the status bar must not say 等你 0 when nothing was read')
+  assert.equal(h.statuses.at(-1), '等你 ?（資料不完整）', 'the status bar must not say 等你 0 when nothing was read')
   failBots = false
   await h.minutes(6, () => h.refresher.heartbeat()) // structure and items retry after five minutes
   assert.equal(h.refresher.snapshot()?.waiting, 1)
@@ -211,6 +225,7 @@ test('stale mail is marked in the status bar, not shown as a live count', async 
   await h.minutes(1, () => h.refresher.heartbeat())
   failItems = true
   await h.minutes(31, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.countStatus, 'stale')
   assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
 })
 
@@ -234,5 +249,212 @@ test('a failing storage write does not stop the snapshot from being published', 
 // ---- unassigned and worker rows -------------------------------------------------------------------
 test('a row with no bot name never becomes a bot click target', async () => {
   const { planBot } = await import('./route')
-  assert.equal(planBot('未標示 Bot').type, 'none')
+  assert.equal(planBot('').type, 'none')
+  assert.equal(planBot('未標示 Bot').type, 'bot-home')
+  assert.equal(planBot('沒有 Bot 的工作').type, 'bot-home')
+})
+test('未結案單頁上限與不完整提示', async () => {
+  const h = harness({ nextCursor: 'more' })
+  await h.refresher.runCli()
+  assert.equal(
+    h.cliCalls.some((k) => k.startsWith('bot item list --limit 100 --bot')),
+    true
+  )
+  assert.equal(h.refresher.snapshot()?.notice?.includes('100'), true)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
+})
+test('七天邊界後不必重查即移除失敗', async () => {
+  const h = harness({
+    items: { 'bot-01': [{ links: [{ kind: 'dispatch', state: 'failed', settledAt: 1000000000 - 604800000 }] }] }
+  })
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.mail.length, 1)
+  const n = h.cliCalls.length
+  await h.minutes(1)
+  assert.equal(h.cliCalls.length, n)
+  assert.equal(h.refresher.snapshot()?.mail.length, 0)
+})
+
+test('Bot 清單讀取失敗不代表大副被刪除', async () => {
+  const h = harness({ cliFails: (k) => k === 'bot list' })
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.botsReady, false)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
+})
+
+async function linkedMail(status: string) {
+  const h = harness({
+    dispatches: new Map([
+      ['d', 's'],
+      ['e', 't'],
+      ['f', 'v']
+    ]),
+    agents: ['s', 't', 'u', 'v'].map((orcaSessionId, index) => ({
+      orcaSessionId,
+      updatedAt: 12345 + index,
+      state: orcaSessionId === 'v' ? 'working' : 'blocked',
+      agent: 'Demo',
+      title: 'Same'
+    })),
+    items: {
+      'bot-01': [
+        {
+          uid: 'item',
+          title: 'Same',
+          status,
+          chat: { id: 'home' },
+          links: [
+            { kind: 'dispatch', ref: 'old', latest: 'd', state: 'failed' },
+            { kind: 'dispatch', ref: 'e' },
+            { kind: 'dispatch', ref: 'f' }
+          ]
+        }
+      ]
+    }
+  })
+  await h.refresher.runCli()
+  const snap = h.refresher.snapshot()!
+  const row = snap.mail.find((m) => m.key === 'item')!
+  return { snap, row, statusText: h.statuses.at(-1) }
+}
+
+test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略過更新的進行中 worker', async () => {
+  const { row } = await linkedMail('in_progress')
+  assert.equal(row.updatedAt, 12348)
+  assert.equal(row.status, 'needs-you')
+  assert.equal(row.workerCount, 3)
+  assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
+})
+
+test('項目與 worker 都等回覆時開項目對話，狀態列與信箱同時計入合併列及未配對列', async () => {
+  const { snap, row, statusText } = await linkedMail('needs_you')
+  assert.deepEqual(row.open, { kind: 'bot', botName: 'bot-01', chatId: 'home' })
+  assert.equal(snap.mail.length, 2)
+  assert.equal(snap.mail.filter((m) => m.status === 'needs-you').length, 2)
+  assert.equal(snap.waiting, 2)
+  assert.equal(statusText, '等你 2')
+})
+
+function renameFixture() {
+  const names = ['Before', 'Other']
+  let broken = false
+  let fail = ''
+  const item = { uid: 'letter', status: 'needs_you', title: 'Question' }
+  const h = harness({
+    names,
+    scan: () =>
+      broken
+        ? { ok: false, reason: 'read failed' }
+        : {
+            ok: true,
+            folders: [...names, 'Archived'].map((name, i) => ({
+              name,
+              id: name === 'Archived' ? 'archive' : 'id-' + i,
+              dir: name === 'Archived' ? 'archive' : String(i),
+              avatar: '',
+              avatarRevision: ''
+            }))
+          },
+    cliFails: (k) => !!fail && k.startsWith(fail),
+    groupRows: () => [group('g', 'Team', ['id-0'])],
+    worktrees: [{ worktreeId: 'wt', bot: 'Before', repo: 'Project' }],
+    agents: [{ orcaSessionId: 's', worktreeId: 'wt', state: 'working' }],
+    items: { Before: [item], After: [item] }
+  })
+  h.refresher.touchPanel()
+  return { ...h, names, breakScan: (v: boolean) => (broken = v), fail: (v: string) => (fail = v) }
+}
+
+test('重開即偵測改名，封存資料夾不重複觸發，所有名稱與點擊同步', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  h.names[0] = 'After'
+  h.breakScan(true)
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.bots?.[0].name, 'Before')
+  h.breakScan(false)
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  const s = h.refresher.snapshot()!
+  assert.equal(s.groups[0].members[0].name, 'After')
+  assert.equal(s.bots?.[0].workers[0].botName, 'After')
+  assert.equal(s.mail.length, 2)
+  assert.equal(JSON.stringify(s).includes('Before'), false)
+  assert.deepEqual(s.mail.find((m) => m.key === 'letter')?.open, { kind: 'bot', botName: 'After', chatId: null })
+  await h.refresher.tick()
+  assert.deepEqual(h.cliCalls.slice(start), ['bot list', 'bot item list --limit 100 --bot After'])
+})
+
+for (const command of ['bot list', 'bot item list'])
+  test('改名重讀失敗退避 ' + command, async () => {
+    const h = renameFixture()
+    await h.refresher.runCli()
+    h.names[0] = 'After'
+    h.fail(command)
+    await h.minutes(1)
+    const count = () => h.cliCalls.filter((k) => k.startsWith(command)).length
+    assert.equal(count(), command === 'bot list' ? 2 : 3)
+    assert.equal(h.refresher.snapshot()?.waiting, 1)
+    h.fail('')
+    await h.minutes(4, () => h.refresher.heartbeat())
+    assert.equal(count(), command === 'bot list' ? 2 : 3)
+    await h.minutes(1)
+    assert.equal(h.refresher.snapshot()?.bots?.[0].name, 'After')
+    assert.equal(count(), command === 'bot list' ? 3 : 4)
+  })
+
+test('改名後定期重讀仍能識別工作樹回傳的舊名', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  h.names[0] = 'After'
+  await h.minutes(61, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.bots?.[0].workers[0]?.botName, 'After')
+})
+
+test('新增只查新 Bot 的項目，移除後不查已移除的 Bot', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  h.names.push('Added')
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.bots?.length, 3)
+  h.names.pop()
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.bots?.length, 2)
+  assert.deepEqual(h.cliCalls.slice(start), ['bot list', 'bot item list --limit 100 --bot Added', 'bot list'])
+})
+
+test('面板開啟且每分鐘有事件時每小時 89 個程序', async () => {
+  const h = harness()
+  h.refresher.touchPanel()
+  const event = () => {
+    h.refresher.heartbeat()
+    h.refresher.onAgentEvent()
+  }
+  await h.minutes(60, event)
+  const start = h.cliCalls.length
+  await h.minutes(60, event)
+  assert.equal(h.cliCalls.length - start, 89)
+})
+
+test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
+  let avatar = 'mascot:A1'
+  const h = harness({
+    names: ['Demo'],
+    scan: () => ({ ok: true, folders: [{ id: 'id-0', name: 'Demo', dir: 'demo', avatar, avatarRevision: '1' }] }),
+    groupRows: () => [group('g', 'Team', ['id-0'])]
+  })
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  for (const next of ['upload:a', 'upload:b', 'mascot:B1']) {
+    avatar = next
+    const posts = h.posts.length
+    await h.minutes(1, () => h.refresher.heartbeat())
+    assert.equal(h.posts.length, posts + 1)
+    const key = avatar.startsWith('mascot:') ? avatar : JSON.stringify(['id-0', avatar, '1'])
+    assert.equal(h.refresher.snapshot()?.groups[0].members[0].avatarKey, key)
+  }
+  assert.deepEqual(h.cliCalls.slice(start), ['agent list'])
 })

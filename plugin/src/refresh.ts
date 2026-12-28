@@ -8,6 +8,7 @@ import {
   parseBotList,
   parseGroupRows,
   parseItems,
+  projectMap,
   parseWorktreeBots,
   type BotInfo,
   type Envelope,
@@ -47,6 +48,7 @@ export const NOTICE_ITEMS_STALE = '部分 Bot 的信箱項目讀取失敗，顯�
 export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數字不是實際值'
 
 export interface RefreshDeps {
+  locale?: string
   cli(args: string[]): Promise<Envelope>
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
@@ -89,10 +91,22 @@ export function createRefresher(deps: RefreshDeps) {
   let statusFails = 0
   let statusRetryAt = NEVER
   let bots: BotInfo[] = []
+  let dispatches = new Map<string, string>()
+  let botsReady = false
+  const incomplete = new Set<string>()
+  const expired = (m: MailItem) =>
+    m.status === 'failed' && m.settledAt !== undefined && deps.now() - m.settledAt > 7 * 86400000
+  let projects = projectMap(null)
   let botByWorktree = new Map<string, string>()
+  // A worktree may keep reporting its original bot name after a rename.
+  let treeOwners = new Map<string, { raw: string; id: string }>()
   let folders: BotFolder[] = []
   let agents: WorkerRow[] = []
-  /** Items per bot name. A bot whose read failed keeps its previous items. */
+  let acceptedFolders: string | null = null
+  let renameRetryAt = NEVER
+  let renameFailures = 0
+  const changedIds = new Set<string>()
+  /** Items per stable bot id. A bot whose read failed keeps its previous items. */
   let itemsByBot = new Map<string, MailItem[]>()
   let groupsRead: GroupRecord[] | null = null
   let cachedGroups: GroupRecord[] | null = null
@@ -182,9 +196,11 @@ export function createRefresher(deps: RefreshDeps) {
   /** Reads the group database when the panel is open (every tick) or a pass is due, honouring its own backoff. */
   async function readGroupsIfWanted(now: number, wanted: boolean): Promise<boolean> {
     if (!wanted || now < groupsRetryAt) return false
+    const previous = dispatches
     const before = groupsKey
     const rows = await deps.readGroups()
     if (rows.ok) {
+      dispatches = rows.dispatches ?? new Map()
       groupsRead = parseGroupRows(rows.rows)
       cachedGroups = groupsRead
       groupFailure = null
@@ -213,7 +229,11 @@ export function createRefresher(deps: RefreshDeps) {
       groupsRetryAt = now + retryDelay(groupsFails)
       await loadCachedGroups()
     }
-    return groupsKey !== before
+    return (
+      groupsKey !== before ||
+      previous.size !== dispatches.size ||
+      [...dispatches].some(([id, s]) => previous.get(id) !== s)
+    )
   }
 
   /**
@@ -230,25 +250,75 @@ export function createRefresher(deps: RefreshDeps) {
     const anyDue = structureDue || agentsDue || itemsDue
     if (!anyDue && !open) return false
 
+    // Compare disk with the last accepted disk view, never with the filtered CLI list.
+    const scan = open || structureDue || itemsDue ? deps.scanFolders() : null
+    let avatarsChanged = false
+    let signature: string | null = null
+    if (scan?.ok) {
+      const previous = new Map(folders.map((f) => [f.dir, f]))
+      folders = scan.folders.map((f) => (f.name ? f : (previous.get(f.dir) ?? f)))
+      for (const dir of scan.unreadable ?? []) {
+        const old = previous.get(dir)
+        if (old) folders.push(old)
+      }
+      // Picture changes publish locally, independently of the roster and its CLI retry policy.
+      avatarsChanged = folders.some(f => {
+        const old = previous.get(f.dir)
+        return !old || old.avatar !== f.avatar || old.avatarRevision !== f.avatarRevision
+      }) || folders.length !== previous.size
+      signature = JSON.stringify(folders.map((f) => [f.id, f.name ?? '']).sort(([a], [b]) => a.localeCompare(b)))
+    }
+    const diskChanged = signature !== null && signature !== acceptedFolders
+    const canRetry = now >= renameRetryAt && now >= retryAt.items && now >= retryAt.structure
+    const refreshNames = open && canRetry && (diskChanged || changedIds.size > 0 || renameFailures > 0)
     let botsOk = true
-    // The structure pass starts with the bot list; its cadence is measured from that start.
     const structureStart = deps.now()
-    if (structureDue || itemsDue) {
+    if (structureDue || itemsDue || refreshNames) {
       const res = await deps.cli(['bot', 'list'])
       if (res.ok) {
+        const oldNames = new Map(bots.map((b) => [b.id, b.name]))
         bots = parseBotList(res.result)
-        const names = new Set(bots.map((b) => b.name))
-        for (const name of itemsByBot.keys()) if (!names.has(name)) itemsByBot.delete(name)
+        const current = new Map(bots.map((b) => [b.id, b.name]))
+
+        for (const bot of bots) {
+          const old = oldNames.get(bot.id)
+          if (old !== bot.name) {
+            changedIds.add(bot.id)
+          }
+        }
+        for (const [wt, owner] of treeOwners) {
+          const name = current.get(owner.id)
+          if (name) botByWorktree.set(wt, name)
+          else botByWorktree.delete(wt)
+        }
+        for (const cache of [incomplete, changedIds, itemsByBot]) {
+          for (const id of cache.keys()) if (!current.has(id)) cache.delete(id)
+        }
+        botsReady = true
+        if (signature !== null) acceptedFolders = signature
       } else {
         botsOk = false
       }
     }
     if (structureDue) {
       const wt = await deps.cli(['worktree', 'ps'])
-      if (wt.ok) botByWorktree = parseWorktreeBots(wt.result)
-      const scan = deps.scanFolders()
-      if (scan.ok) folders = scan.folders
-      const ok = botsOk && wt.ok && scan.ok
+      if (wt.ok) {
+        const previous = treeOwners
+        treeOwners = new Map()
+        botByWorktree = parseWorktreeBots(wt.result)
+        const byName = new Map(bots.map((b) => [b.name, b.id]))
+        const byId = new Map(bots.map((b) => [b.id, b.name]))
+        for (const [tree, raw] of botByWorktree) {
+          const prior = previous.get(tree)
+          const id = prior?.raw === raw && byId.has(prior.id) ? prior.id : byName.get(raw)
+          if (id) {
+            treeOwners.set(tree, { raw, id })
+            botByWorktree.set(tree, byId.get(id)!)
+          } else if (prior?.raw === raw) botByWorktree.delete(tree)
+        }
+        projects = projectMap(wt.result)
+      }
+      const ok = botsOk && wt.ok && scan?.ok
       if (ok) markOk('structure', structureStart)
       else markFailed('structure', deps.now())
     }
@@ -266,39 +336,53 @@ export function createRefresher(deps: RefreshDeps) {
         markFailed('agents', deps.now())
       }
     }
-    if (itemsDue) {
+    if (itemsDue || refreshNames || (structureDue && changedIds.size && canRetry)) {
       // Without a bot list the items cannot be read, so the pass counts as failed (not as an empty success).
       const itemsStart = deps.now()
       let allOk = botsOk
       for (const bot of bots) {
-        const res = await deps.cli(['bot', 'item', 'list', '--bot', bot.name])
-        if (res.ok) itemsByBot.set(bot.name, parseItems(res.result, bot.name))
-        else allOk = false
+        if (!itemsDue && (!botsOk || !changedIds.has(bot.id))) continue
+        const res = await deps.cli(['bot', 'item', 'list', '--limit', '100', '--bot', bot.name])
+        if (res.ok) {
+          const page = res.result as { nextCursor?: unknown }
+          if (page?.nextCursor) incomplete.add(bot.id)
+          else incomplete.delete(bot.id)
+          changedIds.delete(bot.id)
+          itemsByBot.set(bot.id, parseItems(res.result, bot.name))
+        } else allOk = false
       }
-      if (allOk) {
+      if (itemsDue || allOk) {
+        renameRetryAt = NEVER
+        renameFailures = 0
+      } else {
+        renameRetryAt = deps.now() + retryDelay(++renameFailures)
+      }
+      if (itemsDue && allOk) {
         itemsAt = deps.now()
         markOk('items', itemsStart)
-      } else {
+      } else if (itemsDue) {
         markFailed('items', deps.now())
       }
     }
 
     const groupsChanged = await readGroupsIfWanted(deps.now(), open || anyDue)
-    return anyDue || groupsChanged
+    return anyDue || refreshNames || groupsChanged || avatarsChanged
   }
 
   function notices(): string[] {
     const out: string[] = []
+    if (incomplete.size) out.push('部分 Bot 超過 100 筆，只顯示第一頁，信箱與數量不完整')
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
-    if (stale.items) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
+    if (stale.items || renameFailures) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
   }
 
   /** The status bar's text: a number only when it can be trusted; unknown or old data is said so. */
   function statusText(snap: Snapshot): string {
-    if (snap.countStatus === 'unknown') return '等你 ?（尚未讀到）'
+    if (snap.countStatus === 'unknown')
+      return (deps.locale ?? 'zh').startsWith('zh') ? '等你 ?（資料不完整）' : 'Needs you ? (incomplete data)'
     if (snap.countStatus === 'stale') return `等你 ${snap.waiting}（資料舊）`
     return `等你 ${snap.waiting}`
   }
@@ -311,21 +395,42 @@ export function createRefresher(deps: RefreshDeps) {
   async function publish(): Promise<void> {
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
-      const key = avatarKeyOf(folder)
+      const key = folder.avatar.startsWith('mascot:') ? folder.avatar : avatarKeyOf(folder)
       if (key) avatarKeys.set(folder.id, key)
     }
     const now = deps.now()
     const next = buildSnapshot({
       bots,
+      botsReady,
+      dispatches,
       avatarKeys,
       groups: groupsRead,
       cachedGroups,
-      agents,
-      items: [...itemsByBot.values()].flat(),
+      projects: [...new Set(projects.values())],
+      agents: agents.map((a) =>
+        a.worktreeId
+          ? {
+              ...a,
+              botName: botByWorktree.get(a.worktreeId) ?? null,
+              project: projects.get(a.worktreeId)?.name ?? '',
+              projectId: projects.get(a.worktreeId)?.id ?? ''
+            }
+          : a
+      ),
+      items: bots.flatMap(({ id, name }) =>
+        (itemsByBot.get(id) ?? [])
+          .filter((m) => !expired(m))
+          .map((m) =>
+            m.botName === name
+              ? m
+              : { ...m, botName: name, open: m.open?.kind === 'bot' ? { ...m.open, botName: name } : m.open }
+          )
+      ),
+
       notices: notices(),
-      itemsAt,
+      itemsAt: incomplete.size ? null : itemsAt,
       agentsAt,
-      itemsStale: stale.items,
+      itemsStale: stale.items || renameFailures > 0,
       agentsStale: stale.agents,
       now
     })
@@ -379,7 +484,7 @@ export function createRefresher(deps: RefreshDeps) {
     busy = (async () => {
       try {
         const changed = await cliPass()
-        if (changed || !snapshot) await publish()
+        if (changed || !snapshot || snapshot.mail.some(expired)) await publish()
         await syncStatus()
       } catch (error) {
         deps.log(`cli pass failed: ${errorText(error)}`)

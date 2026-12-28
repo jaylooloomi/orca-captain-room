@@ -1,9 +1,25 @@
-# CaptainRoom 船長室（試驗版）
+# CaptainRoom 船長室
 
-Orca 外掛的試驗版：右側欄一個面板，列出部門（Orca 群組）→ 成員 Bot → 他們的 worker，
-下方是信箱式清單（「等我回覆」與「進行中」），狀態列顯示「等你 N」。任一來源尚未讀到時顯示「等你 ?」；資料過期時顯示「等你 N（資料舊）」。
+第一次開啟先依序勾選一位以上的大副、選擇要顯示的部門，再選顯示模式。沒有群組時請先在 Orca 建立。預設只開群組模式，可分別開啟全員與專案模式。剛完成預設開啟，既有選擇不變。
 
-這不是第一版。目的是驗證 `docs/plan.md` 第 8 節的項目，結果見 `docs/prototype-findings.md`。
+固定列和設定共用「＋」清單，按勾選順序排列。按 Esc、再按「＋」或點外面即可關閉。舊版的大副會排在原固定名單最前面。設定立即儲存，開關可分別調整模式和信箱。重新設定需再次確認，只清除外掛的 preferences 和 seen，不變更 Orca 資料。
+
+同一項目與可唯一對應的派工 worker 合為一列，狀態優先順序為等我回覆、失敗、進行中、剛完成。多位 worker 顯示數量。只有 worker 等回覆時，點信件會開啟最近更新的待回覆 worker；項目本身在等回覆時先顯示預覽，其餘項目開啟對話。點上方 worker 仍可直接開啟。信箱紅圈和狀態列都計算合併後的待回覆列數。右側為最近更新時間，滑過可看完整時間，缺值顯示破折號。
+
+點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。點專案名稱開啟主要工作區，找不到時停用並提示。信箱的等我回覆依來源更新，點開不會清掉。剛完成排除 Bot 自己的資料夾對話，保留未滿 24 小時的 done，點過會變淡。每個 Bot 只讀未結案項目的第一頁，最多 100 筆。有下一頁時提示資料不完整，等我回覆顯示問號。失敗只列未結案、沒有較晚啟動派工的 failed 連結，結算超過七天即移除，無結算時間則保留。Agent 或專案不明時顯示破折號。
+
+上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](MASCOTS.md)。找不到圖片時顯示中性圖示。面板依瀏覽器系統語言顯示繁中或英文，沿用 Orca 主題。
+
+## 0.3.2 操作
+
+- 引導第二步和設定共用部門清單。只影響群組模式。預設全開，設定立即儲存，寫入失敗還原。全部關閉時可按「去設定」。
+- 拖動信箱上方分隔線，放開後記住比例。也可聚焦後按上下鍵、Home 或 End。雙擊恢復六成。重新設定會一併清除比例與隱藏名單。
+- 點項目本身的「等我回覆」才執行一次唯讀的 `orca bot item show`。只顯示目前問題與選項，附件僅顯示數量。按「關閉」、Esc 或點外面取消。按「去回覆」前往原對話。外掛不送出答案。
+- 專案列表依現有工作樹資料產生，可能包含側欄已隱藏的專案。未傳回主要工作區時無法開啟。
+
+### English
+
+Choose departments during setup or in Settings. This affects Groups only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
 
 ## 檔案
 
@@ -11,12 +27,12 @@ Orca 外掛的試驗版：右側欄一個面板，列出部門（Orca 群組）�
 |---|---|
 | `orca-plugin.json` | 清單：`trusted-worker`、一個面板、一個指令、兩個事件、一個狀態列項目、四項權限 |
 | `src/worker.ts` | 背景程式：分層更新資料、更新狀態列數字、執行點擊、回傳 Bot 頭像 |
-| `src/panel.tsx` | 面板：只負責畫面；資料與動作都透過 worker |
+| `src/dashboard.html`、`src/dashboard.js` | 面板：只負責畫面；資料與動作都透過 worker |
 | `src/parse.ts`、`src/snapshot.ts`、`src/route.ts`、`src/keys.ts`、`src/model.ts` | 純邏輯：解析、排序、計數與去重、群組備援、點擊路由 |
 | `src/io.ts` | 對外的 I/O：`orca` 指令（同時最多 2 個）、群組資料庫（唯讀）、Bot 頭像 |
 | `src/protocol.ts` | 面板與 worker 之間的型別契約 |
 | `src/node-env.d.ts` | 只給 `tsc` 用的 Node 型別宣告（執行時不使用） |
-| `src/*.test.ts(x)` | 測試，不啟動 `orca` 程序，全部使用假資料 |
+| `src/*.test.ts` | 測試，不啟動 `orca` 程序，全部使用假資料 |
 
 ## 更新頻率（每小時的程序數）
 
@@ -32,18 +48,20 @@ agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機�
 
 面板打開時，面板每分鐘送一次心跳給背景程式（只更新「面板仍開著」的時間，不啟動 `orca` 程序）。超過 5 分鐘沒有心跳，才視為關閉。群組名單也每分鐘讀一次（在程序內讀取 Orca 的資料庫，不啟動程序），有變化才更新畫面。
 
-讀取失敗後會退避重試：Bot、工作區、agent 清單與信箱項目從 5 分鐘起加倍，上限 30 分鐘；群組名單同樣退避；Bot 頭像從 5 分鐘起加倍，上限 60 分鐘。所有入口（定時、事件、打開面板）都遵守同一個重試時間。群組名單只在內容改變或上次寫入失敗時才寫入儲存；寫入持續失敗時依退避重試。畫面只在內容、等你數字或提示改變時才重畫。
+讀取失敗後會退避重試：Bot、工作區、agent 清單與信箱項目從 5 分鐘起加倍，上限 30 分鐘；群組名單同樣退避；頭像讀取或解碼暫時失敗時，面板從 5 秒起加倍重試，間隔達 60 秒後每分鐘一次，不限次數，面板隱藏或關閉即停止。所有入口（定時、事件、打開面板）都遵守同一個重試時間。群組名單只在內容改變或上次寫入失敗時才寫入儲存；寫入持續失敗時依退避重試。
 
 面板關閉時，事件不觸發任何讀取。Bot 有 13 個時，上表的數字就是實際數字；Bot 增加時會按比例增加。
 
 ## 權限（需要使用者核准）
 
-- `storage:own`：保存上次成功讀到的群組名單，群組資料讀不到時使用。
+- `storage:own`：保存設定、看過的完成項目與上次成功讀到的群組名單，群組資料讀不到時使用。
 - `agent:read`、`workspace:read`：接收 agent 與工作區變更的事件；點 worker 時查找該工作區的終端機。
-- `workspace:write`：點群組時打開它的工作區，點 worker 時打開它的工作區或終端機。
+- `workspace:write`：點群組或專案時打開它的工作區，點 worker 時打開它的工作區或終端機。
 
-背景程式以使用者帳號執行。它會執行 `orca` 指令讀取資料，並直接以唯讀方式讀取 Orca 的群組資料庫和 Bot 頭像。沒有網路連線。
-狀態列按下時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
+背景程式以使用者帳號執行。它會執行 `orca` 指令讀取資料，並直接以唯讀方式讀取 Orca 的群組資料庫（群組及派工對話識別碼）和 Bot 頭像。沒有網路連線。
+面板開啟期間每分鐘及重開時會比對 bot.json 的識別碼、名稱、頭像與修訂號。只換頭像時沿用本機掃描，主畫面、引導、設定和選擇清單在新圖可用前保留舊圖。識別碼或名稱變動後才額外查詢 Bot 清單，再更新受影響的信件。沒有變動時不增加程序。若 bot list 連續失敗兩次，會先等 5 分鐘再等 10 分鐘，約 15 分鐘後才會再次查詢。
+
+點擊切換成功後會嘗試重新顯示船長室。模式、信箱篩選、捲動位置與選取的 Bot 只暫存在 worker 記憶體。首次開啟指令或點擊切換時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰並快取，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
 
 ## 指令
 
@@ -56,9 +74,17 @@ orca plugin inspect plugin --json
 
 `test` 與 `check` 在本機執行程式碼，未經沙箱（`orca plugin test` 的說明）。只對自己信任的程式碼執行。
 
-## 尚未做的事
+在儲存庫根目錄執行 `python dashboard_test.py` 可用 Node.js 24、Python Playwright 與無頭 Edge 檢查 HTML 互動並產生假資料截圖。Orca 的 check 不會操作 HTML 畫面。完整版尚未安裝實測，macOS 尚未測試，外掛本身的授權待定。
 
-- 沒有授權條款（擁有者尚未選擇）。
-- 只做群組模式；全員模式、專案模式、剛完成 24 小時、設定頁都不在試驗版內。
-- 沒有首次引導。
-- 主畫面的 Bot 頭像只支援上傳的圖片；內建吉祥物圖沒有可讀的途徑，會以文字占位。
+## 面板回歸測試
+
+在儲存庫根目錄執行 `orca plugin test plugin --json`，再用裝有 Playwright 的 Python 與 Edge 執行 `python dashboard_test.py`。後者只載入本機 HTML 和假資料，輸出目錄會印在第一行。HTML 的 DOM、捲動、瀏覽器事件及計時器需要瀏覽器，Orca 的元件測試工具無法掛載它。
+
+| 行為 | Orca 測試 | 瀏覽器測試 |
+|---|---|---|
+| 未知與過期數字 | refresh.test.ts 檢查來源、分頁與 countStatus | 問號、舊數字、即時紅圈與空清單 |
+| 讀取失敗退避 | refresh-backoff.test.ts 檢查背景退避 | 快照依序等待 5、10、20、40、60 秒，持續失敗維持 60 秒 |
+| 心跳補抓 | worker.test.ts 比對版本與程序數 | 同版不補抓，異版補抓 |
+| 同一頭像只讀一次、暫時失敗重試 | worker.test.ts 驗證頭像讀取與重試 | 多處引用同圖，首次失敗、再次成功、後續不重抓 |
+| 隱藏與卸載 | worker.test.ts 檢查背景計時器清理 | visibilitychange、pagehide 清空心跳與重試 |
+| 點擊目標 | worker-click.test.ts、logic.test.ts、dashboard.test.ts 驗證路由與信件 | 點 Bot、群組、worker，切換篩選及已讀 |
