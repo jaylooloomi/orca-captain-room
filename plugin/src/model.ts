@@ -83,6 +83,7 @@ export interface Snapshot {
    * so no number is shown. `stale`: a read failed, and the numbers are the last good ones. `live`: both are fresh.
    */
   countStatus: CountStatus
+  groupsFresh: boolean
   /** True when the group list comes from the last good read, not from this read. */
   groupsStale: boolean
   /** A short Traditional Chinese notice for the panel, or null. */

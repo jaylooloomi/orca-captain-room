@@ -168,6 +168,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
       itemsStale: input.itemsStale,
       agentsStale: input.agentsStale
     }),
+    groupsFresh,
     groupsStale: !groupsFresh && source !== null,
     notice: notices.length ? notices.join('；') : null,
     itemsAt: input.itemsAt ?? null,

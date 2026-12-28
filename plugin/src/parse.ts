@@ -266,20 +266,29 @@ export interface GroupRecord {
  * `bot_groups` rows → group records. The name comes from `record.name`; the workspace display
  * name is never read, because it can be stale. A row whose JSON does not parse is skipped.
  */
-export function parseGroupRows(rows: { id: string; record: string }[]): GroupRecord[] {
+type GroupRow = { id: string; record: string }
+export function parseGroupRows(rows: GroupRow[]): GroupRecord[]
+export function parseGroupRows(rows: GroupRow[], strict: true): GroupRecord[] | null
+export function parseGroupRows(rows: GroupRow[], strict = false): GroupRecord[] | null {
   const groups: GroupRecord[] = []
   for (const row of rows) {
     let record: unknown
     try {
       record = JSON.parse(row.record)
     } catch {
+      if (strict) return null
       continue
     }
-    if (!isObject(record)) continue
+    if (!isObject(record)) {
+      if (strict) return null
+      continue
+    }
+    if (strict && !Array.isArray(record.members)) return null
     const memberBotIds: string[] = []
     if (Array.isArray(record.members)) {
       for (const m of record.members) {
         const botId = isObject(m) ? str(m.botId) : null
+        if (strict && !botId) return null
         if (botId && !memberBotIds.includes(botId)) memberBotIds.push(botId)
       }
     }

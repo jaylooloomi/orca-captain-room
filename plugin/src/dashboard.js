@@ -213,8 +213,11 @@ async function openTarget(target, m) {
     warn(t('開啟或儲存失敗', 'Could not open or save'))
   }
 }
+function validIds(value) {
+  return Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string' && id))] : []
+}
 function ordered(rows, ids) {
-  if (!ids) return rows
+  if (!Array.isArray(ids)) return rows
   const rank = new Map(ids.map((id, i) => [id, i]))
   return [...rows].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
 }
@@ -359,6 +362,25 @@ function card(parent, name, fn) {
   else if (name) label(el('h3', a), name)
   return a
 }
+function memberList(parent, rows, groupId = null) {
+  const loose = groupId === null
+  const order = loose ? prefs.ungroupedOrder : prefs.memberOrder?.[groupId]
+  const manual = Array.isArray(order) && order.length
+  const members = manual ? ordered(rows, order) :
+    [...rows].sort((a, b) => Number(!a.workers.length) - Number(!b.workers.length))
+  function commit(ids) {
+    if (loose) return save({ ...prefs, ungroupedOrder: ids })
+    const memberOrder = { ...prefs.memberOrder, [groupId]: ids }
+    if (!ids.length) delete memberOrder[groupId]
+    return save({ ...prefs, memberOrder })
+  }
+  if (manual) btn(parent, t('恢復自動排序', 'Restore automatic order'), () => commit([]), 'flat autoOrder')
+  const ids = members.map(b => b.id)
+  for (const b of members) {
+    sortable(person(parent, b), loose ? 'ungrouped' : 'members:' + groupId, b.id, ids, commit)
+    tasks(parent, b.workers)
+  }
+}
 function tree(parent) {
   const columns = el('div', parent, 'columns')
   const people = [...bots]
@@ -393,28 +415,20 @@ function tree(parent) {
         groups.map((x) => x.id),
         (groupOrder) => save({ ...prefs, groupOrder })
       )
-      const manual = prefs.memberOrder?.[g.id]
-      const members = ordered(g.members, manual)
-      if (manual)
-        btn(
-          a,
-          t('恢復自動排序', 'Restore automatic order'),
-          () => {
-            const memberOrder = { ...prefs.memberOrder }
-            delete memberOrder[g.id]
-            return save({ ...prefs, memberOrder })
-          },
-          'flat autoOrder'
-        )
-      for (const b of members) {
-        sortable(
-          person(a, b),
-          'members:' + g.id,
-          b.id,
-          members.map((x) => x.id),
-          (ids) => save({ ...prefs, memberOrder: { ...prefs.memberOrder, [g.id]: ids } })
-        )
-        tasks(a, b.workers)
+      memberList(a, g.members, g.id)
+    }
+    if (snap.groupsFresh && snap.botsReady) {
+      const assigned = new Set(groups.flatMap(g => g.members.map(b => b.id)))
+      const loose = bots.filter(b => !assigned.has(b.id))
+      if (loose.length) {
+        const a = card(columns, t('未分組', 'Ungrouped'))
+        a.classList.add('ungrouped')
+        const title = a.querySelector('h3')
+        const hint = t('還沒分到群組的 Bot', 'Bots not yet assigned to a group')
+        title.dataset.tip = title.querySelector('span').dataset.tip = hint
+        title.setAttribute('aria-description', hint)
+        departmentCrest(title, '')
+        memberList(a, loose)
       }
     }
     if (snap.unassigned.length) {
@@ -1202,7 +1216,15 @@ async function refresh() {
       seen = (await orca.storage.get('seen')) ?? old?.recoverSeen ?? {}
       if (old) {
         const { lead, recoverSeen, ...options } = old
-        prefs = { ...defaults(), ...options, pins: [...new Set([lead, ...(old.pins || [])].filter(Boolean))] }
+        const orders = old.memberOrder
+        const entries = orders && typeof orders === 'object' && !Array.isArray(orders) ? Object.entries(orders) : []
+        prefs = {
+          ...defaults(), ...options,
+          pins: validIds([lead, ...validIds(old.pins)]),
+          groupOrder: validIds(old.groupOrder),
+          ungroupedOrder: validIds(old.ungroupedOrder),
+          memberOrder: Object.fromEntries(entries.map(([id, list]) => [id, validIds(list)]).filter(([, list]) => list.length))
+        }
         if (!Array.isArray(prefs.hiddenGroups)) prefs.hiddenGroups = []
         if (!Number.isFinite(prefs.split)) prefs.split = 0.6
         if (lead || recoverSeen) {
@@ -1226,6 +1248,7 @@ async function refresh() {
       [
         snap.bots,
         snap.groups,
+        snap.groupsFresh,
         snap.unassigned,
         snap.projects,
         [...snap.mail].sort((a, b) => a.key.localeCompare(b.key)),

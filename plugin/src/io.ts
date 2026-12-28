@@ -260,7 +260,15 @@ export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
   }
 }
 
-export type QuestionRow = { uid: string; owner: string; chat: string; title: string; updatedAt: number }
+export type QuestionRow = {
+  status: 'needs_you' | 'working' | 'in_progress'
+  uid: string
+  owner: string
+  chat: string
+  title: string
+  updatedAt: number
+  dispatchIds?: string[]
+}
 
 export async function readQuestions(path?: string): Promise<QuestionRow[] | null> {
   if (!path) {
@@ -277,12 +285,25 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
         updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
         )
         .all()
+      const refs = new Map<string, string[]>()
+      try {
+        for (const { id, record } of db.prepare(
+          `SELECT item_uid AS id, ref AS record FROM item_links
+           JOIN items ON uid = item_uid WHERE closed_at IS NULL AND kind = 'dispatch'`
+        ).all()) {
+          if (typeof id !== 'string' || typeof record !== 'string' || !record) continue
+          if (!refs.has(id)) refs.set(id, [])
+          refs.get(id)!.push(record)
+        }
+      } catch {
+        // 舊版沒有連結欄位時只使用 CLI 已確認的派工對應。
+      }
       const result: QuestionRow[] = []
       for (const raw of rows) {
         const { uid, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
-        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'needs_you'].includes(status))
+        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you'].includes(status))
           return null
-        if (status !== 'needs_you') continue
+        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress') continue
         if (
           typeof uid !== 'string' ||
           !uid ||
@@ -296,7 +317,8 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
           !Number.isSafeInteger(updatedAt)
         )
           return null
-        result.push({ uid, owner, chat, title, updatedAt })
+        const dispatchIds = refs.get(uid)
+        result.push({ status, uid, owner, chat, title, updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
       }
       return result
     } finally {

@@ -178,9 +178,15 @@ test('即時待答只讀未結案項目，欄位改變時退回 CLI', async () =
       "CREATE TABLE items(uid, owner_bot_id, chat_id, title, status, updated_at, closed_at); INSERT INTO items VALUES ('i','b','c','問題','needs_you',123,NULL)"
     )
     assert.deepEqual(await readQuestions(path), [
-      { uid: 'i', owner: 'b', chat: 'c', title: '問題', updatedAt: 123 }
+      { uid: 'i', owner: 'b', chat: 'c', title: '問題', updatedAt: 123, status: 'needs_you' }
     ])
-    db.exec("UPDATE items SET status='waiting'")
+    db.exec("CREATE TABLE item_links(item_uid, kind, ref, added_event); INSERT INTO item_links VALUES ('i','dispatch','d',1)")
+    db.exec("UPDATE items SET status='working'")
+    assert.deepEqual((await readQuestions(path))?.[0].dispatchIds, ['d'])
+    assert.equal((await readQuestions(path))?.[0].status, 'working')
+    db.exec("UPDATE items SET closed_at=124")
+    assert.deepEqual(await readQuestions(path), [])
+    db.exec("UPDATE items SET closed_at=NULL,status='waiting'")
     assert.deepEqual(await readQuestions(path), [])
     db.exec('DROP TABLE items')
     assert.equal(await readQuestions(path), null)

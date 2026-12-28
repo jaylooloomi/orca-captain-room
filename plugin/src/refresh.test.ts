@@ -462,7 +462,7 @@ test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
 })
 
 test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程序', async () => {
-  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123 }
+  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123, status: 'needs_you' as const }
   let rows: (typeof q)[] | null = []
   const h = harness({
     readQuestions: async () => rows,
@@ -482,4 +482,49 @@ test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程�
   await h.minutes(1)
   assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
   assert.equal(h.cliCalls.length, 16)
+})
+
+test('未識別的擁有者不影響其他項目，回覆後改列進行中，結案移除', async () => {
+  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123 }
+  const names = ['demo']
+  let rows: Awaited<ReturnType<NonNullable<RefreshDeps['readQuestions']>>> = [
+    { ...q, status: 'needs_you' }, { ...q, uid: 'next', owner: 'id-1', status: 'needs_you' }
+  ]
+  const h = harness({ names, readQuestions: async () => rows,
+    items: { demo: [{ uid: 'i', title: '舊', status: 'working', chat: { id: 'c' } }] } })
+  const mail = () => h.refresher.snapshot()?.mail.map(m => [m.itemId, m.status])
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+  assert.deepEqual(mail(), [['i','needs-you']])
+  names.push('new')
+  await h.minutes(60)
+  assert.equal(h.refresher.snapshot()?.waiting, 2)
+  rows = [{ ...q, status: 'working' }, { ...q, uid: 'new', status: 'working', updatedAt: 124 }]
+  await h.minutes(1)
+  assert.deepEqual(mail(), [['new','in-progress'],['i','in-progress']])
+  rows = []
+  await h.minutes(1)
+  assert.deepEqual(mail(), [])
+})
+
+test('即時進行中項目使用精確派工對應合併新 worker', async () => {
+  const h = harness({
+    agents: [{ orcaSessionId: 's', state: 'working', title: '任務', updatedAt: 123 }],
+    dispatches: new Map([['d', 's']]),
+    readQuestions: async () => [{
+      uid: 'i', owner: 'id-0', chat: 'home', title: '工作', updatedAt: 123,
+      status: 'working', dispatchIds: ['d']
+    }]
+  })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.mail.length, 1)
+  assert.equal(h.refresher.snapshot()?.mail[0].workerCount, 1)
+})
+
+test('群組紀錄損壞或成員欄位不符時，不推算未分組', async () => {
+  for (const record of ['{', '{}', '{"members":[{"id":"demo"}]}']) {
+    const h = harness({ groupRows: () => [{ id: 'demo', record }] })
+    await h.refresher.tick()
+    assert.equal(h.refresher.snapshot()?.groupsFresh, false)
+  }
 })

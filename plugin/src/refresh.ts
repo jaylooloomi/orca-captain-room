@@ -203,9 +203,10 @@ export function createRefresher(deps: RefreshDeps) {
     const previous = dispatches
     const before = groupsKey
     const rows = await deps.readGroups()
-    if (rows.ok) {
+    const parsed = rows.ok ? parseGroupRows(rows.rows, true) : null
+    if (rows.ok && parsed) {
       dispatches = rows.dispatches ?? new Map()
-      groupsRead = parseGroupRows(rows.rows)
+      groupsRead = parsed
       cachedGroups = groupsRead
       groupFailure = null
       groupsFails = 0
@@ -227,8 +228,8 @@ export function createRefresher(deps: RefreshDeps) {
       }
     } else {
       groupsRead = null
-      groupFailure = rows.reason
-      groupsKey = `fail:${rows.reason}`
+      groupFailure = rows.ok ? '群組紀錄格式不符' : rows.reason
+      groupsKey = `fail:${groupFailure}`
       groupsFails = Math.min(groupsFails + 1, 10)
       groupsRetryAt = now + retryDelay(groupsFails)
       await loadCachedGroups()
@@ -378,7 +379,7 @@ export function createRefresher(deps: RefreshDeps) {
     if (incomplete.size) out.push('部分 Bot 超過 100 筆，只顯示第一頁，信箱與數量不完整')
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
-    if (questionStale()) out.push('待答項目讀取失敗，顯示命令列資料（可能已過期）')
+    if (questionStale()) out.push('待答與進行中項目讀取失敗，顯示命令列資料（可能已過期）')
     if (stale.items || renameFailures) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
@@ -398,7 +399,6 @@ export function createRefresher(deps: RefreshDeps) {
    * the panel or touch the status bar.
    */
   async function publish(): Promise<void> {
-    if (botsReady && questions?.some((q) => !bots.some((b) => b.id === q.owner))) questions = null
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
       const key = folder.avatar.startsWith('mascot:') ? folder.avatar : avatarKeyOf(folder)
@@ -425,19 +425,23 @@ export function createRefresher(deps: RefreshDeps) {
       ),
       items: bots.flatMap(({ id, name }) => {
         const cached = itemsByBot.get(id) ?? []
-        const live = (questions ?? []).filter((q) => q.owner === id && !dismissed.has(q.uid))
+        const live = (questions ?? []).filter((q) => q.owner === id && (q.status !== 'needs_you' || !dismissed.has(q.uid)))
         const pending: MailItem[] = live.flatMap((q) =>
-          parseItems({ items: [{ ...q, chat: { id: q.chat }, status: 'needs_you' }] }, name).map((m) => ({
+          parseItems({ items: [{ ...q, chat: { id: q.chat } }] }, name).map((m) => ({
             ...m,
-            dispatchIds: cached.find((c) => c.itemId === q.uid)?.dispatchIds ?? []
+            dispatchIds: [...new Set([
+              ...(q.dispatchIds ?? []),
+              ...(cached.find((c) => c.itemId === q.uid)?.dispatchIds ?? [])
+            ])]
           }))
         )
         return pending.concat(
           cached
             .filter(
               (m) =>
-                !(m.status === 'needs-you' && (questions !== null || dismissed.has(m.itemId ?? ''))) &&
-                !live.some((q) => q.uid === m.itemId)
+                !(m.status === 'needs-you' && dismissed.has(m.itemId ?? '')) &&
+                (questions === null || m.status === 'failed' ||
+                  (m.linkedOnly && !live.some((q) => q.uid === m.itemId)))
             )
             .filter((m) => !expired(m))
             .map((m) =>

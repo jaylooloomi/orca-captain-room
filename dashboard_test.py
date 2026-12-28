@@ -72,9 +72,10 @@ with sync_playwright() as engine:
     window.clearInterval=id=>intervals.delete(id)
     window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
     window.clearTimeout=id=>delays.delete(id)
-    window.data={botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
+    window.data={groupsFresh:true,botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
     window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
-    if(location.hash==="#legacy")Object.assign(db.preferences,{hiddenGroups:{},split:"bad"})
+    if(location.hash==="#bad")Object.assign(db.preferences,{pins:{},memberOrder:17})
+    if(location.hash==="#legacy")Object.assign(db.preferences,{hiddenGroups:{},split:"bad",groupOrder:{},memberOrder:{g0:42},ungroupedOrder:"bad"})
     if(location.hash==="#restore"){
       db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
       data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
@@ -215,6 +216,27 @@ with sync_playwright() as engine:
           mail:["","自由船員"].map((botName,i)=>({key:"sample"+i,status:"needs-you",botName,text:"整理文件",updatedAt:1,open:{kind:"worker",sessionId:"s",worktreeId:"w"}}))}
         await update()
     }''')
+    loose=page.locator(".ungrouped")
+    assert loose.locator(".person").count()==2
+    assert loose.locator("h3 .crest[data-crest=general]").count()==1
+    assert loose.locator("h3[data-order]").count()==0
+    assert page.locator("article.ungrouped + article .crewIcon").count()==1
+    loose.locator(".person").first.press("Alt+ArrowDown")
+    assert page.evaluate("db.preferences.ungroupedOrder.join()==='b1,b0'")
+    loose.locator(".autoOrder").click()
+    loose.locator(".person").first.drag_to(loose.locator(".person").last)
+    assert page.evaluate("db.preferences.ungroupedOrder.join()==='b1,b0'")
+    loose.locator(".autoOrder").click()
+    loose.locator("h3").hover()
+    assert page.locator(".tip").inner_text()=="還沒分到群組的 Bot"
+    for theme in ["light","dark"]:
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        shot("ungrouped-"+theme)
+    page.evaluate("async()=>{data.groupsFresh=false;await update()}")
+    assert loose.count()==0
+    page.evaluate("async()=>{data.groupsFresh=true;data.groups[0].members.push(...data.bots.slice(1));await update()}")
+    assert loose.count()==0
+    page.evaluate("async()=>{data.groups[0].members.splice(1);await update()}")
     assert page.locator(".row .crewIcon").count()==1
     assert page.locator(".row").nth(1).locator(".icon").count()==1
     for mode in ["群組模式","全員模式","專案模式"]:
@@ -337,6 +359,8 @@ with sync_playwright() as engine:
             shot(f"off-{width}-{theme}")
             click("← 返回")
             assert not page.locator(".heading").count()
+            assert page.locator(".ungrouped .person").count()==1
+            assert page.locator(".ungrouped .person").get_attribute("data-key")=="b12"
             shot(f"hidden-{width}-{theme}")
             click("去設定")
             for index in range(3): switches.nth(index).click()
@@ -357,7 +381,7 @@ with sync_playwright() as engine:
             page.evaluate("x=>document.documentElement.className=x",theme)
             for i,name in enumerate(["群組模式","全員模式","專案模式"]):
                 click(name)
-                assert page.locator(".crest").count()==(3 if i==0 else 0)
+                assert page.locator(".crest").count()==(4 if i==0 else 0)
                 shot(f"{width}-{theme}-{i}")
             hover(".projectLink.muted",f"project-{width}-{theme}")
             page.locator(".projectLink.muted").first.click()
@@ -413,9 +437,9 @@ with sync_playwright() as engine:
     click("← 返回")
     people=page.locator(".person")
     people.first.drag_to(people.nth(4))
-    assert page.evaluate("!db.preferences.memberOrder")
+    assert page.evaluate("!db.preferences.memberOrder?.g1")
     people.first.drag_to(people.nth(1))
-    assert page.evaluate("db.preferences.memberOrder.g1[0]") == "b5"
+    assert page.evaluate("db.preferences.memberOrder.g1[0]") == "b6"
     page.locator(".autoOrder").first.click()
     page.locator(".heading").first.press("Alt+ArrowDown")
     for selector,kind in [(".pins button","bot"),(".heading","group"),(".task","worker")]:
@@ -501,6 +525,10 @@ with sync_playwright() as engine:
     english.get_by_text("Choose first mate",exact=False).first.wait_for()
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
+    page.goto("about:blank")
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#bad")
+    page.wait_for_selector(".heading")
+    assert page.evaluate("db.preferences.pins.join()==='b1' && !db.preferences.done && !Object.keys(db.preferences.memberOrder).length")
     page.goto("about:blank")
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
     assert page.wait_for_selector(".heading")
