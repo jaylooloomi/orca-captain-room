@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
   <img src="https://img.shields.io/badge/version-0.3.8-informational" alt="version 0.3.8">
   <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="lang English"></a>
@@ -57,28 +58,19 @@
 
 - Windows 10
 - Orca 1.4.322。這是目前唯一測試過的版本。外掛清單宣告需要 `orca >= 1.4.259`，這個下限沒有驗證。
-- Git，用來 clone 這個儲存庫
+- Git，供 Orca 所在的電腦取得儲存庫
 
 macOS 與 Linux 沒有驗證過，因此不宣稱支援。
 
 ## 安裝
 
-儲存庫根目錄不是外掛。外掛在 `plugin/` 資料夾，清單 `orca-plugin.json` 也在那裡。所以下面這個指令行不通：
-
 ```sh
-orca plugin install jaylooloomi/orca-captain-room   # 失敗：儲存庫根目錄沒有 orca-plugin.json
-```
-
-請先 clone，再用完整路徑安裝 `plugin` 資料夾：
-
-```sh
-git clone https://github.com/jaylooloomi/orca-captain-room.git
-orca plugin install <clone 的完整路徑>\plugin
+orca plugin install jaylooloomi/orca-captain-room
 ```
 
 Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve <fingerprint>` 重跑的指令。請先看清楚外掛要求的權限（見[權限與隱私](#權限與隱私)），再核准。
 
-外掛的安裝步驟已依 `orca plugin install` 的說明與 `orca plugin validate` 檢查過，但還沒有在乾淨的 Orca 上從頭到尾實際跑過。
+這個指令還沒有在乾淨的 Orca 上從頭到尾實際跑過。依 `orca plugin install` 的說明，它接受 GitHub 上的 `owner/repo` 來源。
 
 ## 使用
 
@@ -110,7 +102,11 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 - 每位 Bot 只讀未結案項目的第一頁，最多 100 筆。資料超過時，面板會提示資料不完整。
 - 變更通常約一分鐘內顯示，視資料來源而定。
 
+## 授權
+
+MIT 授權。可以自由使用、修改、商用，只要複製本中保留著作權與授權聲明即可。詳見 [LICENSE](LICENSE)。
+
 ## 更多
 
-- 技術細節、更新頻率、權限說明與回歸測試：[plugin/README.md](plugin/README.md)
-- 圖示授權：[plugin/ICON-LICENSES.md](plugin/ICON-LICENSES.md)。頭像來源：[plugin/MASCOTS.md](plugin/MASCOTS.md)
+- 技術細節、更新頻率、權限說明與回歸測試：[docs/plugin-details.md](docs/plugin-details.md)
+- 圖示授權：[ICON-LICENSES.md](ICON-LICENSES.md)。頭像來源：[MASCOTS.md](MASCOTS.md)

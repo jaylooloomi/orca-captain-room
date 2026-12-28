@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
   <img src="https://img.shields.io/badge/version-0.3.8-informational" alt="version 0.3.8">
   <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
   <a href="README.zh-TW.md"><img src="https://img.shields.io/badge/lang-%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-green" alt="lang 繁體中文"></a>
@@ -58,28 +59,19 @@ When several bots work in parallel, the hard part is knowing which one needs you
 
 - Windows 10
 - Orca 1.4.322. This is the only version tested. The plugin manifest declares `orca >= 1.4.259`, which is not verified.
-- Git, to clone this repository
+- Git on the Orca host, so Orca can fetch the repository
 
 macOS and Linux are not verified, so this plugin does not claim support for them.
 
 ## Install
 
-The repository root is not a plugin. The plugin lives in the `plugin/` folder, and that folder has the `orca-plugin.json` manifest. So this does not work:
-
 ```sh
-orca plugin install jaylooloomi/orca-captain-room   # fails: no orca-plugin.json at the repo root
-```
-
-Clone the repository, then install the `plugin` folder by its full path:
-
-```sh
-git clone https://github.com/jaylooloomi/orca-captain-room.git
-orca plugin install <full path to the clone>\plugin
+orca plugin install jaylooloomi/orca-captain-room
 ```
 
 If Orca asks for approval, it prints a fingerprint and the exact command to re-run with `--approve <fingerprint>`. Review what the plugin asks for (see [Permissions and privacy](#permissions-and-privacy)), then approve.
 
-The plugin's install steps have been checked against the `orca plugin install` help and `orca plugin validate`. They have not yet been run end to end on a clean Orca.
+This command has not yet been run end to end on a clean Orca. `orca plugin install` accepts `owner/repo` sources from GitHub, according to its help text.
 
 ## Usage
 
@@ -111,7 +103,11 @@ The background program runs under your user account. It runs `orca` commands to 
 - It reads only the first page of open items for each bot, up to 100 items. When there is more, the panel shows that the data is incomplete.
 - Changes can take about a minute to appear, depending on the data source.
 
+## License
+
+MIT. You can use, modify and sell it, commercial use included, as long as copies keep the copyright and license notice. See [LICENSE](LICENSE).
+
 ## More
 
-- Technical details, refresh rates, permissions and the regression test: [plugin/README.md](plugin/README.md)
-- Icon licenses: [plugin/ICON-LICENSES.md](plugin/ICON-LICENSES.md). Mascot sources: [plugin/MASCOTS.md](plugin/MASCOTS.md)
+- Technical details, refresh rates, permissions and the regression test: [docs/plugin-details.md](docs/plugin-details.md)
+- Icon licenses: [ICON-LICENSES.md](ICON-LICENSES.md). Mascot sources: [MASCOTS.md](MASCOTS.md)
