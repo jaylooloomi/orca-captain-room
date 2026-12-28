@@ -272,16 +272,17 @@ test('Bot 清單讀取失敗不代表大副被刪除', async () => {
   assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
 })
 
-test('派工識別碼合併並保留狀態列原計數與項目目標', async () => {
+async function linkedMail(status: string) {
   const h = harness({
     dispatches: new Map([
       ['d', 's'],
-      ['e', 't']
+      ['e', 't'],
+      ['f', 'v']
     ]),
-    agents: ['s', 't', 'u'].map((orcaSessionId) => ({
+    agents: ['s', 't', 'u', 'v'].map((orcaSessionId, index) => ({
       orcaSessionId,
-      updatedAt: 12345,
-      state: 'blocked',
+      updatedAt: 12345 + index,
+      state: orcaSessionId === 'v' ? 'working' : 'blocked',
       agent: 'Demo',
       title: 'Same'
     })),
@@ -290,11 +291,12 @@ test('派工識別碼合併並保留狀態列原計數與項目目標', async ()
         {
           uid: 'item',
           title: 'Same',
-          status: 'in_progress',
+          status,
           chat: { id: 'home' },
           links: [
             { kind: 'dispatch', ref: 'old', latest: 'd', state: 'failed' },
-            { kind: 'dispatch', ref: 'e' }
+            { kind: 'dispatch', ref: 'e' },
+            { kind: 'dispatch', ref: 'f' }
           ]
         }
       ]
@@ -302,11 +304,23 @@ test('派工識別碼合併並保留狀態列原計數與項目目標', async ()
   })
   await h.refresher.runCli()
   const snap = h.refresher.snapshot()!
-  assert.equal(snap.waiting, 3)
-  assert.equal(snap.mail.length, 2)
   const row = snap.mail.find((m) => m.key === 'item')!
-  assert.equal(row.updatedAt, 12345)
+  return { snap, row, statusText: h.statuses.at(-1) }
+}
+
+test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略過更新的進行中 worker', async () => {
+  const { row } = await linkedMail('in_progress')
+  assert.equal(row.updatedAt, 12348)
   assert.equal(row.status, 'needs-you')
-  assert.equal((row as { workerCount?: number }).workerCount, 2)
+  assert.equal(row.workerCount, 3)
+  assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
+})
+
+test('項目與 worker 都等回覆時開項目對話，狀態列與信箱同時計入合併列及未配對列', async () => {
+  const { snap, row, statusText } = await linkedMail('needs_you')
   assert.deepEqual(row.open, { kind: 'bot', botName: 'bot-01', chatId: 'home' })
+  assert.equal(snap.mail.length, 2)
+  assert.equal(snap.mail.filter((m) => m.status === 'needs-you').length, 2)
+  assert.equal(snap.waiting, 2)
+  assert.equal(statusText, '等你 2')
 })

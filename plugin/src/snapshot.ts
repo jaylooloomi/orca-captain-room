@@ -161,7 +161,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     groups,
     unassigned: sortWorkers(workerRows.filter((w) => !input.bots.some((b) => b.name === w.botName))),
     mail,
-    waiting: original.filter((m) => m.status === 'needs-you').length,
+    waiting: mail.filter((m) => m.status === 'needs-you').length,
     countStatus: countStatusOf({
       itemsAt: input.itemsAt ?? null,
       agentsAt: input.agentsAt ?? null,
@@ -176,7 +176,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }
 }
 
-// Presentation only. Keep the original status-bar count and same-chat suppression.
+// Both the inbox and the status bar count the merged rows.
 function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
   const items = new Map<string, MailItem[]>()
   const owners = new Map<string, Set<string>>()
@@ -214,6 +214,7 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
     const first = workers[0] ?? originals.get(base.key)
     result.push({
       ...base,
+      open: best.status === 'needs-you' && base.status !== 'needs-you' ? best.open : base.open,
       key: id,
       status: best.status,
       settledAt: best.settledAt,
