@@ -16,7 +16,7 @@ import {
 } from './io'
 import { createRefresher } from './refresh'
 import { botChatOpenArgs, planOpen } from './route'
-import { findPluginKey, homeChatId, parseBotChats, terminalForSession, type Envelope } from './parse'
+import { itemDetail, findPluginKey, homeChatId, parseBotChats, terminalForSession, type Envelope } from './parse'
 import { buildSnapshot } from './snapshot'
 import type { AvatarResult, OpenResult, OpenTarget, Snapshot } from './model'
 import type { Plan } from './route'
@@ -36,7 +36,7 @@ export const AVATAR_RETRY_MAX_MS = 60 * MINUTE
 
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
-  cli(args: string[]): Promise<Envelope>
+  cli(args: string[], signal?: AbortSignal): Promise<Envelope>
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
   readAvatar(folder: BotFolder): AvatarRead
@@ -45,7 +45,7 @@ export interface WorkerIo {
 }
 
 export const defaultIo: WorkerIo = {
-  cli: (args) => runOrca(args),
+  cli: (args, signal) => runOrca(args, 20000, undefined, signal),
   readGroups: () => readGroupRows(),
   scanFolders: () => scanBotFolders(),
   readAvatar: (folder) => readAvatarDataUrl(folder)
@@ -152,6 +152,25 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return { ok: true }
   })
   let view: PanelView | undefined
+  const reads = new Map<string, AbortController>()
+  orca.panels.handle('captain.cancel', ({ token }: { token: string }) => {
+    reads.get(token)?.abort()
+    return { ok: true }
+  })
+  orca.panels.handle('captain.detail', async ({ id, token }: { id: string; token: string }) => {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_][\w:.-]*$/.test(id) || typeof token !== 'string' || reads.has(token))
+      return { state: 'error' }
+    const controller = new AbortController()
+    reads.set(token, controller)
+    try {
+      return itemDetail(await io.cli(['bot', 'item', 'show', id], controller.signal), id)
+    } catch {
+      return { state: 'error' }
+    } finally {
+      reads.delete(token)
+    }
+  })
+
   orca.panels.handle('captain.snapshot', () => {
     refresher.touchPanel()
     // Even the first full pass can outlast the bridge deadline. Refreshes post captain.changed.
@@ -364,6 +383,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
 
   return () => {
     stopped = true
+    for (const read of reads.values()) read.abort()
     for (const handle of pendingTimers) clearTimeout(handle)
     pendingTimers.clear()
     if (timer !== null) clearInterval(timer)

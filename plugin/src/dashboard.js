@@ -41,15 +41,41 @@ function el(tag, parent, cls = '', text = '') {
   parent.append(n)
   return n
 }
+let tip
+function hideTip() {
+  tip?.remove()
+  tip = null
+}
+document.addEventListener('pointerover', (event) => {
+  hideTip()
+  const target =
+    event.target.closest('button[data-tip], time[data-tip]') || event.target.closest('[data-tip]')
+  if (!target?.dataset.tip || target.closest('dialog') || dragging) return
+  const clipped = [...target.querySelectorAll('span'), target].some((n) => n.scrollWidth > n.clientWidth)
+  if (
+    !clipped &&
+    !target.disabled &&
+    target.getAttribute('aria-disabled') !== 'true' &&
+    !target.matches('time,.row,.plus') &&
+    target.textContent.includes(target.dataset.tip)
+  )
+    return
+  tip = el('div', document.body, 'tip', target.dataset.tip)
+  tip.setAttribute('role', 'tooltip')
+  tip.style.left = Math.max(4, Math.min(event.clientX, innerWidth - tip.offsetWidth - 4)) + 'px'
+  tip.style.top = Math.max(4, Math.min(event.clientY + 16, innerHeight - tip.offsetHeight - 4)) + 'px'
+})
+for (const event of ['pointerout', 'pointerdown', 'keydown', 'scroll', 'blur'])
+  window.addEventListener(event, hideTip, true)
 function label(parent, text, cls = '') {
   const n = el('span', parent, cls, text)
-  n.title = text
+  n.dataset.tip = text
   return n
 }
 function btn(parent, name, action, cls = '', selected) {
   const n = el('button', parent, cls)
   n.type = 'button'
-  n.title = name
+  n.dataset.tip = name
   n.setAttribute('aria-label', name)
   if (selected !== undefined) n.setAttribute('aria-pressed', selected)
   if (action) n.onclick = action
@@ -171,10 +197,15 @@ function tree(parent) {
   if (snap.unassigned.length) people.push({ name: unknown, workers: snap.unassigned })
   if (mode === 0) {
     if (!snap.groups.length) el('p', columns, '', create)
-    const visible = snap.groups.filter(g => !prefs.hiddenGroups.includes(g.id))
+    const visible = snap.groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
     if (snap.groups.length && !visible.length) {
       const info = el('article', columns)
-      el('p', info, '', t('所有部門都已隱藏，可在設定中重新顯示。', 'All departments are hidden. Show them in Settings.'))
+      el(
+        'p',
+        info,
+        '',
+        t('所有部門都已隱藏，可在設定中重新顯示。', 'All departments are hidden. Show them in Settings.')
+      )
       btn(info, t('去設定', 'Go to settings'), showSettings)
     }
     for (const g of visible) {
@@ -204,27 +235,201 @@ function tree(parent) {
       }
     }
   } else {
-    const projects = new Map((snap.projects || []).map((p) => [p, new Map()]))
+    const projects = new Map((snap.projects || []).map((p) => [p.id, { ...p, workers: new Map() }]))
     for (const b of people)
       for (const w of b.workers) {
-        const p = w.project || noProject
-        if (!projects.has(p)) projects.set(p, new Map())
-        const map = projects.get(p)
+        const id = w.projectId || ''
+        if (!projects.has(id)) projects.set(id, { name: w.project || noProject, workers: new Map() })
+        const map = projects.get(id).workers
         if (!map.has(b)) map.set(b, [])
         map.get(b).push(w)
       }
-    for (const [p, map] of projects)
-      if (map.size) {
-        const a = card(columns, p)
-        for (const [b, rows] of map) {
+    function link(parent, p, cls) {
+      const action = p.workspaceId ? () => openTarget({ kind: 'project', workspaceId: p.workspaceId }) : null
+      const button = btn(parent, p.name, action, 'flat projectLink ' + cls)
+      if (!action) {
+        button.dataset.tip += t('：查不到可開啟的主要工作區', ': No available main workspace')
+        button.setAttribute('aria-label', button.dataset.tip)
+        button.firstChild.dataset.tip = button.dataset.tip
+      }
+    }
+    for (const p of projects.values())
+      if (p.workers.size) {
+        const a = el('article', columns)
+        link(a, p, 'heading')
+        for (const [b, rows] of p.workers) {
           person(a, b)
           tasks(a, rows)
         }
       }
-    for (const [p, map] of projects) if (!map.size) label(el('div', columns, 'muted'), p)
+    for (const p of projects.values()) if (!p.workers.size) link(columns, p, 'muted')
   }
   if (!columns.childElementCount) el('p', columns, '', empty)
 }
+const pendingItem = (m) => m.status === 'needs-you' && m.itemId && m.open?.kind === 'bot'
+let checkDetail
+async function showDetail(m, bot) {
+  const dialog = el('dialog', document.body)
+  dialog.setAttribute('aria-label', labels['needs-you'])
+  const head = el('div', dialog, 'detailHead')
+  avatar(head, bot)
+  el('strong', head, '', m.botName)
+  const content = el('div', dialog, 'detailBody')
+  const status = el('strong', content, 'alert')
+  status.setAttribute('role', 'status')
+  const title = el('h3', content, '', m.text)
+  const time = el('small', content)
+  const message = el('p', content, '', t('讀取中…', 'Loading…'))
+  const actions = el('div', dialog, 'actions')
+  const token = crypto.getRandomValues(new Uint32Array(4)).join('-')
+  let loading = true,
+    ended = false
+  function close() {
+    if (!dialog.isConnected) return
+    checkDetail = null
+    dialog.close()
+    dialog.remove()
+    if (loading) void orca.plugin.request('captain.cancel', { token }).catch(() => {})
+    const row = [...root.querySelectorAll('.row')].find((r) => r.dataset.key === m.key)
+    const focus = row || root.querySelector('footer button')
+    focus?.focus({ preventScroll: true })
+  }
+  btn(actions, t('關閉', 'Close'), close)
+  const reply = btn(
+    actions,
+    t('去回覆', 'Go to reply'),
+    () => {
+      close()
+      void openTarget(m.open, m)
+    },
+    '',
+    true
+  )
+  dialog.oncancel = (e) => {
+    e.preventDefault()
+    close()
+  }
+  dialog.onclick = (e) => {
+    if (e.target === dialog) close()
+  }
+  function finish(missing) {
+    ended = true
+    status.textContent = missing
+      ? t('項目已刪除或不存在', 'Item deleted or missing')
+      : t('項目已回覆或不再需要回答', 'Already answered or no longer waiting')
+    message.textContent = ''
+    reply.disabled = true
+  }
+  checkDetail = () => {
+    if (!ended && snap.countStatus === 'live' && !snap.mail.some((r) => r.key === m.key && pendingItem(r)))
+      finish(false)
+  }
+  status.textContent = labels['needs-you']
+  dialog.showModal()
+  let data
+  try {
+    data = await orca.plugin.request('captain.detail', { id: m.itemId, token })
+  } catch {
+    data = { state: 'error' }
+  }
+  loading = false
+  if (!dialog.isConnected || ended) return
+  if (data.state === 'answered' || data.state === 'missing') return finish(data.state === 'missing')
+  const updated = data.updatedAt || m.updatedAt
+  time.textContent = t('更新時間 ', 'Updated ') + (updated ? new Date(updated).toLocaleString() : '—')
+  if (data.state !== 'waiting') {
+    message.textContent = t(
+      '讀取失敗，仍可前往對話回覆。',
+      'Could not load details. You can still reply in the conversation.'
+    )
+    return
+  }
+  title.textContent = data.title || m.text
+  message.textContent = data.text
+  for (const q of data.questions) {
+    el('strong', message, '', q.question)
+    const list = el('ul', message)
+    for (const option of q.options) el('li', list, '', option)
+  }
+  const n = data.attachments
+  if (n)
+    el(
+      'div',
+      message,
+      '',
+      t('另有 ' + n + ' 個附件，請到對話中查看', 'View ' + n + ' attachments in the conversation.')
+    )
+  el('div', message, '', t('請到對話中回覆', 'Please reply in the conversation.'))
+}
+
+let dragging,
+  deferredRender = false
+function splitter() {
+  const bar = el('div', root, 'split')
+  bar.tabIndex = 0
+  bar.setAttribute('role', 'separator')
+  bar.setAttribute('aria-label', t('調整信箱高度', 'Resize inbox'))
+  const tree = bar.previousElementSibling
+  let ratio = prefs.split ?? 0.6
+  function layout(value = ratio) {
+    const space = Math.max(1, root.clientHeight - tree.offsetTop - bar.offsetHeight)
+    const min = space >= 264 ? 120 : (space * 120) / 264
+    const max = Math.max(min, space - 144)
+    const height = Math.max(min, Math.min(max, value * space))
+    tree.style.flex = 'none'
+    tree.style.height = height + 'px'
+    for (const [key, px] of Object.entries({ min, max, now: height }))
+      bar.setAttribute('aria-value' + key, Math.round((100 * px) / space))
+    return height / space
+  }
+  function commit(value) {
+    ratio = value
+    prefs = { ...prefs, split: value }
+    void save(prefs, false, true)
+  }
+  bar.onkeydown = (e) => {
+    const current = layout()
+    const value = { ArrowUp: current - 0.04, ArrowDown: current + 0.04, Home: 0, End: 1 }[e.key]
+    if (value === undefined) return
+    e.preventDefault()
+    if (!saving) commit(layout(value))
+  }
+  bar.ondblclick = () => {
+    if (!saving) commit(0.6)
+  }
+  bar.onpointerdown = (e) => {
+    if (e.button || saving || dragging) return
+    bar.setPointerCapture(e.pointerId)
+    bar.classList.add('moving')
+    const start = e.clientY,
+      height = tree.offsetHeight
+    let moved = false
+    bar.onpointermove = (event) => {
+      if (event.pointerId !== e.pointerId || (!moved && event.clientY === start)) return
+      moved = true
+      ratio = layout(
+        (height + event.clientY - start) / Math.max(1, root.clientHeight - tree.offsetTop - bar.offsetHeight)
+      )
+    }
+    dragging = () => {
+      bar.onpointermove = bar.onlostpointercapture = bar.onpointerup = bar.onpointercancel = null
+      if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId)
+      bar.classList.remove('moving')
+      dragging = null
+      if (moved) commit(ratio)
+      else if (deferredRender) render()
+      deferredRender = false
+    }
+    bar.onlostpointercapture = bar.onpointerup = bar.onpointercancel = dragging
+  }
+  bar.resize = () => layout()
+  layout()
+}
+window.addEventListener('blur', () => dragging?.())
+window.addEventListener('resize', () => root.querySelector('.split')?.resize())
+for (const event of ['pointerdown', 'pointermove'])
+  document.addEventListener(event, () => document.documentElement.removeAttribute('data-keyboard'), true)
+document.addEventListener('keydown', () => document.documentElement.setAttribute('data-keyboard', ''), true)
 function inbox() {
   const foot = el('footer', root),
     nav = el('nav', foot),
@@ -265,17 +470,18 @@ function inbox() {
     const row = btn(
       list,
       '',
-      m.open ? () => openTarget(m.open, m) : null,
+      pendingItem(m) ? () => showDetail(m, b) : m.open ? () => openTarget(m.open, m) : null,
       'flat row ' +
         m.status +
         (m.status === 'needs-you' && snap.countStatus === 'live' ? ' live' : '') +
         (m.status === 'done' && seen[stamp(m)] ? ' muted' : '')
     )
-    row.title = title
+    row.dataset.key = m.key
+    row.dataset.tip = title
     row.setAttribute('aria-label', title)
     el('i', row, '', { 'needs-you': '●', failed: '×', 'in-progress': '◐', done: '✓' }[m.status])
     avatar(row, b)
-    label(row, name + '：' + m.text).title = title
+    label(row, name + '：' + m.text).dataset.tip = title
     label(row, m.project || '—', 'meta repo')
     label(row, agent || '—', 'meta agent')
     row.dataset.title = title
@@ -329,7 +535,9 @@ function syncPicker() {
     }
 
     if (focused)
-      [...popup.querySelectorAll('button')].find((n) => n.dataset.id === focused)?.focus({ preventScroll: true })
+      [...popup.querySelectorAll('button')]
+        .find((n) => n.dataset.id === focused)
+        ?.focus({ preventScroll: true })
     popup.scrollTop = scroll
   }
   const valid = available(prefs.pins)
@@ -338,12 +546,12 @@ function syncPicker() {
     n.setAttribute('aria-checked', on)
     n.querySelector('i').textContent = on ? '✓' : ''
     n.setAttribute('aria-disabled', on && valid.length === 1)
-    n.title = on && valid.length === 1 ? lastReason : n.getAttribute('aria-label')
+    n.dataset.tip = on && valid.length === 1 ? lastReason : n.getAttribute('aria-label')
   }
   popup.querySelector('small').textContent = valid.length === 1 ? lastReason : ''
   positionPicker()
 }
-async function save(next, finish = false) {
+async function save(next, finish = false, keep = false) {
   if (saving) return
   saving = true
   try {
@@ -357,7 +565,9 @@ async function save(next, finish = false) {
     if (!next.done && filter === 'done') filter = 'all'
     problem = ''
   } catch {
-    problem = t('設定儲存失敗，已還原', 'Save failed. Changes reverted.')
+    problem = keep
+      ? t('無法儲存分隔線位置', 'Could not save divider position')
+      : t('設定儲存失敗，已還原', 'Save failed. Changes reverted.')
   } finally {
     saving = false
     render()
@@ -385,7 +595,7 @@ function addButton(parent) {
     },
     'plus'
   )
-  plus.title = addTitle
+  plus.dataset.tip = addTitle
   plus.setAttribute('aria-label', addTitle)
   plus.setAttribute('aria-expanded', !!popup)
 }
@@ -449,6 +659,27 @@ async function resetRoom() {
     render()
   }
 }
+const departmentsTitle = t('選擇要顯示的部門', 'Choose visible departments')
+function departmentChoices(parent, options, change) {
+  parent.classList.add('departments')
+  if (!snap.groups.length) el('p', parent, '', create)
+  for (const g of snap.groups) {
+    const group = el('div', parent, 'department')
+    const row = choice(group, g.name, !options.hiddenGroups.includes(g.id), (on) => {
+      const current = step ? draft : options
+      const hidden = current.hiddenGroups
+      change({ ...current, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
+    })
+    const count = el('small', row, '', g.members.length + t(' 人', ' members'))
+    row.querySelector('input').before(count)
+    const members = el('div', group, 'members')
+    for (const member of g.members) {
+      const chip = el('span', members)
+      avatar(chip, member)
+      el('span', chip, '', member.name)
+    }
+  }
+}
 function showSettings() {
   draft = structuredClone(prefs)
   step = 0
@@ -461,7 +692,7 @@ function setup() {
   const names = [
     settings,
     t('選大副', 'Choose first mates'),
-    t('確認部門', 'Confirm groups'),
+    departmentsTitle,
     t('進入船長室', 'Enter CaptainRoom')
   ]
   const top = el('div', f, 'top')
@@ -486,8 +717,9 @@ function setup() {
       avatar(chip, b)
       label(chip, b?.name || t('找不到 Bot', 'Missing bot'))
       const remove = btn(chip, '×', () => toggleBot(id), 'flat')
-      remove.title = b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
-      remove.setAttribute('aria-label', remove.title)
+      remove.dataset.tip =
+        b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
+      remove.setAttribute('aria-label', remove.dataset.tip)
     }
     addButton(pins)
     const display = card(f, t('顯示', 'Display'))
@@ -497,21 +729,7 @@ function setup() {
       ['done', t('信箱顯示 24 小時內完成的項目', 'Show items completed in the last 24 hours in inbox')]
     ])
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
-    const departments = card(f, t('顯示的部門', 'Visible departments'))
-    departments.classList.add('departments')
-    if (!snap.groups.length) el('p', departments, '', t('目前沒有可顯示的部門', 'No departments available'))
-    for (const g of snap.groups) {
-      const hidden = prefs.hiddenGroups
-      const row = choice(departments, g.name, !hidden.includes(g.id), on =>
-        save({ ...prefs, hiddenGroups: on ? hidden.filter(id => id !== g.id) : [...hidden, g.id] })
-      )
-      const faces = el('span', row, 'faces')
-      row.prepend(faces)
-      for (const member of g.members.slice(0, 5)) avatar(faces, member)
-      if (g.members.length > 5) el('small', faces, '', '+' + (g.members.length - 5))
-      const count = el('small', row, '', g.members.length + t(' 人', ' members'))
-      row.querySelector('input').before(count)
-    }
+    departmentChoices(card(f, departmentsTitle), prefs, (next) => save(next))
     const reset = card(f, t('重新設定', 'Reset'))
     el(
       'p',
@@ -541,7 +759,7 @@ function setup() {
     [
       null,
       t('依勾選順序固定，至少選一位', 'Pin in selection order. Choose at least one.'),
-      t('Orca 群組', 'Orca groups'),
+      departmentsTitle,
       t('顯示模式', 'Display modes')
     ][step]
   )
@@ -561,14 +779,12 @@ function setup() {
         b
       )
   } else if (step === 2) {
-    if (!snap.groups.length) el('p', a, '', create)
-    for (const g of snap.groups) el('p', a, '', g.name + ' · ' + g.members.map((b) => b.name).join(', '))
-  } else {
-    btn(a, t('全部顯示', 'Show all'), () => {
-      draft.everyone = draft.projects = true
-      render()
+    departmentChoices(a, draft, (next) => {
+      draft = next
     })
-    for (const [i, k] of ['everyone', 'projects'].entries()) choice(a, modes[i + 1], draft[k], (v) => (draft[k] = v))
+  } else {
+    for (const [i, k] of ['everyone', 'projects'].entries())
+      choice(a, modes[i + 1], draft[k], (v) => (draft[k] = v))
   }
   const actions = el('div', f, 'actions')
   if (step > 1)
@@ -624,14 +840,19 @@ function updateTimes() {
     const ms = byKey.get(n.dataset.key),
       row = n.parentNode
     n.textContent = relative(ms)
-    n.title = ms ? new Date(ms).toLocaleString() : t('時間不明', 'Time unknown')
-    row.title = row.dataset.title + ' · ' + n.title
-    row.setAttribute('aria-label', row.title)
+    n.dataset.tip = ms ? new Date(ms).toLocaleString() : t('時間不明', 'Time unknown')
+    row.dataset.tip = row.dataset.title + ' · ' + n.dataset.tip
+    row.setAttribute('aria-label', row.dataset.tip)
   }
 }
 function render() {
+  if (dragging) {
+    deferredRender = true
+    return
+  }
   const old = [...root.querySelectorAll('section,.list,form,header')].map((n) => n.scrollTop)
-  const index = [...root.querySelectorAll('button,select,input')].indexOf(document.activeElement)
+  const index = [...root.querySelectorAll('button,select,input,.split')].indexOf(document.activeElement)
+  hideTip()
   root.replaceChildren()
   el(
     'aside',
@@ -662,13 +883,8 @@ function render() {
     addButton(pins)
     if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
       el('small', pins, '', t('部分大副找不到', 'Some first mates are unavailable'))
-    const s = btn(
-      pins,
-      '⚙',
-      showSettings,
-      'flat'
-    )
-    s.title = settings
+    const s = btn(pins, '⚙', showSettings, 'flat')
+    s.dataset.tip = settings
     s.setAttribute('aria-label', settings)
     s.style.marginLeft = 'auto'
     const nav = el('nav', root)
@@ -687,10 +903,11 @@ function render() {
         )
     })
     tree(el('section', root))
+    splitter()
     inbox()
   }
   root.querySelectorAll('section,.list,form,header').forEach((n, i) => (n.scrollTop = old[i] || 0))
-  root.querySelectorAll('button,select,input')[index]?.focus({ preventScroll: true })
+  root.querySelectorAll('button,select,input,.split')[index]?.focus({ preventScroll: true })
   if (popup) syncPicker()
 }
 function backgroundRender() {
@@ -699,7 +916,11 @@ function backgroundRender() {
   root.querySelector('aside').textContent =
     problem || (snap?.notice ? t(snap.notice, 'Some data is unavailable or out of date') : '')
   const form = root.querySelector('form')
-  if (step === 1 && !form.querySelector('.reload') && form.querySelectorAll('.mates input').length !== bots.length)
+  if (
+    step === 1 &&
+    !form.querySelector('.reload') &&
+    form.querySelectorAll('.mates input').length !== bots.length
+  )
     btn(form, t('更新名單', 'Update list'), render, 'reload')
 }
 // No raw errors cross the bridge. Logging failures must not trigger another report.
@@ -771,6 +992,7 @@ async function refresh() {
       return
     }
     snap = reply
+    checkDetail?.()
     const key = JSON.stringify(
       [
         snap.bots,

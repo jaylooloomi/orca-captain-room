@@ -96,7 +96,7 @@ export function createRefresher(deps: RefreshDeps) {
   const incomplete = new Set<string>()
   const expired = (m: MailItem) =>
     m.status === 'failed' && m.settledAt !== undefined && deps.now() - m.settledAt > 7 * 86400000
-  let projects = new Map<string, string>()
+  let projects = projectMap(null)
   let botByWorktree = new Map<string, string>()
   // A worktree may keep reporting its original bot name after a rename.
   let treeOwners = new Map<string, { raw: string; id: string }>()
@@ -403,7 +403,12 @@ export function createRefresher(deps: RefreshDeps) {
       projects: [...new Set(projects.values())],
       agents: agents.map((a) =>
         a.worktreeId
-          ? { ...a, botName: botByWorktree.get(a.worktreeId) ?? null, project: projects.get(a.worktreeId) ?? '' }
+          ? {
+              ...a,
+              botName: botByWorktree.get(a.worktreeId) ?? null,
+              project: projects.get(a.worktreeId)?.name ?? '',
+              projectId: projects.get(a.worktreeId)?.id ?? ''
+            }
           : a
       ),
       items: bots.flatMap(({ id, name }) =>

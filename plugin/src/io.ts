@@ -31,7 +31,7 @@ function release(): void {
 export type ExecLike = (
   file: string,
   args: string[],
-  options: { windowsHide: boolean; timeout: number; maxBuffer: number },
+  options: { signal?: AbortSignal; windowsHide: boolean; timeout: number; maxBuffer: number },
   callback: (error: unknown, stdout: string | { toString(): string }) => void
 ) => unknown
 
@@ -39,15 +39,17 @@ export type ExecLike = (
 export async function runOrca(
   args: string[],
   timeoutMs = 20000,
-  exec: ExecLike = realExecFile as ExecLike
+  exec: ExecLike = realExecFile as ExecLike,
+  signal?: AbortSignal
 ): Promise<Envelope> {
   await acquire()
   try {
+    if (signal?.aborted) return { ok: false, code: 'cancelled', message: '' }
     return await new Promise<Envelope>((resolve) => {
       exec(
         'orca',
         [...args, '--json'],
-        { windowsHide: true, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
+        { ...(signal ? { signal } : {}), windowsHide: true, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
         (error, stdout) => {
           // A non-zero exit still prints the JSON envelope with the reason.
           const parsed = parseEnvelope(String(stdout ?? ''))

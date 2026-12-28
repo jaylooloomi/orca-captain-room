@@ -12,6 +12,11 @@ export interface PanelView {
 }
 declare module 'orca' {
   interface PluginRequests {
+    'captain.cancel': { input: { token: string }; output: { ok: boolean } }
+    'captain.detail': {
+      input: { token: string; id: string }
+      output: ReturnType<typeof import('./parse').itemDetail>
+    }
     /** The whole panel state. Also marks the panel as open, so the worker refreshes faster. */
     'captain.fault': { input: { source: string; code: string }; output: { ok: boolean } }
     'captain.snapshot': { output: Snapshot & { version: number; loading?: boolean; view?: PanelView } }

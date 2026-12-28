@@ -5,7 +5,7 @@ import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 export interface SnapshotInput {
   dispatches?: Map<string, string>
   botsReady?: boolean
-  projects?: string[]
+  projects?: import('./model').Project[]
   bots: BotInfo[]
   /** botId → `<botId>:<avatarRevision>`, for bots with an uploaded picture. */
   avatarKeys: Map<string, string>
@@ -52,7 +52,7 @@ export function agentMail(rows: WorkerRow[], now = Date.now()): MailItem[] {
           : row.completedAt && now >= row.completedAt && now - row.completedAt < 86400000
             ? 'done'
             : null
-    if (!status) continue
+    if (!status || (status === 'done' && row.kind === 'chat' && row.isBotChat && row.botName)) continue
     out.push({
       key: `agent:${row.key}`,
       // The label is display text only: a click goes to the worker itself, never to a bot named by it.

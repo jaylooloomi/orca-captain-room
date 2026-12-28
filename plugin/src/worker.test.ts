@@ -546,3 +546,56 @@ for (const [scenario, pause, late] of [
     }
   })
 }
+
+test('只在點擊時唯讀取得目前的問題', async () => {
+  const f = fakeOrca()
+  const { io, cliCalls } = fakeIo({ cliAnswer: () => ok({
+    item: { uid: 'demo', status: 'needs-you', question: { eventId: 'e', text: 'context',
+      decisions: [{ question: 'Q', replies: [{ label: 'A' }] }] } },
+    events: [{ id: 'e', data: { images: [{}] } }]
+  }) })
+  const dispose = activate(f.orca, io, 0)
+  try {
+    assert.deepEqual(await f.call('captain.detail', { id: 'demo', token: 'a' }), {
+      state: 'waiting', title: '', updatedAt: 0, text: 'context', attachments: 1,
+      questions: [{ question: 'Q', options: ['A'] }]
+    })
+    assert.deepEqual(cliCalls.filter(args => args.includes('item show')), ['bot item show demo'])
+  } finally { dispose() }
+})
+
+test('取消讀取只中止該次查詢，拒絕選項形式的識別碼', async () => {
+  const f = fakeOrca()
+  let aborted = false
+  const { io } = fakeIo({ cli: async (args, signal) => {
+    if (args[2] !== 'show') return ok({})
+    return new Promise<Envelope>(resolve => signal?.addEventListener('abort', () => {
+      aborted = true
+      resolve({ ok: false, code: 'cancelled', message: '' })
+    }))
+  } })
+  const dispose = activate(f.orca, io, 0)
+  try {
+    assert.deepEqual(await f.call('captain.detail', { id: '--help', token: 'a' }), { state: 'error' })
+    const read = f.call('captain.detail', { id: 'demo', token: 'a' })
+    await f.call('captain.cancel', { token: 'b' })
+    assert.equal(aborted, false)
+    await f.call('captain.cancel', { token: 'a' })
+    assert.equal(aborted, true)
+    assert.deepEqual(await read, { state: 'error' })
+  } finally { dispose() }
+})
+
+test('專案沿用開啟工作區與補開面板', async () => {
+  const f = fakeOrca()
+  const { io, cliCalls } = fakeIo({ cliAnswer: () =>
+    ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: COMMAND_OPEN }] }] })
+  })
+  const dispose = activate(f.orca, io, 0)
+  try {
+    await f.call('captain.open', { kind: 'project', workspaceId: 'main' })
+    assert.deepEqual(f.hostCalls.filter(call => call.method === 'workspace.open'),
+      [{ method: 'workspace.open', params: { workspaceId: 'main' } }])
+    assert.ok(cliCalls.includes('plugin open demo --panel captain-room'))
+  } finally { dispose() }
+})

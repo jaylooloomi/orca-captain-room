@@ -88,13 +88,20 @@ export function parseWorktreeBots(result: unknown): Map<string, string> {
 }
 
 export function projectMap(result: unknown) {
-  const projects = new Map<string, string>()
+  const projects = new Map<string, import('./model').Project>()
+  const byRepo = new Map<string, import('./model').Project>()
   if (isObject(result) && Array.isArray(result.worktrees))
     for (const w of result.worktrees) {
       if (!isObject(w)) continue
       const id = str(w.worktreeId),
         repo = str(w.repo)
-      if (id && repo && !isFolderKey(id)) projects.set(id, repo)
+      if (!id || !repo || isFolderKey(id)) continue
+      const repoId = str(w.repoId)
+      const key = JSON.stringify([w.hostId ?? null, repoId, repoId ? null : id])
+      const project = byRepo.get(key) ?? { id: key, name: repo, workspaceId: null }
+      if (repoId && w.isMainWorktree === true && !w.isArchived) project.workspaceId = id
+      byRepo.set(key, project)
+      projects.set(id, project)
     }
   return projects
 }
@@ -284,4 +291,29 @@ export function parseGroupRows(rows: { id: string; record: string }[]): GroupRec
     })
   }
   return groups
+}
+
+export function itemDetail(reply: Envelope, id: string) {
+  if (!reply.ok) return { state: reply.code === 'not_found' ? 'missing' : 'error' }
+  const data = reply.result
+  if (!isObject(data) || !isObject(data.item) || data.item.uid !== id) return { state: 'error' }
+  const item = data.item
+  if (typeof item.status !== 'string') return { state: 'error' }
+  if (mailStatus(item.status) !== 'needs-you' || item.closedAt != null) return { state: 'answered' }
+  const q = isObject(item.question) ? item.question : {}
+  const events = Array.isArray(data.events) ? data.events.filter(isObject) : []
+  const event = events.find(e => e.id === q.eventId)
+  const body = isObject(event?.data) ? event.data : {}
+  const list = (v: unknown): unknown[] => Array.isArray(v) ? v : []
+  return {
+    state: 'waiting',
+    title: str(item.title) ?? '',
+    updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
+    text: str(q.text) ?? str(q.gist) ?? str(body.text) ?? '',
+    attachments: list(body.images).length + list(body.attachments).length,
+    questions: list(q.decisions).filter(isObject).map(d => ({
+      question: str(d.question) ?? '',
+      options: list(d.replies).filter(isObject).map(r => str(r.label) ?? '').filter(Boolean)
+    }))
+  }
 }

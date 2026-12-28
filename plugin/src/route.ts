@@ -62,6 +62,8 @@ export function planOpen(target: OpenTarget): Plan {
       }
       return planBot(target.botName)
     }
+    case 'project':
+      return { type: 'workspace', workspaceId: target.workspaceId, note: '專案主要工作區' }
     case 'group':
       return planGroup(target)
     case 'worker':

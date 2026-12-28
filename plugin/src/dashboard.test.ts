@@ -46,7 +46,7 @@ test('專案由工作樹取得，略過資料夾', () => {
       { worktreeId: 'folder:x', repo: 'Other' }
     ]
   })
-  assert.deepEqual([...result], [['w', 'Demo']])
+  assert.deepEqual([...result].map(([id, row]) => [id, row.name]), [['w', 'Demo']])
 })
 test('已結案及已重做不顯示，無結案時間的失敗仍保留', () => {
   const failed = { kind: 'dispatch', state: 'failed', startedAt: 2 }
@@ -61,4 +61,17 @@ test('已結案及已重做不顯示，無結案時間的失敗仍保留', () =>
     ].map(count),
     [0, 0, 0, 0, 1]
   )
+})
+
+test('Bot 資料夾對話只排除剛完成', () => {
+  const agents = parseAgents({ agents: ['done', 'waiting', 'working'].map(state =>
+    ({ state, kind: 'chat', worktreeId: 'folder:f', updatedAt: 1 })) }, new Map([['folder:f', 'Demo']]))
+  assert.deepEqual(agentMail(agents, 2).map(m => m.status), ['needs-you', 'in-progress'])
+})
+
+test('同名專案按識別碼區分，封存主工作區不可開啟', () => {
+  const rows = projectMap({ worktrees: ['a', 'b'].map(repoId => ({
+    repo: 'Demo', repoId, worktreeId: repoId, isMainWorktree: true, isArchived: repoId === 'b'
+  })) })
+  assert.deepEqual([...rows.values()].map(row => row.workspaceId), ['a', null])
 })

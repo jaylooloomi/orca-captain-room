@@ -424,3 +424,16 @@ test('新增只查新 Bot 的項目，移除後不查已移除的 Bot', async ()
   assert.equal(h.refresher.snapshot()?.bots?.length, 2)
   assert.deepEqual(h.cliCalls.slice(start), ['bot list', 'bot item list --limit 100 --bot Added', 'bot list'])
 })
+
+test('面板開啟且每分鐘有事件時每小時 89 個程序', async () => {
+  const h = harness()
+  h.refresher.touchPanel()
+  const event = () => {
+    h.refresher.heartbeat()
+    h.refresher.onAgentEvent()
+  }
+  await h.minutes(60, event)
+  const start = h.cliCalls.length
+  await h.minutes(60, event)
+  assert.equal(h.cliCalls.length - start, 89)
+})

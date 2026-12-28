@@ -5,6 +5,7 @@ export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
 /** One agent row. `isBotChat` rows belong to a bot's own folder chat: they are not workers. */
 export interface WorkerRow {
+  projectId?: string
   project?: string
   agent?: string
   updatedAt?: number
@@ -70,7 +71,7 @@ export interface MailItem {
 export interface Snapshot {
   botsReady?: boolean
   bots?: BotCard[]
-  projects?: string[]
+  projects?: Project[]
   groups: GroupCard[]
   /** Workers whose worktree has no bot. The panel supplies the localized label. */
   unassigned: WorkerRow[]
@@ -93,7 +94,14 @@ export interface Snapshot {
   generatedAt: number
 }
 
+export interface Project {
+  id: string
+  name: string
+  workspaceId: string | null
+}
+
 export type OpenTarget =
+  | { kind: 'project'; workspaceId: string }
   /** `chatId` is the chat an item belongs to; without it the bot's Home Chat is opened. */
   | { kind: 'bot'; botName: string; chatId?: string | null }
   | { kind: 'group'; folderWorkspaceId: string | null; name: string }
