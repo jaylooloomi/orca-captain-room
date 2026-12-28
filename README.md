@@ -78,8 +78,6 @@ orca plugin install jaylooloomi/orca-captain-room
 
 If Orca asks for approval, it prints a fingerprint and the exact command to re-run with `--approve <fingerprint>`. Review what the plugin asks for (see [Permissions and privacy](#permissions-and-privacy)), then approve.
 
-This command has not yet been run end to end on a clean Orca. `orca plugin install` accepts `owner/repo` sources from GitHub, according to its help text.
-
 ## Usage
 
 1. Open the panel with the *Open CaptainRoom* command or the status bar item.
