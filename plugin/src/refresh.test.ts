@@ -198,7 +198,7 @@ test('a bot list that fails at startup is not an empty success, and the retry br
   })
   h.refresher.touchPanel()
   await h.minutes(1, () => h.refresher.heartbeat())
-  assert.equal(h.statuses.at(-1), '等你 ?（尚未讀到）', 'the status bar must not say 等你 0 when nothing was read')
+  assert.equal(h.statuses.at(-1), '等你 ?（資料不完整）', 'the status bar must not say 等你 0 when nothing was read')
   failBots = false
   await h.minutes(6, () => h.refresher.heartbeat()) // structure and items retry after five minutes
   assert.equal(h.refresher.snapshot()?.waiting, 1)

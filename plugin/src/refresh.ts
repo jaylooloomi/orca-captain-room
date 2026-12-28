@@ -48,6 +48,7 @@ export const NOTICE_ITEMS_STALE = '部分 Bot 的信箱項目讀取失敗，顯�
 export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數字不是實際值'
 
 export interface RefreshDeps {
+  locale?: string
   cli(args: string[]): Promise<Envelope>
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
@@ -314,7 +315,8 @@ export function createRefresher(deps: RefreshDeps) {
 
   /** The status bar's text: a number only when it can be trusted; unknown or old data is said so. */
   function statusText(snap: Snapshot): string {
-    if (snap.countStatus === 'unknown') return '等你 ?（尚未讀到）'
+    if (snap.countStatus === 'unknown')
+      return (deps.locale ?? 'zh').startsWith('zh') ? '等你 ?（資料不完整）' : 'Needs you ? (incomplete data)'
     if (snap.countStatus === 'stale') return `等你 ${snap.waiting}（資料舊）`
     return `等你 ${snap.waiting}`
   }

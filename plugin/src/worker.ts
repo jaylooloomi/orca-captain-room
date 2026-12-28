@@ -72,6 +72,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     scanFolders: () => io.scanFolders(),
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value),
+    locale: Intl.DateTimeFormat().resolvedOptions().locale,
     setStatus: async (text, tone) => {
       await orca.host.call('statusBar.update', { id: STATUS_ITEM, text, tone })
     },

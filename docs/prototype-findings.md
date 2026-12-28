@@ -331,3 +331,8 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - 唯讀比對 132 筆 latest 與 ref 不同的派工連結。逐一用 bot item show 與 bot item list 比對，state 全數相符。再用唯讀 worker_dispatches 核對，原派工 succeeded、後續 failed 的兩筆均顯示 failed，原派工 stopped、後續 succeeded 的一筆顯示 completed。故使用連結當下的 state，外掛不查 latest 或另讀派工表。
 - bot item list --help 明載預設只列未結案，每頁最多 100 筆。改用 --limit 100，不加 --all。回傳 nextCursor 時提示不完整並將計數標為未知，不加開程序。原先指定 1000 超過上限，不能視為保證讀到 1000 筆。
 - 排除結案、已重做與結算超過七天的失敗，無 settledAt 保留。背景每分鐘以快取檢查，面板心跳也獨立判斷。捲動區關閉瀏覽器自動捲動錨定，避免列高變動抵銷還原的位置。
+
+### 已知限制
+
+- 面板等待快照重試期間會略過變更通知，最長 60 秒後自行補抓。
+- 離線 Bot 若未列在清單中，大副提示可能顯示「找不到大副」，此情況尚未驗證。

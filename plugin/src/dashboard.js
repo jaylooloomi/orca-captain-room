@@ -238,7 +238,9 @@ function inbox() {
       list,
       '',
       m.open ? () => openTarget(m.open, m) : null,
-      'flat row ' + m.status + (m.status === 'done' && seen[stamp(m)] ? ' muted' : '')
+      'flat row ' + m.status +
+        (m.status === 'needs-you' && snap.countStatus === 'live' ? ' live' : '') +
+        (m.status === 'done' && seen[stamp(m)] ? ' muted' : '')
     )
     row.title = title
     row.setAttribute('aria-label', title)
@@ -249,7 +251,7 @@ function inbox() {
     label(row, m.agent || '—', 'meta')
   }
   if (!list.childElementCount)
-    el('p', list, '', snap.countStatus === 'unknown' ? t('尚未讀到完整資料', 'Complete data not yet available') : empty)
+    el('p', list, '', snap.countStatus === 'unknown' ? t('資料不完整', 'Incomplete data') : empty)
 }
 function setup() {
   pendingForm = false
