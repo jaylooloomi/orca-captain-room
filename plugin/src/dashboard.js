@@ -845,7 +845,8 @@ function inbox() {
   })
   if (filter === 'failed' && !mail.some((m) => m.status === 'failed')) filter = 'all'
   for (const [k, title] of Object.entries(labels)) {
-    const count = mail.filter((m) => m.status === k).length
+    const rows = mail.filter((m) => m.status === k)
+    const count = k === 'needs-you' ? rows.length : rows.reduce((sum, m) => sum + (m.workerCount || 1), 0)
     if ((k === 'failed' && !count) || (k === 'done' && !prefs.done)) continue
     const n = btn(
       nav,
@@ -862,7 +863,14 @@ function inbox() {
       const value = snap.countStatus === 'stale' ? count + t(' 舊', ' old') : '?'
       el('span', n, '', value)
       n.setAttribute('aria-description', value)
-    } else if (count) el(k === 'needs-you' ? 'b' : 'span', n, '', count)
+    } else if (count) {
+      el(k === 'needs-you' ? 'b' : 'span', n, '', count)
+      if (k !== 'needs-you') {
+        n.dataset.tip = t(count + ' 位 worker，' + rows.length + ' 項工作',
+          count + (count === 1 ? ' worker, ' : ' workers, ') + rows.length + (rows.length === 1 ? ' task' : ' tasks'))
+        n.setAttribute('aria-description', n.dataset.tip)
+      }
+    }
   }
   for (const m of mail) {
     if (filter !== 'all' && filter !== m.status) continue

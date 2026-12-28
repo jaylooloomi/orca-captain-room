@@ -131,6 +131,15 @@ with sync_playwright() as engine:
         assert badges.nth(4).evaluate("n=>n.previousElementSibling.previousElementSibling.offsetWidth>=48")
         narrow.set_viewport_size({"width":700,"height":800})
         narrow.wait_for_function("document.querySelectorAll('.row .agent')[4].innerText.includes('+2')")
+        narrow.evaluate("""async()=>{
+          data.mail=data.mail.slice(3,9).map((m,i)=>({...m,agents:i?[]:["claude","claude"],workerCount:i===0?2:i===1?0:1}))
+          await update()
+        }""")
+        working=narrow.get_by_role("button",name="Working" if locale=="en-US" else "進行中",exact=True)
+        assert working.inner_text().endswith("7")
+        assert working.get_attribute("data-tip")==("7 workers, 6 tasks" if locale=="en-US" else "7 位 worker，6 項工作")
+        working.click()
+        assert badges.count()==6
         narrow.close()
     page.add_init_script("window.coldStart=true;window.details="+details)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
