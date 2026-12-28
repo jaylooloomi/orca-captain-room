@@ -328,6 +328,7 @@ test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略�
   assert.equal(row.updatedAt, 12348)
   assert.equal(row.status, 'needs-you')
   assert.equal(row.workerCount, 3)
+  assert.deepEqual(row.agents, ['Demo'])
   assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
 })
 
@@ -566,7 +567,37 @@ test('回覆後清除同對話的舊等待，保留獨立工作', async () => {
   rows = []
   await h.minutes(1)
   assert.equal(h.cliCalls.filter(key => key === 'agent list').length, 2)
-  assert.equal(h.refresher.snapshot()?.waiting, 2)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('補查只恢復回覆後的新等待，五分鐘後依下一份清單恢復', async () => {
+  for (const delta of [-1, 0, 1, null]) {
+    const agent = { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'blocked', updatedAt: 101 as number | undefined }
+    const h = harness({ readQuestions: async () => [pendingQuestion], agents: [agent] })
+    await h.refresher.tick()
+    await h.refresher.dismiss('demo')
+    agent.updatedAt = delta === null ? undefined : h.clock() + delta
+    await h.minutes(1)
+    assert.equal(h.refresher.snapshot()?.waiting, delta === 1 ? 1 : 0)
+    h.advance(4 * MINUTE)
+    h.refresher.touchPanel()
+    await h.refresher.runCli()
+    assert.equal(h.refresher.snapshot()?.waiting, 1)
+  }
+})
+
+test('補查已恢復工作後再次等待立即顯示', async () => {
+  const agent = { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt: 101 }
+  const h = harness({ readQuestions: async () => [pendingQuestion], agents: [agent] })
+  await h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  agent.state = 'working'
+  await h.minutes(1)
+  agent.state = 'waiting'
+  h.advance(MINUTE)
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
 })
 
 test('不開詳情也會在下次查詢移除舊等待，保留其他對話', async () => {

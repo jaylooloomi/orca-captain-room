@@ -138,8 +138,8 @@ export function createRefresher(deps: RefreshDeps) {
   /** When the last agent-list read started (recorded just before the command); two reads start at least EVENT_MIN_GAP_MS apart. */
   let agentStartedAt = NEVER
   let agentEventPending = false
-  // 讀取開始時才清空。讀取途中收到的回覆也會篩掉該次結果中的舊等待。
-  const answeredChats = new Map<string, string | undefined>()
+  const answeredChats = new Map<string, { owner?: string; at: number; removedAt?: number }>()
+  let answerPending = false
   let answerTimer: unknown = null
   let openRequested = false
   let lastPanelSeen = 0
@@ -180,7 +180,7 @@ export function createRefresher(deps: RefreshDeps) {
    */
   function agentListDue(now: number, open: boolean): boolean {
     if (retryAt.agents !== NEVER) return now >= retryAt.agents
-    if (answeredChats.size) return now - agentStartedAt >= EVENT_MIN_GAP_MS
+    if (answerPending) return now - agentStartedAt >= EVENT_MIN_GAP_MS
     if (cadenceDue('agents', open ? OPEN_AGENTS_MS : CLOSED_AGENTS_MS, now)) return true
     return open && (agentEventPending || openRequested) && now - agentStartedAt >= EVENT_MIN_GAP_MS
   }
@@ -338,12 +338,23 @@ export function createRefresher(deps: RefreshDeps) {
       // Recorded immediately before the command, so the minimum gap between two reads is measured from the read itself.
       const startedAt = deps.now()
       agentStartedAt = startedAt
-      answeredChats.clear()
+      answerPending = false
+      const beforeRead = new Map(answeredChats)
       if (answerTimer !== null) deps.clearTimeout(answerTimer)
       answerTimer = null
       const res = await deps.cli(['agent', 'list'])
       if (res.ok) {
-        agents = parseAgents(res.result, botByWorktree).filter(keepAgent)
+        const fresh = parseAgents(res.result, botByWorktree)
+        // 回覆前就啟動的查詢不能解除等待保護，即使查詢完成得比較晚。
+        for (const [chat, record] of beforeRead) {
+          if (answeredChats.get(chat) !== record) continue
+          const waiting = fresh.find(a => matchesWait(a, chat, record.owner))
+          if (!waiting || deps.now() - record.at >= 5 * MINUTE) answeredChats.delete(chat)
+        }
+        agents = fresh.filter(a => {
+          const prior = a.sessionId && beforeRead.get(a.sessionId)
+          return keepAgent(a) || (prior && prior === answeredChats.get(a.sessionId!) && (a.updatedAt ?? 0) > prior.at)
+        })
         agentsAt = deps.now()
         markOk('agents', startedAt)
       } else {
@@ -402,17 +413,22 @@ export function createRefresher(deps: RefreshDeps) {
     return `等你 ${snap.waiting}`
   }
 
-  function keepAgent(a: WorkerRow) {
-    if (!a.isBotChat || !a.sessionId || !answeredChats.has(a.sessionId)) return true
-    if (a.state !== 'waiting' && a.state !== 'blocked') return true
+  function matchesWait(a: WorkerRow, chat: string, expected?: string) {
+    if (!a.isBotChat || a.sessionId !== chat || (a.state !== 'waiting' && a.state !== 'blocked')) return false
     const owner = a.worktreeId && treeOwners.get(a.worktreeId)?.id
-    const expected = answeredChats.get(a.sessionId)
-    return !!owner && !!expected && owner !== expected
+    return !owner || !expected || owner === expected
+  }
+
+  function keepAgent(a: WorkerRow) {
+    const record = a.sessionId && answeredChats.get(a.sessionId)
+    return !record || !matchesWait(a, a.sessionId!, record.owner)
   }
 
   function clearCachedWait(chat: string | null | undefined, owner: string | undefined) {
     if (!chat) return
-    answeredChats.set(chat, owner)
+    const removedAt = agents.find(a => matchesWait(a, chat, owner))?.updatedAt
+    answeredChats.set(chat, { owner, at: deps.now(), removedAt })
+    answerPending = true
     agents = agents.filter(keepAgent)
     if (answerTimer !== null) return
     const due = Math.max(agentStartedAt + EVENT_MIN_GAP_MS, retryAt.agents)
@@ -609,6 +625,9 @@ export function createRefresher(deps: RefreshDeps) {
     },
     /** Refreshes what is due and retries what failed; starts a process only for due passes. */
     async tick() {
+      for (const [chat, record] of answeredChats) {
+        if (deps.now() - record.at >= 5 * MINUTE) answeredChats.delete(chat)
+      }
       if (deps.readQuestions) {
         const sequence = ++readSequence
         const rows = await deps.readQuestions().catch(() => null)

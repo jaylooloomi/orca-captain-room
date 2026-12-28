@@ -43,6 +43,100 @@ function el(tag, parent, cls = '', text = '') {
   parent.append(n)
   return n
 }
+// 只解析隨外掛附帶的靜態 SVG，名稱與提示文字不插入標記。
+const templates = new Map()
+let gradientId = 0
+function glyph(name) {
+  if (!templates.has(name)) {
+    const template = document.createElement('template')
+    template.innerHTML = glyphs[name]
+    templates.set(name, template.content.firstElementChild)
+  }
+  const svg = templates.get(name).cloneNode(true)
+  svg.dataset.icon = name
+  svg.setAttribute('aria-hidden', 'true')
+  if (name === 'omp') {
+    const id = 'omp' + ++gradientId
+    svg.querySelector('linearGradient').id = id
+    svg.querySelector('path').setAttribute('fill', 'url(#' + id + ')')
+  }
+  return svg
+}
+
+const agentNames = new Map(Object.entries({
+  "aider": "Aider",
+  "amp": "Amp",
+  "ante": "Ante",
+  "antigravity": "Antigravity",
+  "aug": "Auggie",
+  "autohand": "Autohand Code",
+  "claude": "Claude",
+  "claude-agent-teams": "Claude Agent Teams",
+  "cline": "Cline",
+  "codebuddy": "CodeBuddy",
+  "codebuff": "Codebuff",
+  "codex": "Codex",
+  "command-code": "Command Code",
+  "continue": "Continue",
+  "copilot": "GitHub Copilot",
+  "crush": "Charm",
+  "cursor": "Cursor",
+  "devin": "Devin",
+  "droid": "Droid",
+  "dsb": "DeepSeek Harness",
+  "dsh": "DeepSeek Harness",
+  "freebuff": "Freebuff",
+  "gemini": "Gemini",
+  "goose": "Goose",
+  "grok": "Grok",
+  "hermes": "Hermes",
+  "jcode": "Jcode",
+  "kilo": "Kilocode",
+  "kimi": "Kimi",
+  "kiro": "Kiro",
+  "mimo-code": "MiMo Code",
+  "minimax-code": "MiniMax Code",
+  "mistral-vibe": "Mistral Vibe",
+  "muse": "Muse",
+  "omp": "OMP",
+  "openclaude": "OpenClaude",
+  "openclaw": "OpenClaw",
+  "opencode": "OpenCode",
+  "opencode2": "OpenCode 2",
+  "pi": "Pi",
+  "prime-agent": "Prime Agent",
+  "qoder": "Qoder CLI",
+  "qoder-cn": "Qoder CLI China",
+  "qwen-code": "Qwen Code",
+  "reasonix": "Reasonix",
+  "rovo": "Rovo Dev",
+  "trae": "Trae",
+  "zcode": "ZCode"
+}))
+const aliases = new Map([['claude-agent-teams','claude'], ['opencode2','opencode'], ['dsb','dsh'], ['qoder-cn','qoder']])
+const agentVectors = new Set(['claude','codex','pi','droid','omp','kilo','aider','copilot','grok','opencode'])
+function agentBadge(parent, row) {
+  const ids = [...new Set((row.agents?.length ? row.agents : [row.agent]).map(a => (a || '').toLowerCase()))]
+  const badge = el('span', parent, 'agent')
+  const names = ids.map(id => agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('未知 Agent', 'Unknown agent')))
+  const count = row.workerCount
+  const text = (count > 1 ? t(count + ' 位 worker：', count + ' workers: ') : '') + names.join(t('、', ', '))
+  badge.dataset.tip = text
+  badge.setAttribute('role', 'img')
+  badge.setAttribute('aria-label', text)
+  for (const id of ids.slice(0, 3)) {
+    const key = aliases.get(id) || id
+    if (agentImages.has(key)) {
+      const image = el('img', badge)
+      image.alt = ''
+      image.src = 'agents/' + key + '.png'
+    } else badge.append(glyph(agentVectors.has(key) ? key : 'bot'))
+  }
+  if (ids.length > 3) el('span', badge, '', '+' + (ids.length - 3))
+  if (count > 1) el('span', badge, 'workerCount', String(count))
+  return text
+}
+
 let tip
 function hideTip() {
   tip?.remove()
@@ -51,7 +145,7 @@ function hideTip() {
 document.addEventListener('pointerover', (event) => {
   hideTip()
   const target =
-    event.target.closest('.crewIcon') || event.target.closest('button[data-tip], time[data-tip]') || event.target.closest('[data-tip]')
+    event.target.closest('.agent, .crewIcon') || event.target.closest('button[data-tip], time[data-tip]') || event.target.closest('[data-tip]')
   if (!target?.dataset.tip || target.closest('dialog') || dragging) return
   const clipped = [...target.querySelectorAll('span'), target].some((n) => n.scrollWidth > n.clientWidth)
   if (
@@ -62,11 +156,23 @@ document.addEventListener('pointerover', (event) => {
     target.textContent.includes(target.dataset.tip)
   )
     return
-  tip = el('div', document.body, 'tip', target.dataset.tip)
-  tip.setAttribute('role', 'tooltip')
-  tip.style.left = Math.max(4, Math.min(event.clientX, innerWidth - tip.offsetWidth - 4)) + 'px'
-  tip.style.top = Math.max(4, Math.min(event.clientY + 16, innerHeight - tip.offsetHeight - 4)) + 'px'
+  showTip(target.dataset.tip, event.clientX, event.clientY + 16)
 })
+function showTip(text, x, y) {
+  hideTip()
+  tip = el('div', document.body, 'tip', text)
+  tip.setAttribute('role', 'tooltip')
+  tip.style.left = Math.max(4, Math.min(x, innerWidth - tip.offsetWidth - 4)) + 'px'
+  tip.style.top = Math.max(4, Math.min(y, innerHeight - tip.offsetHeight - 4)) + 'px'
+}
+document.addEventListener('focusin', ({ target }) => {
+  if (!target.matches('[data-keyboard] button')) return
+  const badge = target.querySelector('.agent')
+  if (!badge) return
+  const box = badge.getBoundingClientRect()
+  showTip(badge.dataset.tip, box.left, box.bottom + 4)
+})
+document.addEventListener('focusout', hideTip)
 for (const event of ['pointerout', 'pointerdown', 'keydown', 'scroll', 'blur'])
   window.addEventListener(event, hideTip, true)
 function label(parent, text, cls = '') {
@@ -354,10 +460,10 @@ function person(parent, b, pin = false) {
   return n
 }
 function tasks(parent, rows) {
-  for (const w of rows)
-    btn(
+  for (const w of rows) {
+    const task = btn(
       parent,
-      (w.state === 'working' ? '◐ ' : '● ') + w.title + (w.agent ? ' · ' + w.agent : ''),
+      w.title,
       () =>
         openTarget({
           kind: 'worker',
@@ -367,6 +473,11 @@ function tasks(parent, rows) {
         }),
       'flat task ' + (w.state === 'working' ? '' : 'needs-you')
     )
+    task.prepend(glyph(w.state === 'working' ? 'circle-dashed' : 'circle'))
+    const agent = agentBadge(task, w)
+    task.dataset.tip = [labels[w.state === 'working' ? 'in-progress' : 'needs-you'], w.title, agent].join(' · ')
+    task.setAttribute('aria-label', task.dataset.tip)
+  }
 }
 function departmentCrest(parent, name) {
   const kind = /開發|軟體|\bdev\b/i.test(name)
@@ -742,10 +853,6 @@ function inbox() {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
       name = m.botName || crewName
-    const agent = m.workerCount > 1 ? t(m.workerCount + ' 位 worker', m.workerCount + ' workers') : m.agent
-    const title = [labels[m.status], name, m.text, m.project, agent, m.workerCount > 1 ? m.agent : null]
-      .filter(Boolean)
-      .join(' · ')
     const row = btn(
       list,
       '',
@@ -756,17 +863,19 @@ function inbox() {
         (m.status === 'done' && seen[stamp(m)] ? ' muted' : '')
     )
     row.dataset.key = m.key
-    row.dataset.tip = title
-    row.setAttribute('aria-label', title)
-    el('i', row, '', { 'needs-you': '●', failed: '×', 'in-progress': '◐', done: '✓' }[m.status])
+    el('i', row).append(glyph({ 'needs-you': 'circle', failed: 'x', 'in-progress': 'circle-dashed', done: 'check' }[m.status]))
     if (m.botName) avatar(row, b)
     else crewIcon(row)
-    label(row, name + '：' + m.text).dataset.tip = title
+    const subject = label(row, name + '：' + m.text)
     label(row, m.project || '—', 'meta repo')
-    label(row, agent || '—', 'meta agent')
+    const agent = agentBadge(row, m)
+    const title = [labels[m.status], name, m.text, m.project, agent].filter(Boolean).join(' · ')
+    subject.dataset.tip = title
     row.dataset.title = title
     el('time', row).dataset.key = m.key
   }
+  const badges = [...list.querySelectorAll('.agent')]
+  list.style.setProperty('--agents', Math.max(14, ...badges.map(n => n.offsetWidth)) + 'px')
   updateTimes()
   if (!list.childElementCount)
     el('p', list, '', snap.countStatus === 'unknown' ? t('資料不完整', 'Incomplete data') : empty)
@@ -824,7 +933,7 @@ function syncPicker() {
   for (const n of popup.querySelectorAll('button')) {
     const on = prefs.pins.includes(n.dataset.id)
     n.setAttribute('aria-checked', on)
-    n.querySelector('i').textContent = on ? '✓' : ''
+    n.querySelector('i').replaceChildren(...(on ? [glyph('check')] : []))
     n.setAttribute('aria-disabled', on && valid.length === 1)
     n.dataset.tip = on && valid.length === 1 ? lastReason : n.getAttribute('aria-label')
   }
@@ -862,7 +971,7 @@ function toggleBot(id) {
 function addButton(parent) {
   const plus = btn(
     parent,
-    '+',
+    '',
     () => {
       if (popup) return closePicker()
       popup = el('div', document.body, 'picker')
@@ -873,8 +982,9 @@ function addButton(parent) {
       syncPicker()
       popup.querySelector('button')?.focus({ preventScroll: true })
     },
-    'plus'
+    'plus iconButton'
   )
+  plus.append(glyph('plus'))
   plus.dataset.tip = addTitle
   plus.setAttribute('aria-label', addTitle)
   plus.setAttribute('aria-expanded', !!popup)
@@ -977,18 +1087,23 @@ function setup() {
     t('進入船長室', 'Enter CaptainRoom')
   ]
   const top = el('div', f, 'top')
-  if (!step)
-    btn(
-      top,
-      t('← 返回', '← Back'),
-      () => {
-        draft = null
-        confirming = false
-        render()
-      },
-      'flat'
-    )
-  el('h2', top, '', step ? step + ' / 3 · ' + names[step] : settings)
+  if (step) el('h2', top, '', step + ' / 3 · ' + names[step])
+  else {
+    top.classList.add('breadcrumb')
+    const back = () => {
+      draft = null
+      confirming = false
+      render()
+      root.querySelector('.settingsButton')?.focus()
+    }
+    const arrow = btn(top, '', back, 'flat back')
+    arrow.dataset.tip = t('返回', 'Back')
+    arrow.setAttribute('aria-label', arrow.dataset.tip)
+    arrow.append(glyph('chevron-left'))
+    btn(top, t('船長室', 'CaptainRoom'), back, 'flat')
+    el('span', top, '', '/').setAttribute('aria-hidden', 'true')
+    el('h2', top, '', settings)
+  }
   if (!step) {
     const a = card(f, t('固定在最上面的 Bot', 'Pinned bots')),
       pins = el('div', a, 'pins')
@@ -997,7 +1112,8 @@ function setup() {
       const chip = el('div', pins, 'chip')
       avatar(chip, b)
       label(chip, b?.name || t('找不到 Bot', 'Missing bot'))
-      const remove = btn(chip, '×', () => toggleBot(id), 'flat')
+      const remove = btn(chip, '', () => toggleBot(id), 'flat')
+      remove.append(glyph('x'))
       remove.dataset.tip =
         b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
       remove.setAttribute('aria-label', remove.dataset.tip)
@@ -1181,7 +1297,8 @@ function render() {
     addButton(pins)
     if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
       el('small', pins, '', t('部分大副找不到', 'Some first mates are unavailable'))
-    const s = btn(pins, '⚙', showSettings, 'flat')
+    const s = btn(pins, '', showSettings, 'iconButton settingsButton')
+    s.append(glyph('settings'))
     s.dataset.tip = settings
     s.setAttribute('aria-label', settings)
     s.style.marginLeft = 'auto'

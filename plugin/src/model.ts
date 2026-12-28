@@ -52,6 +52,7 @@ export interface MailItem {
   itemId?: string
   dispatchIds?: string[]
   linkedOnly?: boolean
+  agents?: string[]
   workerCount?: number
   doneAt?: number
   settledAt?: number
