@@ -3,6 +3,7 @@ import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, OpenTarget,
 import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 
 export interface SnapshotInput {
+  dispatches?: Map<string, string>
   botsReady?: boolean
   projects?: string[]
   bots: BotInfo[]
@@ -58,7 +59,8 @@ export function agentMail(rows: WorkerRow[], now = Date.now()): MailItem[] {
       botName: row.botName ?? UNASSIGNED_LABEL,
       text: row.title,
       status,
-      updatedAt: row.completedAt ?? 0,
+      updatedAt: row.updatedAt ?? row.completedAt ?? 0,
+      ...(row.completedAt ? { doneAt: row.completedAt } : {}),
       ...(row.project ? { project: row.project } : {}),
       ...(row.agent ? { agent: row.agent } : {}),
       sessionId: row.sessionId,
@@ -134,18 +136,21 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }))
 
   const sessions = new Map(input.agents.filter((a) => a.sessionId).map((a) => [a.sessionId, a]))
-  const mail = sortMail(
+  const original = sortMail(
     combineMail(
-      input.items.map((m) => {
-        const a = sessions.get(m.sessionId)
-        return a ? { ...m, project: a.project ?? '', agent: m.agent || a.agent || '' } : m
-      }),
+      input.items
+        .filter((m) => !m.linkedOnly)
+        .map((m) => {
+          const a = sessions.get(m.sessionId)
+          return a ? { ...m, project: a.project ?? '', agent: m.agent || a.agent || '' } : m
+        }),
       agentMail(input.agents, input.now)
     )
   )
+  const mail = mergeDispatches(input, original)
   return {
     projects: input.projects ?? [],
-    botsReady: input.botsReady??false,
+    botsReady: input.botsReady ?? false,
     bots: input.bots.map((b) => ({
       id: b.id,
       name: b.name,
@@ -156,7 +161,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     groups,
     unassigned: sortWorkers(workerRows.filter((w) => !input.bots.some((b) => b.name === w.botName))),
     mail,
-    waiting: mail.filter((m) => m.status === 'needs-you').length,
+    waiting: original.filter((m) => m.status === 'needs-you').length,
     countStatus: countStatusOf({
       itemsAt: input.itemsAt ?? null,
       agentsAt: input.agentsAt ?? null,
@@ -169,4 +174,55 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     agentsAt: input.agentsAt ?? null,
     generatedAt: input.now
   }
+}
+
+// Presentation only. Keep the original status-bar count and same-chat suppression.
+function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
+  const items = new Map<string, MailItem[]>()
+  const owners = new Map<string, Set<string>>()
+  for (const m of input.items) {
+    const id = m.itemId ?? m.key
+    if (!items.has(id)) items.set(id, [])
+    items.get(id)!.push(m)
+    for (const ref of m.dispatchIds ?? []) {
+      const session = input.dispatches?.get(ref)
+      if (!session) continue
+      if (!owners.has(session)) owners.set(session, new Set())
+      owners.get(session)!.add(id)
+    }
+  }
+  const originals = new Map(original.map((m) => [m.key, m]))
+  const linked = new Map<string, MailItem[]>()
+  const result: MailItem[] = []
+  for (const m of original) {
+    if (m.itemId || items.has(m.key)) continue
+    const ids = m.sessionId ? owners.get(m.sessionId) : undefined
+    if (ids?.size !== 1 || m.open?.kind !== 'worker') {
+      result.push(m)
+      continue
+    }
+    const [id] = ids
+    if (!linked.has(id)) linked.set(id, [])
+    linked.get(id)!.push(m)
+  }
+  for (const [id, rows] of items) {
+    const workers = linked.get(id) ?? []
+    const candidates = [...rows.filter((r) => !r.linkedOnly), ...workers]
+    if (!candidates.length) continue
+    const best = sortMail(candidates)[0]
+    const base = rows.find((m) => m.key === id) ?? rows[0]
+    const first = workers[0] ?? originals.get(base.key)
+    result.push({
+      ...base,
+      key: id,
+      status: best.status,
+      settledAt: best.settledAt,
+      doneAt: best.doneAt,
+      updatedAt: Math.max(base.updatedAt, ...workers.map((w) => w.updatedAt)),
+      workerCount: workers.length,
+      project: first?.project,
+      agent: first?.agent || base.agent
+    })
+  }
+  return sortMail(result)
 }

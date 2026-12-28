@@ -73,7 +73,7 @@
         gap: 6px;
         max-width: 100%;
       }
-      button:hover {
+      button:enabled:hover {
         background: var(--hover);
       }
       :focus-visible {
@@ -196,7 +196,7 @@
       .row {
         width: 100%;
         display: grid;
-        grid-template-columns: 15px 24px 1fr 17% 12%;
+        grid-template-columns: 15px 24px 1fr 16% 12% 74px;
         text-align: left;
         border-radius: 0;
         border-bottom: 1px solid var(--line);
@@ -225,41 +225,20 @@
       aside:empty {
         display: none;
       }
-      form {
-        overflow: auto;
-        padding: 20px;
-        max-width: 560px;
-        width: 100%;
-        margin: 0 auto;
-      }
-      label {
-        display: flex;
-        gap: 7px;
-        align-items: center;
-        margin: 8px 0;
-        overflow-wrap: anywhere;
-      }
-      form button {
-        margin: 10px 6px 0 0;
-      }
-      select {
-        width: 100%;
-        padding: 8px;
-      }
       @media (max-width: 619px) {
         .columns {
           column-count: 1;
         }
         .row {
-          grid-template-columns: 14px 23px 1fr 22%;
+          grid-template-columns: 14px 23px 1fr 20% 74px;
         }
-        .meta:last-child {
+        .agent {
           display: none;
         }
       }
       @media (max-width: 459px) {
         .row {
-          grid-template-columns: 14px 23px 1fr;
+          grid-template-columns: 14px 23px 1fr 66px;
         }
         .meta {
           display: none;
@@ -284,6 +263,190 @@
       }
       .pins button {
         flex-shrink: 0;
+      }
+
+      time {
+        font-size: 11px;
+        opacity: 0.72;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      form {
+        padding: 10px;
+        max-width: 560px;
+        width: 100%;
+        overflow: auto;
+      }
+      form article,
+      .picker {
+        background: color-mix(in srgb, var(--fg) 2%, var(--bg));
+        padding: 12px;
+        border-radius: 10px;
+      }
+      form article {
+        margin: 0 0 12px;
+      }
+      form h3 {
+        margin: 0 0 8px;
+      }
+      form h2 {
+        font-size: 15px;
+        margin: 0 auto;
+      }
+      .top,
+      .actions,
+      .chip,
+      .choice {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .top {
+        position: relative;
+        min-height: 34px;
+        margin-bottom: 10px;
+      }
+      .top button {
+        position: absolute;
+        left: 0;
+      }
+      .actions {
+        justify-content: flex-end;
+      }
+      .actions button {
+        padding: 6px 12px;
+      }
+      .choice {
+        cursor: pointer;
+        min-height: 40px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        overflow-wrap: anywhere;
+      }
+      .choice div {
+        flex: 1;
+      }
+      .choice input {
+        appearance: none;
+        flex: none;
+        margin: 0;
+        width: 32px;
+        height: 18px;
+        border-radius: 16px;
+        background: var(--line);
+        padding: 3px;
+        cursor: pointer;
+      }
+      .choice input:before {
+        content: '';
+        display: block;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--fg);
+      }
+      .choice input:checked {
+        background: var(--fg);
+      }
+      .choice input:checked:before {
+        background: var(--bg);
+        margin-left: 14px;
+      }
+      .mates {
+        max-height: calc(100vh - 220px);
+        overflow: auto;
+      }
+      .mates input {
+        width: 18px;
+        border-radius: 4px;
+      }
+      .mates input:before {
+        display: none;
+      }
+      .mates input:checked:before {
+        display: block;
+        content: '✓';
+        text-align: center;
+        color: var(--bg);
+        margin: 0;
+        line-height: 12px;
+        background: none;
+      }
+      .chip {
+        max-width: 100%;
+        padding: 3px 5px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+      }
+      .chip button {
+        flex: none;
+        font-size: 16px;
+      }
+      .pins .plus {
+        height: 36px;
+        width: 44px;
+        justify-content: center;
+        font-size: 18px;
+        border: 1px dashed currentColor;
+        opacity: 0.8;
+      }
+      .picker {
+        position: fixed;
+        z-index: 5;
+        width: min(300px, calc(100vw - 12px));
+        border: 1px solid var(--line);
+        overflow: auto;
+        box-shadow: 0 6px 24px #0003;
+        padding: 6px;
+      }
+      .picker small {
+        display: block;
+        padding: 3px 6px;
+      }
+      .picker button,
+      .heading {
+        width: 100%;
+      }
+      .picker button {
+        padding: 6px;
+      }
+      .picker i {
+        margin-left: auto;
+        flex: none;
+      }
+      .picker button span:not(.icon),
+      .chip span:not(.icon) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: left;
+      }
+      .picker [aria-checked='true'] {
+        background: var(--hover);
+      }
+      :root {
+        --mark: var(--orca-foreground, var(--fg));
+      }
+      button:enabled:is(:hover, :focus-visible),
+      .choice:is(:hover, :focus-within) {
+        background: color-mix(in srgb, var(--fg) 16%, var(--bg));
+        box-shadow:
+          inset 3px 0 var(--mark),
+          inset 0 0 0 1px var(--line);
+        opacity: 1;
+      }
+      button:enabled[aria-pressed='true']:is(:hover, :focus-visible) {
+        color: var(--fg);
+      }
+      button:enabled:focus-visible,
+      .choice:focus-within {
+        outline: 2px solid var(--fg);
+        outline-offset: -2px;
+      }
+      button:enabled:active,
+      .choice:active {
+        background: color-mix(in srgb, var(--fg) 28%, var(--bg)) !important;
+        box-shadow: inset 0 0 0 2px var(--mark) !important;
       }
     </style>
   </head>

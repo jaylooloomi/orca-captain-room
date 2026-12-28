@@ -8,6 +8,8 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  agents?: unknown[]
+  dispatches?: Map<string, string>
   nextCursor?: string
   cliFails?: (key: string) => boolean
   storageSetFails?: boolean
@@ -28,7 +30,7 @@ function harness(overrides: Overrides = {}) {
     if (overrides.cliFails?.(key)) return { ok: false, code: 'action_failed', message: 'failed' }
     if (key === 'bot list') return ok({ bots: BOT_NAMES.map((name, i) => ({ id: `id-${i}`, name })) })
     if (key === 'worktree ps') return ok({ worktrees: [] })
-    if (key === 'agent list') return ok({ agents: [] })
+    if (key === 'agent list') return ok({ agents: overrides.agents ?? [] })
     if (key.startsWith('bot item list')) {
       const bot = key.split(' ').pop() ?? ''
       return ok({ nextCursor: overrides.nextCursor, items: overrides.items?.[bot] ?? [] })
@@ -43,7 +45,7 @@ function harness(overrides: Overrides = {}) {
     },
     readGroups: async () => {
       groupReads++
-      return { ok: true, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
+      return { ok: true, dispatches: overrides.dispatches, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
     },
     scanFolders: () => ({ ok: true, folders: [] }),
     storageGet: async () => null,
@@ -268,4 +270,43 @@ test('Bot 清單讀取失敗不代表大副被刪除', async () => {
   await h.refresher.runCli()
   assert.equal(h.refresher.snapshot()?.botsReady, false)
   assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
+})
+
+test('派工識別碼合併並保留狀態列原計數與項目目標', async () => {
+  const h = harness({
+    dispatches: new Map([
+      ['d', 's'],
+      ['e', 't']
+    ]),
+    agents: ['s', 't', 'u'].map((orcaSessionId) => ({
+      orcaSessionId,
+      updatedAt: 12345,
+      state: 'blocked',
+      agent: 'Demo',
+      title: 'Same'
+    })),
+    items: {
+      'bot-01': [
+        {
+          uid: 'item',
+          title: 'Same',
+          status: 'in_progress',
+          chat: { id: 'home' },
+          links: [
+            { kind: 'dispatch', ref: 'old', latest: 'd', state: 'failed' },
+            { kind: 'dispatch', ref: 'e' }
+          ]
+        }
+      ]
+    }
+  })
+  await h.refresher.runCli()
+  const snap = h.refresher.snapshot()!
+  assert.equal(snap.waiting, 3)
+  assert.equal(snap.mail.length, 2)
+  const row = snap.mail.find((m) => m.key === 'item')!
+  assert.equal(row.updatedAt, 12345)
+  assert.equal(row.status, 'needs-you')
+  assert.equal((row as { workerCount?: number }).workerCount, 2)
+  assert.deepEqual(row.open, { kind: 'bot', botName: 'bot-01', chatId: 'home' })
 })

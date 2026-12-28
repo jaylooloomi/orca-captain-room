@@ -36,7 +36,11 @@ export type ExecLike = (
 ) => unknown
 
 /** Runs `orca <args> --json` and returns its JSON envelope. Never throws. */
-export async function runOrca(args: string[], timeoutMs = 20000, exec: ExecLike = realExecFile as ExecLike): Promise<Envelope> {
+export async function runOrca(
+  args: string[],
+  timeoutMs = 20000,
+  exec: ExecLike = realExecFile as ExecLike
+): Promise<Envelope> {
   await acquire()
   try {
     return await new Promise<Envelope>((resolve) => {
@@ -73,7 +77,12 @@ interface SqliteDatabase {
 }
 
 export type GroupRead =
-  | { ok: true; rows: { id: string; record: string }[]; driver: 'bun:sqlite' | 'node:sqlite' }
+  | {
+      ok: true
+      dispatches?: Map<string, string>
+      rows: { id: string; record: string }[]
+      driver: 'bun:sqlite' | 'node:sqlite'
+    }
   | { ok: false; reason: string }
 
 /** How long a read waits for Orca's own writer before giving up. */
@@ -117,8 +126,23 @@ export async function readGroupRowsFrom(dbPath: string): Promise<GroupRead> {
     opened = await openReadOnly(dbPath)
     opened.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     // Plain objects: the SQLite drivers return null-prototype rows.
-    const rows = opened.db.prepare('select id, record from bot_groups').all().map((r) => ({ id: r.id, record: r.record }))
-    return { ok: true, rows, driver: opened.driver }
+    const rows = opened.db
+      .prepare('select id, record from bot_groups')
+      .all()
+      .map((r) => ({ id: r.id, record: r.record }))
+    // Identity only. Older databases may not have this table.
+    const dispatches = new Map<string, string>()
+    try {
+      for (const r of opened.db
+        .prepare(
+          'SELECT id, assignee_orca_session_id AS record FROM dispatch_contexts WHERE assignee_orca_session_id IS NOT NULL'
+        )
+        .all())
+        if (r.id && r.record) dispatches.set(r.id, r.record)
+    } catch {
+      /* Without an exact match leave the rows separate. */
+    }
+    return { ok: true, rows, dispatches, driver: opened.driver }
   } catch (error) {
     const code = errorCode(error)
     return { ok: false, reason: `群組資料暫時讀不到（${code}）；Orca 可能正在使用，或此執行環境沒有 SQLite` }
@@ -204,8 +228,7 @@ export function avatarKeyOf(folder: BotFolder): string | null {
 }
 
 export type AvatarRead =
-  | { ok: true; dataUrl: string }
-  | { ok: false; reason: 'mascot' | 'missing' | 'too-large' | 'unavailable' }
+  { ok: true; dataUrl: string } | { ok: false; reason: 'mascot' | 'missing' | 'too-large' | 'unavailable' }
 
 /**
  * Reads an uploaded picture (`upload:` with `avatar.png`) as a data URL. Mascot pictures need

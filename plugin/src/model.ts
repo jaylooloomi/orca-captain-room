@@ -7,6 +7,7 @@ export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 export interface WorkerRow {
   project?: string
   agent?: string
+  updatedAt?: number
   completedAt?: number
   /** Stable key: the Orca session id or terminal id, or a synthetic key when neither exists. */
   key: string
@@ -47,6 +48,11 @@ export type CountStatus = 'live' | 'stale' | 'unknown'
 
 /** One line of the mail-style list. */
 export interface MailItem {
+  itemId?: string
+  dispatchIds?: string[]
+  linkedOnly?: boolean
+  workerCount?: number
+  doneAt?: number
   settledAt?: number
   project?: string
   agent?: string

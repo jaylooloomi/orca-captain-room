@@ -13,15 +13,15 @@ with sync_playwright() as engine:
     const projects=Array.from({length:6},(_,i)=>"Project "+(i+1))
     const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,botName:"bot",title:"測試工作 "+i,project:projects[i%5]}]}))
     const groups=["創意部","製作部","開發部"].map((name,i)=>({name,members:bots.slice(i*4,i*4+4)}))
-    const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",updatedAt:Date.now(),open:{kind:"bot",botName:bots[i%13].name}}))
+    const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",workerCount:i===1?3:1,updatedAt:i===6?0:Date.now()-([0,5,120,1440,4320,12000][i]??10)*60000,open:{kind:"bot",botName:bots[i%13].name}}))
     window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
     window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
     window.clearTimeout=id=>delays.delete(id)
     window.data={botsReady:true,countStatus:"live",version:1,projects,bots,mail,groups,unassigned:[]}
-    window.db={}
-    window.orca={storage:{get:async k=>db[k],set:async(k,v)=>db[k]=structuredClone(v)},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
+    window.orca={storage:{get:async k=>db[k],set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
     if(k==="captain.heartbeat")return {version:window.version||1}
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
@@ -35,26 +35,59 @@ with sync_playwright() as engine:
     def shot(name):
         assert page.evaluate("['body','main','header','section','.list','form'].every(s=>{const n=document.querySelector(s);return !n||n.scrollWidth<=n.clientWidth})"),name
         page.screenshot(path=out/(name+".png"))
-    page.select_option("select","b0")
+    page.locator(".mates input").nth(2).check()
+    page.locator(".mates input").nth(0).check()
     failures=[]
     def check(name,expr):
         if not page.evaluate(expr): failures.append(name)
-    stable="async()=>{const s=document.querySelector('select');s.focus();await update();return document.activeElement===s&&s.value==='b0'}"
+    stable="async()=>{const s=document.querySelector('form input');s.focus();await update();return document.activeElement===s&&s.checked}"
     check("引導焦點",stable)
     shot("guide1")
     click("下一步")
     shot("guide2")
     click("下一步")
-    assert not page.locator("input:checked").count()
+    assert page.locator("input").count()==2 and not page.locator("input:checked").count()
     click("全部顯示")
     shot("guide3")
     click("進入船長室")
-    click("設定")
-    page.locator("input").nth(3).check()
-    page.locator("input").nth(4).check()
-    check("設定焦點",stable)
-    click("儲存")
-    assert page.evaluate("db.preferences.pins.length")==2
+    assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
+    click("加人到最上面")
+    page.locator(".picker button").nth(0).click()
+    assert page.locator(".picker button").nth(2).is_disabled()
+    page.locator(".picker button").nth(2).press("Enter")
+    assert page.evaluate("db.preferences.pins.join()==='b2'")
+    page.evaluate("window.failSave=true")
+    page.locator(".picker button").nth(0).click()
+    assert page.evaluate("db.preferences.pins.join()==='b2'")
+    page.evaluate("window.failSave=false")
+    page.locator(".picker button").nth(0).click()
+    page.locator(".picker button").nth(1).click()
+    assert page.evaluate("db.preferences.pins.join()==='b2,b0,b1'")
+    check("保留清單","async()=>{const p=document.querySelector('.picker');p.scrollTop=70;data.notice='demo';await update();return p.isConnected&&p.scrollTop===70}")
+    page.keyboard.press("Escape")
+    assert page.locator(".plus").evaluate("n=>document.activeElement===n")
+    page.evaluate("async()=>{data.notice='';await update()}")
+    for width in [360,700]:
+        page.set_viewport_size(dict(width=width,height=800))
+        for theme in ["light","dark"]:
+            page.evaluate("x=>document.documentElement.className=x",theme)
+            shot(f"mail-{width}-{theme}")
+            click("加人到最上面")
+            shot(f"picker-{width}-{theme}")
+            page.keyboard.press("Escape")
+            for target in ["task","row"]:
+                page.locator("."+target).first.hover()
+                assert page.locator("."+target).first.evaluate("n=>getComputedStyle(n).boxShadow!=='none'")
+                shot(f"hover-{target}-{width}-{theme}")
+            click("設定")
+            check("設定焦點",stable)
+            shot(f"settings-{width}-{theme}")
+            click("重新設定船長室")
+            shot(f"reset-{width}-{theme}")
+            click("取消")
+            click("← 返回")
+    assert page.locator("time").nth(6).inner_text()=="—"
+    assert "3 位 worker" in page.locator(".row").nth(1).get_attribute("title")
     assert page.locator(".row").count()==20
     for width in [360,700,960]:
         page.set_viewport_size(dict(width=width,height=800))
@@ -85,6 +118,7 @@ with sync_playwright() as engine:
             return [row,row.querySelector('i')].every(n=>getComputedStyle(n).color===expected)
         }""")
     check_waiting("live")
+    check("只改時間不重畫","async()=>{const n=document.querySelector('.row');n.focus();data.mail[0].updatedAt-=60000;await update();return document.activeElement===n&&n.querySelector('time').textContent==='1 分鐘前'}")
     check("即時紅圈","document.querySelector('footer b')?.textContent==='2'")
     check("捲動","async()=>{document.querySelector('.list').scrollTop=120;await update();return document.querySelector('.list').scrollTop===120}")
     check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")
@@ -99,6 +133,8 @@ with sync_playwright() as engine:
     page.evaluate("async()=>{data.notice='';data.bots=data.bots.slice(1);data.botsReady=false;await update()}")
     check("尚未讀到 Bot","!document.querySelector('header').innerText.includes('重新選擇')")
     page.evaluate("async()=>{data.botsReady=true;data.countStatus='live';await update()}")
+    check("部分遺失","document.querySelector('header').innerText.includes('部分大副')")
+    page.evaluate("async()=>{data.bots=data.bots.slice(2);await update()}")
     shot("missing")
     check("大副遺失","document.querySelector('header').innerText.includes('重新選擇')")
     page.evaluate("async()=>{data.mail=[];data.countStatus='unknown';await update()}")
@@ -121,5 +157,20 @@ with sync_playwright() as engine:
     english.get_by_text("Choose first mate",exact=False).first.wait_for()
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
+    page.goto("about:blank")
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
+    click("設定")
+    assert page.evaluate("db.preferences.pins.join()==='b1,b2'&&!db.preferences.done")
+    page.evaluate("window.failSave=true")
+    page.locator("form input").last.click()
+    assert not page.locator("form input").last.is_checked()
+    page.evaluate("window.failSave=false;window.failDelete='preferences'")
+    click("重新設定船長室")
+    click("確認重新設定")
+    assert page.evaluate("db.seen.demo&&db.preferences.pins.length===2")
+    page.evaluate("window.failDelete=null")
+    click("確認重新設定")
+    assert page.evaluate("Object.keys(db).join()==='other'")
+    assert page.locator(".mates input").count()==13
     browser.close()
     assert not failures,failures

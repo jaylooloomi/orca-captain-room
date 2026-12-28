@@ -91,6 +91,7 @@ export function createRefresher(deps: RefreshDeps) {
   let statusFails = 0
   let statusRetryAt = NEVER
   let bots: BotInfo[] = []
+  let dispatches = new Map<string, string>()
   let botsReady = false
   const incomplete = new Set<string>()
   const expired = (m: MailItem) =>
@@ -189,9 +190,11 @@ export function createRefresher(deps: RefreshDeps) {
   /** Reads the group database when the panel is open (every tick) or a pass is due, honouring its own backoff. */
   async function readGroupsIfWanted(now: number, wanted: boolean): Promise<boolean> {
     if (!wanted || now < groupsRetryAt) return false
+    const previous = dispatches
     const before = groupsKey
     const rows = await deps.readGroups()
     if (rows.ok) {
+      dispatches = rows.dispatches ?? new Map()
       groupsRead = parseGroupRows(rows.rows)
       cachedGroups = groupsRead
       groupFailure = null
@@ -220,7 +223,11 @@ export function createRefresher(deps: RefreshDeps) {
       groupsRetryAt = now + retryDelay(groupsFails)
       await loadCachedGroups()
     }
-    return groupsKey !== before
+    return (
+      groupsKey !== before ||
+      previous.size !== dispatches.size ||
+      [...dispatches].some(([id, s]) => previous.get(id) !== s)
+    )
   }
 
   /**
@@ -336,6 +343,7 @@ export function createRefresher(deps: RefreshDeps) {
     const next = buildSnapshot({
       bots,
       botsReady,
+      dispatches,
       avatarKeys,
       groups: groupsRead,
       cachedGroups,

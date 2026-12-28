@@ -34,7 +34,8 @@ test('未結案的項目顯示失敗派工，停止與完成不算失敗', () =>
   assert.equal(rows.length, 1)
   assert.equal(rows[0].status, 'failed')
   assert.equal(rows[0].agent, 'A')
-  assert.equal(rows[0].updatedAt, 42)
+  assert.equal(rows[0].settledAt, 42)
+  assert.equal(rows[0].updatedAt, 0)
   assert.deepEqual(rows[0].open, { kind: 'bot', botName: 'Demo', chatId: 'demo' })
 })
 

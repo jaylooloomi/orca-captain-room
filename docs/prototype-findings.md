@@ -336,3 +336,9 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 
 - 面板等待快照重試期間會略過變更通知，最長 60 秒後自行補抓。
 - 離線 Bot 若未列在清單中，大副提示可能顯示「找不到大副」，此情況尚未驗證。
+
+## 0.3.0 信箱與選擇
+
+- 唯讀抽查 21 筆未結案 dispatch 連結。ref 全部對上 dispatch_contexts.id，13 筆 latest 可對上，透過 assignee_orca_session_id 與 agent list 的 orcaSessionId 比對，兩種欄位各有 9 筆可對到當下清單。兩者均採精確比對並以 session 去重。只在既有唯讀連線讀取這兩欄，不讀派工狀態。缺欄、無對應或同一 worker 對應多項目時不猜測，保留原有同對話去重。
+- agent list 抽查 67 筆 done 和 6 筆 working 都有毫秒 updatedAt，代表 agent 紀錄更新，無法證明就是完成或進度改變的時刻。21 筆 Bot 項目也有毫秒 updatedAt，代表項目更新。失敗用項目更新時間，settledAt 只管七天期限。合併時取項目與相符 worker 最新的 updatedAt，缺值或零不拿讀取時間替代。時間單獨變動時更新時間欄，心跳沿用原排程。
+- 舊 lead 與 pins 依序去重遷移，保留既有顯示設定。storage 沒有跨鍵交易，重設先把已讀記號備份在 preferences，刪除 seen 後才刪 preferences。若中途失敗則回復，寫入也失敗時下次載入可從備份恢復。群組快取不受影響。

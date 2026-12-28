@@ -48,6 +48,7 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
       state: normalizeState(raw.state),
       ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}),
+      ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
       ...(raw.state === 'done' && typeof raw.updatedAt === 'number' ? { completedAt: raw.updatedAt } : {}),
       kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
       sessionId,
@@ -161,12 +162,15 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
     if (!isObject(raw)) return
     const status = mailStatus(raw.status)
     const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? '（無內容）'
-    const updated = raw.updatedAt ?? raw.lastActivityAt
+    const updated = raw.updatedAt
     // Real shape (checked on the CLI): `uid` identifies the item; `chat.id` is the conversation,
     // the same kind of id as an agent's `orcaSessionId`.
     const chat = isObject(raw.chat) ? raw.chat : null
     const chatId = chat ? str(chat.id) : null
     const links = Array.isArray(raw.links) ? raw.links.filter((l) => isObject(l) && l.kind === 'dispatch') : []
+    const itemId = str(raw.uid) ?? JSON.stringify([botName, index])
+    const dispatchIds = links.flatMap((l) => [str(l.ref), str(l.latest)]).filter((v): v is string => !!v)
+    const startIndex = items.length
     if (raw.status !== 'done' && raw.status !== 'canceled' && raw.closedAt == null)
       links.forEach((link, i) => {
         if (!isObject(link) || link.kind !== 'dispatch' || link.state !== 'failed') return
@@ -179,21 +183,34 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
         items.push({
           key: 'failure:' + (str(link.ref) ?? JSON.stringify([botName, raw.uid ?? index, i])),
           botName,
-          text: str(link.title) ?? text,
+          itemId,
+          dispatchIds,
+          text,
           agent: str(link.agent) ?? '',
           status: 'failed',
-          updatedAt: typeof link.settledAt === 'number' ? link.settledAt : 0,
+          updatedAt: typeof updated === 'number' ? updated : 0,
           ...(typeof link.settledAt === 'number' ? { settledAt: link.settledAt } : {}),
           sessionId: chatId,
           open: { kind: 'bot', botName, chatId }
         })
       })
-    if (!status) return
+    if (
+      !status &&
+      (items.length !== startIndex ||
+        !dispatchIds.length ||
+        raw.closedAt != null ||
+        raw.status === 'done' ||
+        raw.status === 'canceled')
+    )
+      return
     items.push({
       key: str(raw.uid) ?? `${botName}:${index}`,
       botName,
       text,
-      status,
+      itemId,
+      dispatchIds,
+      status: status ?? 'in-progress',
+      ...(!status ? { linkedOnly: true } : {}),
       updatedAt: typeof updated === 'number' ? updated : 0,
       sessionId: chatId,
       open: { kind: 'bot', botName, chatId }

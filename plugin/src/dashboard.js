@@ -206,7 +206,7 @@ function inbox() {
     list = el('div', foot, 'list')
   const mail = snap.mail.filter((m) => {
     if (m.status === 'failed') return m.settledAt == null || Date.now() - m.settledAt <= 604800000
-    return m.status !== 'done' || (prefs.done && Date.now() - m.updatedAt < 86400000)
+    return m.status !== 'done' || (prefs.done && Date.now() - (m.doneAt ?? m.updatedAt) < 86400000)
   })
   if (filter === 'failed' && !mail.some((m) => m.status === 'failed')) filter = 'all'
   for (const [k, title] of Object.entries(labels)) {
@@ -233,12 +233,16 @@ function inbox() {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
       name = m.botName === '未標示 Bot' ? unknown : m.botName
-    const title = [labels[m.status], name, m.text, m.project, m.agent].filter(Boolean).join(' · ')
+    const agent = m.workerCount > 1 ? t(m.workerCount + ' 位 worker', m.workerCount + ' workers') : m.agent
+    const title = [labels[m.status], name, m.text, m.project, agent, m.workerCount > 1 ? m.agent : null]
+      .filter(Boolean)
+      .join(' · ')
     const row = btn(
       list,
       '',
       m.open ? () => openTarget(m.open, m) : null,
-      'flat row ' + m.status +
+      'flat row ' +
+        m.status +
         (m.status === 'needs-you' && snap.countStatus === 'live' ? ' live' : '') +
         (m.status === 'done' && seen[stamp(m)] ? ' muted' : '')
     )
@@ -247,11 +251,166 @@ function inbox() {
     el('i', row, '', { 'needs-you': '●', failed: '×', 'in-progress': '◐', done: '✓' }[m.status])
     avatar(row, b)
     label(row, name + '：' + m.text).title = title
-    label(row, m.project || '—', 'meta')
-    label(row, m.agent || '—', 'meta')
+    label(row, m.project || '—', 'meta repo')
+    label(row, agent || '—', 'meta agent')
+    row.dataset.title = title
+    el('time', row).dataset.key = m.key
   }
+  updateTimes()
   if (!list.childElementCount)
     el('p', list, '', snap.countStatus === 'unknown' ? t('資料不完整', 'Incomplete data') : empty)
+}
+let popup,
+  confirming = false,
+  saving = false,
+  viewKey = ''
+const defaults = () => ({ pins: [], everyone: false, projects: false, done: true })
+const available = (ids) => ids.filter((id) => bots.some((b) => b.id === id))
+const addTitle = t('加人到最上面', 'Pin bots')
+const lastReason = t('至少要保留一位大副', 'Keep at least one first mate')
+function closePicker() {
+  popup?.remove()
+  popup = null
+  const plus = root.querySelector('.plus')
+  plus?.setAttribute('aria-expanded', 'false')
+  plus?.focus({ preventScroll: true })
+}
+function positionPicker() {
+  if (!popup) return
+  const plus = root.querySelector('.plus')
+  if (!plus) return closePicker()
+  const box = plus.getBoundingClientRect()
+  const below = innerHeight - box.bottom - 10,
+    above = box.top - 10
+  popup.style.maxHeight = Math.min(360, Math.max(below, above)) + 'px'
+  popup.style.left = Math.max(6, Math.min(box.left, innerWidth - popup.offsetWidth - 6)) + 'px'
+  popup.style.top = (below >= above ? box.bottom + 4 : box.top - popup.offsetHeight - 4) + 'px'
+}
+function syncPicker() {
+  if (!popup) return
+  if (!prefs) return closePicker()
+  const valid = available(prefs.pins)
+  for (const n of popup.querySelectorAll('button')) {
+    const on = prefs.pins.includes(n.dataset.id)
+    n.setAttribute('aria-checked', on)
+    n.querySelector('i').textContent = on ? '✓' : ''
+    n.setAttribute('aria-disabled', on && valid.length === 1)
+    n.title = on && valid.length === 1 ? lastReason : n.getAttribute('aria-label')
+  }
+  popup.querySelector('small').textContent = valid.length === 1 ? lastReason : ''
+  positionPicker()
+}
+async function save(next, finish = false) {
+  if (saving) return
+  saving = true
+  try {
+    await orca.storage.set('preferences', next)
+    prefs = next
+    if (finish) {
+      draft = null
+      active = bots.find((b) => b.id === next.pins[0])?.name || ''
+    } else if (draft) draft = structuredClone(next)
+    if (![true, next.everyone, next.projects][mode]) mode = 0
+    if (!next.done && filter === 'done') filter = 'all'
+    problem = ''
+  } catch {
+    problem = t('設定儲存失敗，已還原', 'Save failed. Changes reverted.')
+  } finally {
+    saving = false
+    render()
+    syncPicker()
+  }
+}
+function toggleBot(id) {
+  const pins = prefs.pins.includes(id) ? prefs.pins.filter((x) => x !== id) : [...prefs.pins, id]
+  if (!available(pins).length) return warn(lastReason)
+  return save({ ...prefs, pins })
+}
+function addButton(parent) {
+  const plus = btn(
+    parent,
+    '+',
+    () => {
+      if (popup) return closePicker()
+      popup = el('div', document.body, 'picker')
+      popup.setAttribute('role', 'group')
+      popup.setAttribute('aria-label', addTitle)
+      plus.setAttribute('aria-expanded', 'true')
+      el('small', popup)
+      for (const b of bots) {
+        const n = btn(popup, b.name, () => toggleBot(b.id), 'flat')
+        n.dataset.id = b.id
+        n.setAttribute('role', 'checkbox')
+        n.prepend(avatar(n, b))
+        el('i', n)
+      }
+      syncPicker()
+      popup.querySelector('button')?.focus({ preventScroll: true })
+    },
+    'plus'
+  )
+  plus.title = addTitle
+  plus.setAttribute('aria-label', addTitle)
+  plus.setAttribute('aria-expanded', !!popup)
+}
+document.addEventListener('keydown', (e) => {
+  if (popup && e.key === 'Escape') {
+    e.preventDefault()
+    closePicker()
+  }
+})
+document.addEventListener('click', (e) => {
+  if (popup && !popup.contains(e.target) && !e.target.closest('.plus')) closePicker()
+})
+window.addEventListener('resize', positionPicker)
+function choice(parent, name, on, change, b) {
+  const l = el('label', parent, 'choice')
+  if (b) avatar(l, b)
+  el('div', l, '', name)
+  const c = el('input', l)
+  c.type = 'checkbox'
+  c.checked = on
+  if (!b) c.setAttribute('role', 'switch')
+  c.onchange = () => {
+    if (saving) {
+      c.checked = on
+      return
+    }
+    change(c.checked)
+  }
+}
+async function resetRoom() {
+  if (saving) return
+  saving = true
+  try {
+    const old = await orca.storage.get('seen')
+    // Keep a recovery copy in preferences until the final delete commits.
+    if (old != null) await orca.storage.set('preferences', { ...prefs, recoverSeen: old })
+    try {
+      await orca.storage.delete('seen')
+      await orca.storage.delete('preferences')
+    } catch (error) {
+      if (old != null) {
+        await orca.storage.set('seen', old)
+        await orca.storage.set('preferences', prefs)
+      }
+      throw error
+    }
+    prefs = null
+    seen = {}
+    draft = defaults()
+    step = 1
+    mode = 0
+    filter = 'all'
+    active = ''
+    confirming = false
+    problem = ''
+  } catch {
+    problem = t('重新設定失敗，保留原設定', 'Reset failed. Previous settings retained.')
+  } finally {
+    saving = false
+    render()
+  }
 }
 function setup() {
   pendingForm = false
@@ -259,99 +418,159 @@ function setup() {
   f.onsubmit = (e) => e.preventDefault()
   const names = [
     settings,
-    t('選大副', 'Choose first mate'),
+    t('選大副', 'Choose first mates'),
     t('確認部門', 'Confirm groups'),
     t('進入船長室', 'Enter CaptainRoom')
   ]
-  el('h2', f, '', (step ? step + ' / 3 · ' : '') + names[step])
-  if (step <= 1) {
-    const select = el('select', f)
-    select.setAttribute('aria-label', names[1])
-    select.add(new Option(names[1], ''))
-    for (const b of bots) select.add(new Option(b.name, b.id))
-    select.value = draft.lead
-    select.onchange = () => {
-      draft.lead = select.value
-      render()
+  const top = el('div', f, 'top')
+  if (!step)
+    btn(
+      top,
+      t('← 返回', '← Back'),
+      () => {
+        draft = null
+        confirming = false
+        render()
+      },
+      'flat'
+    )
+  el('h2', top, '', step ? step + ' / 3 · ' + names[step] : settings)
+  if (!step) {
+    const a = card(f, t('最上面的 Bot', 'Pinned bots')),
+      pins = el('div', a, 'pins')
+    for (const id of prefs.pins) {
+      const b = bots.find((b) => b.id === id)
+      const chip = el('div', pins, 'chip')
+      avatar(chip, b)
+      label(chip, b?.name || t('找不到 Bot', 'Missing bot'))
+      const remove = btn(chip, '×', () => toggleBot(id), 'flat')
+      remove.title = b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
+      remove.setAttribute('aria-label', remove.title)
     }
-    if (!bots.length) el('p', f, '', t('請先在 Orca 建立 Bot', 'Create a bot in Orca'))
+    addButton(pins)
+    const display = card(f, t('顯示', 'Display'))
+    for (const [key, name] of [
+      ['everyone', modes[1]],
+      ['projects', modes[2]],
+      ['done', t('信箱顯示 24 小時內完成的項目', 'Show items completed in the last 24 hours in inbox')]
+    ])
+      choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
+    const reset = card(f, t('重新設定', 'Reset'))
+    el(
+      'p',
+      reset,
+      '',
+      t(
+        '只清除船長室的選擇與已看過的記號，不影響 Orca 的 Bot、群組和項目。',
+        'Only CaptainRoom choices and read marks are cleared. Orca bots, groups and items stay unchanged.'
+      )
+    )
+    const actions = el('div', reset, 'actions')
+    if (confirming) {
+      btn(actions, t('取消', 'Cancel'), () => {
+        confirming = false
+        render()
+      })
+      btn(actions, t('確認重新設定', 'Confirm reset'), resetRoom, 'alert')
+    } else
+      btn(actions, t('重新設定船長室', 'Reset CaptainRoom'), () => {
+        confirming = true
+        render()
+      })
+    return
   }
-  if (!step || step === 2) {
-    el('h3', f, '', t('Orca 群組', 'Orca groups'))
-    if (!snap.groups.length) el('p', f, '', create)
-    for (const g of snap.groups) el('p', f, '', g.name + ' · ' + g.members.map((b) => b.name).join(', '))
-  }
-  function check(name, value, change, b) {
-    const l = el('label', f),
-      c = el('input', l)
-    c.type = 'checkbox'
-    c.checked = value
-    c.onchange = () => {
-      change(c.checked)
-      if (pendingForm) render()
-    }
-    if (b) avatar(l, b)
-    label(l, name)
-  }
-  if (!step || step === 3) {
-    btn(f, t('全部顯示', 'Show all'), () => {
-      Object.assign(draft, { everyone: true, projects: true, done: true })
+  const a = card(
+    f,
+    [
+      null,
+      t('依勾選順序固定，至少選一位', 'Pin in selection order. Choose at least one.'),
+      t('Orca 群組', 'Orca groups'),
+      t('顯示模式', 'Display modes')
+    ][step]
+  )
+  if (step === 1) {
+    const list = el('div', a, 'mates')
+    if (!bots.length) el('p', list, '', t('請先在 Orca 建立 Bot', 'Create a bot in Orca'))
+    for (const b of bots)
+      choice(
+        list,
+        b.name,
+        draft.pins.includes(b.id),
+        (v) => {
+          draft.pins = v ? [...draft.pins, b.id] : draft.pins.filter((id) => id !== b.id)
+          next.disabled = !available(draft.pins).length
+          if (pendingForm) render()
+        },
+        b
+      )
+  } else if (step === 2) {
+    if (!snap.groups.length) el('p', a, '', create)
+    for (const g of snap.groups) el('p', a, '', g.name + ' · ' + g.members.map((b) => b.name).join(', '))
+  } else {
+    btn(a, t('全部顯示', 'Show all'), () => {
+      draft.everyone = draft.projects = true
       render()
     })
-    for (const [i, key] of ['everyone', 'projects', 'done'].entries())
-      check([modes[1], modes[2], labels.done][i], draft[key], (v) => (draft[key] = v))
-    if (!step) {
-      el('h3', f, '', t('固定 Bot', 'Pin bots'))
-      for (const b of bots)
-        if (b.id !== draft.lead)
-          check(
-            b.name,
-            draft.pins.includes(b.id),
-            (v) => (draft.pins = v ? [...draft.pins, b.id] : draft.pins.filter((id) => id !== b.id)),
-            b
-          )
-    }
+    for (const [i, k] of ['everyone', 'projects'].entries()) choice(a, modes[i + 1], draft[k], (v) => (draft[k] = v))
   }
+  const actions = el('div', f, 'actions')
   if (step > 1)
-    btn(f, t('上一步', 'Back'), () => {
+    btn(actions, t('上一步', 'Back'), () => {
       step--
       render()
     })
-  if (!step)
-    btn(f, t('取消', 'Cancel'), () => {
-      draft = null
-      render()
-    })
   const next = btn(
-    f,
-    !step ? t('儲存', 'Save') : step === 3 ? names[3] : t('下一步', 'Next'),
-    async () => {
-      if (!bots.some((b) => b.id === draft.lead)) {
-        if (step) step = 1
-        render()
-        return
+    actions,
+    step === 3 ? names[3] : t('下一步', 'Next'),
+    () => {
+      if (!available(draft.pins).length) {
+        step = 1
+        return render()
       }
-      if (step && step < 3) {
+      if (step < 3) {
         step++
         render()
-        return
-      }
-      try {
-        await orca.storage.set('preferences', draft)
-        if (!prefs || prefs.lead !== draft.lead) active = bots.find((b) => b.id === draft.lead)?.name || ''
-        prefs = draft
-        draft = null
-        mode = 0
-        filter = 'all'
-        render()
-      } catch {
-        warn(t('設定儲存失敗', 'Could not save settings'))
-      }
+      } else void save(draft, true)
     },
     '',
     true
   )
-  next.disabled = !bots.some((b) => b.id === draft.lead)
+  next.disabled = step === 1 && !available(draft.pins).length
+}
+function relative(ms) {
+  if (!ms) return '—'
+  const age = Math.max(0, Date.now() - ms),
+    min = Math.floor(age / 60000),
+    h = Math.floor(min / 60),
+    d = Math.floor(h / 24)
+  if (!min) return t('剛剛', 'now')
+  if (!h) return t(min + ' 分鐘前', min + 'm')
+  if (!d) return t(h + ' 小時前', h + 'h')
+  if (age <= 604800000) return d === 1 ? t('昨天', '1d') : t(d + ' 天前', d + 'd')
+  const date = new Date(ms)
+  return date.getMonth() + 1 + '/' + date.getDate()
+}
+function updateTimes() {
+  const list = root.querySelector('.list')
+  if (list?.moveBefore) {
+    const rows = new Map([...list.querySelectorAll('time')].map((n) => [n.dataset.key, n.parentNode]))
+    let cursor = list.firstElementChild
+    for (const m of snap.mail) {
+      const row = rows.get(m.key)
+      if (!row) continue
+      if (row !== cursor) list.moveBefore(row, cursor)
+      cursor = row.nextElementSibling
+    }
+  }
+  const byKey = new Map(snap.mail.map((m) => [m.key, m.updatedAt]))
+  for (const n of root.querySelectorAll('time')) {
+    const ms = byKey.get(n.dataset.key),
+      row = n.parentNode
+    n.textContent = relative(ms)
+    n.title = ms ? new Date(ms).toLocaleString() : t('時間不明', 'Time unknown')
+    row.title = row.dataset.title + ' · ' + n.title
+    row.setAttribute('aria-label', row.title)
+  }
 }
 function render() {
   const old = [...root.querySelectorAll('section,.list,form,header')].map((n) => n.scrollTop)
@@ -370,19 +589,22 @@ function render() {
   if (draft) setup()
   else {
     const h = el('header', root)
-    el('small', h, '', t('固定在最上面（自己勾選）', 'Pinned bots'))
+    el('small', h, '', t('固定在最上面', 'Pinned bots'))
     const pins = el('div', h, 'pins')
-    if (snap.botsReady && !bots.some((b) => b.id === prefs.lead)) {
+    if (snap.botsReady && !available(prefs.pins).length) {
       btn(pins, t('找不到大副，重新選擇', 'First mate missing. Choose again'), () => {
         draft = structuredClone(prefs)
         step = 0
         render()
       })
     }
-    for (const id of new Set([prefs.lead, ...prefs.pins])) {
+    for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
       if (b) person(pins, b, true)
     }
+    addButton(pins)
+    if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
+      el('small', pins, '', t('部分大副找不到', 'Some first mates are unavailable'))
     const s = btn(
       pins,
       '⚙',
@@ -416,19 +638,15 @@ function render() {
   }
   root.querySelectorAll('section,.list,form,header').forEach((n, i) => (n.scrollTop = old[i] || 0))
   root.querySelectorAll('button,select,input')[index]?.focus({ preventScroll: true })
+  if (popup) syncPicker()
 }
 function backgroundRender() {
   if (!draft || !root.querySelector('form')) return render()
   pendingForm = true
   root.querySelector('aside').textContent =
     problem || (snap?.notice ? t(snap.notice, 'Some data is unavailable or out of date') : '')
-  // A failed first read can leave an empty selector. Let the user request fresh options.
   const form = root.querySelector('form')
-  if (
-    !form.querySelector('.reload') &&
-    bots.some((b) => ![...form.querySelectorAll('option')].some((o) => o.value === b.id)) &&
-    form.querySelector('select')
-  )
+  if (step === 1 && !form.querySelector('.reload') && form.querySelectorAll('.mates input').length !== bots.length)
     btn(form, t('更新名單', 'Update list'), render, 'reload')
 }
 async function refresh() {
@@ -440,21 +658,42 @@ async function refresh() {
   busy = true
   try {
     if (!prefs && !draft) {
-      prefs = await orca.storage.get('preferences')
-      seen = (await orca.storage.get('seen')) || {}
-      if (!prefs)
-        draft = {
-          lead: '',
-          pins: [],
-          everyone: false,
-          projects: false,
-          done: false
+      const old = await orca.storage.get('preferences')
+      seen = (await orca.storage.get('seen')) ?? old?.recoverSeen ?? {}
+      if (old) {
+        const { lead, recoverSeen, ...options } = old
+        prefs = { ...defaults(), ...options, pins: [...new Set([lead, ...(old.pins || [])].filter(Boolean))] }
+        if (lead || recoverSeen) {
+          if (recoverSeen) await orca.storage.set('seen', seen)
+          await orca.storage.set('preferences', prefs)
         }
+      } else draft = defaults()
     }
+    const previous = snap
     snap = await orca.plugin.request('captain.snapshot')
+    const key = JSON.stringify(
+      [
+        snap.bots,
+        snap.groups,
+        snap.unassigned,
+        snap.projects,
+        [...snap.mail].sort((a, b) => a.key.localeCompare(b.key)),
+        snap.countStatus,
+        snap.notice,
+        snap.botsReady
+      ],
+      (k, v) => (k === 'updatedAt' ? undefined : v)
+    )
+    if (previous && !problem && key === viewKey) {
+      updateTimes()
+      void photos()
+      retry = 0
+      return
+    }
+    viewKey = key
     bots = snap.bots || []
     if (!active && prefs && retry === 0 && !root.querySelector('header'))
-      active = bots.find((b) => b.id === prefs.lead)?.name || ''
+      active = bots.find((b) => b.id === available(prefs.pins)[0])?.name || ''
     problem = ''
     retry = 0
     backgroundRender()
@@ -481,7 +720,21 @@ async function refresh() {
 orca.plugin.on('captain.changed', refresh)
 async function heartbeat() {
   if (hidden) return
-  if (!draft && snap?.mail.some((m) => m.status === 'done' || m.status === 'failed')) render()
+  if (snap && !draft) {
+    updateTimes()
+    const byId = new Map(snap.mail.map((m) => [m.key, m]))
+    if (
+      [...root.querySelectorAll('time')].some((n) => {
+        const m = byId.get(n.dataset.key)
+        return (
+          m &&
+          ((m.status === 'done' && Date.now() - (m.doneAt ?? m.updatedAt) >= 86400000) ||
+            (m.status === 'failed' && m.settledAt != null && Date.now() - m.settledAt > 604800000))
+        )
+      })
+    )
+      render()
+  }
   try {
     const r = await orca.plugin.request('captain.heartbeat')
     if (problem || !snap || snap.version !== r.version) return refresh()
