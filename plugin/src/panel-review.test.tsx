@@ -102,3 +102,45 @@ test('the heartbeat timer sends one heartbeat a minute while mounted, and stops 
     globalThis.clearInterval = realClearInterval
   }
 })
+
+function withTwoPictures(): Snapshot {
+  const snap = fixtureSnapshot(1)
+  const group = snap.groups[0]
+  const first = group.members[0]
+  first.avatarKey = 'big-bot:1'
+  group.members.push({ ...first, id: 'b-gamma', name: 'gamma', avatarKey: 'ok-bot:1' })
+  return snap
+}
+
+test('a picture that comes back clears the earlier missing-picture notice', async () => {
+  let back = false
+  const host = mockHost({
+    requests: {
+      'captain.snapshot': () => withPicture('back-bot:1'),
+      'captain.avatar': () => (back ? { dataUrl: 'data:image/png;base64,AAAA' } : { dataUrl: null, reason: 'missing' })
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: '頭像檔案找不到，稍後會再試' }), 'the notice is shown first')
+  back = true
+  await view.post('captain.changed', { waiting: 1 })
+  assert.equal(view.find({ text: '頭像檔案找不到，稍後會再試' }), null, 'the notice must clear once the picture is back')
+  await view.unmount()
+})
+
+test('a picture that succeeds does not clear a different notice', async () => {
+  let calls = 0
+  const host = mockHost({
+    requests: {
+      'captain.snapshot': () => withTwoPictures(),
+      'captain.avatar': () => {
+        calls++
+        return calls === 1 ? { dataUrl: null, reason: 'too-large' } : { dataUrl: 'data:image/png;base64,AAAA' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: '有一張頭像檔案太大（上限約 760 KB），無法顯示' }), 'the too-large notice is shown')
+  assert.ok(view.find({ text: '有一張頭像檔案太大（上限約 760 KB），無法顯示' }), 'still shown after the other picture succeeds')
+  await view.unmount()
+})

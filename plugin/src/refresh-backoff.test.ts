@@ -12,10 +12,12 @@ interface Opts {
   groupsFail?: () => boolean
   hostFails?: () => boolean
   /** Host call for one workspace's agents; lets a test hold or change the answer. */
-  agentsList?: (call: number) => Promise<unknown> | unknown
+  agentsList?: (call: number, workspaceId: string) => Promise<unknown> | unknown
   items?: Record<string, unknown[]>
   /** When true, workspace.list reports one working workspace, so agents.list is called. */
   busyWorkspace?: boolean
+  /** Busy workspaces by id; overrides `busyWorkspace`. */
+  busyWorkspaces?: string[]
   /** The rows `orca agent list` returns. */
   cliAgents?: () => unknown[]
   /** When true, the group cache write throws. */
@@ -61,11 +63,13 @@ function harness(opts: Opts = {}) {
       host.push(method)
       if (method === 'workspace.list') {
         if (opts.hostFails?.()) throw new Error('host down')
-        return { workspaces: opts.busyWorkspace ? [{ id: 'ws-1', status: { state: 'working' } }] : [] }
+        const ids = opts.busyWorkspaces ?? (opts.busyWorkspace ? ['ws-1'] : [])
+        return { workspaces: ids.map((id) => ({ id, status: { state: 'working' } })) }
       }
       if (method === 'agents.list') {
         agentsCalls++
-        return opts.agentsList ? opts.agentsList(agentsCalls) : { agents: [] }
+        const ws = (params as { workspaceId?: string } | undefined)?.workspaceId ?? ''
+        return opts.agentsList ? opts.agentsList(agentsCalls, ws) : { agents: [] }
       }
       void params
       return {}
@@ -257,4 +261,58 @@ test('a group cache write that keeps failing is retried with backoff, not every 
   h.refresher.touchPanel()
   await h.minutes(60, () => h.refresher.heartbeat())
   assert.ok(h.storageWrites() <= 6, `storage write attempted ${h.storageWrites()} times in an hour while it keeps failing`)
+})
+
+// ---- per-row merge: the newer row wins by its own time; a host terminal survives a newer CLI row -----
+test('a stuck or empty workspace does not make an old host row newer than a CLI row', async () => {
+  const h = harness({
+    busyWorkspaces: ['ws-a', 'ws-b'],
+    cliAgents: () => [{ orcaSessionId: 'sess-r', state: 'waiting', title: '等待', updatedAt: 2000, worktreeId: null }],
+    agentsList: (_call, ws) =>
+      ws === 'ws-a'
+        ? { agents: [{ sessionId: 'sess-r', state: 'working', title: '工作', terminalId: 'term-r', stateStartedAt: 1000 }] }
+        : { agents: [] }
+  })
+  h.refresher.touchPanel()
+  await h.refresher.hostPass() // ws-a: working since 1000; ws-b: empty
+  await h.minutes(1, () => h.refresher.heartbeat()) // CLI: waiting, updated at 2000
+  assert.equal(h.statuses.at(-1), '等你 1', `status was ${h.statuses.at(-1)}`)
+  await h.refresher.hostPass() // a later pass: ws-a unchanged, ws-b empty again
+  assert.equal(h.statuses.at(-1), '等你 1', 'an empty workspace must not make the old working row newer')
+})
+
+test('a host terminal survives when the CLI row for the same session is newer', async () => {
+  const h = harness({
+    busyWorkspaces: ['ws-t'],
+    cliAgents: () => [{ orcaSessionId: 'sess-t', state: 'waiting', title: '等待', updatedAt: 2000, worktreeId: 'ws-t' }],
+    agentsList: () => ({ agents: [{ sessionId: 'sess-t', state: 'working', title: '工作', terminalId: 'term-t', stateStartedAt: 1000 }] })
+  })
+  h.refresher.touchPanel()
+  await h.refresher.hostPass()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  const item = h.refresher.snapshot()?.mail.find((m) => m.sessionId === 'sess-t')
+  assert.equal(item?.status, 'needs-you', 'the CLI row is newer and needs a reply')
+  assert.equal(item?.open?.kind === 'worker' ? item.open.terminalId : null, 'term-t', 'the host terminal must survive the newer CLI row')
+})
+
+test('a workspace whose read fails makes only its own rows old; the other workspace stays fresh', async () => {
+  let aState = 'working'
+  let aStart = 1000
+  let bDown = false
+  const h = harness({
+    busyWorkspaces: ['ws-a', 'ws-b'],
+    agentsList: (_call, ws) => {
+      if (ws === 'ws-a') return { agents: [{ sessionId: 'sess-a', state: aState, title: '甲', terminalId: 'term-a', stateStartedAt: aStart }] }
+      if (bDown) throw new Error('ws-b is down')
+      return { agents: [{ sessionId: 'sess-b', state: 'blocked', title: '乙', terminalId: 'term-b', stateStartedAt: 1000 }] }
+    }
+  })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat()) // the CLI list is read (empty), so the count is known
+  await h.refresher.hostPass() // a: working, b: blocked
+  aState = 'waiting'
+  aStart = 2000
+  bDown = true
+  await h.refresher.hostPass() // a is fresh (waiting); b's read fails and keeps its old blocked row
+  assert.equal(h.statuses.at(-1), '等你 2（資料舊）', `status was ${h.statuses.at(-1)}`)
 })
