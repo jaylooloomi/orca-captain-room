@@ -158,17 +158,18 @@ test('only needs-you and in-progress items are kept; other statuses are dropped'
   const items = parseItems(
     {
       items: [
-        { id: 'i1', status: 'needs-you', title: 'Pick a version', updatedAt: 5, sessionId: 'orca_session_id:aaa' },
-        { id: 'i2', status: 'done', title: 'Old', updatedAt: 9 },
-        { id: 'i3', status: 'in-progress', subject: 'Fix login', lastActivityAt: 7 },
-        { id: 'i4', status: 'needs-you' }
+        { uid: 'u1', status: 'needs_you', title: 'Pick a version', updatedAt: 5, chat: { id: 'orca_session_id:aaa', kind: 'chat' } },
+        { uid: 'u2', status: 'done', title: 'Old', updatedAt: 9, chat: { id: 'orca_session_id:bbb', kind: 'chat' } },
+        { uid: 'u3', status: 'in_progress', updatedAt: 7, chat: { id: 'orca_session_id:ccc', kind: 'home' } },
+        { uid: 'u4', status: 'needs_you', chat: { id: 'orca_session_id:ddd', kind: 'chat' } }
       ]
     },
     'bot-alpha'
   )
   assert.equal(items.length, 3)
+  assert.equal(items[0].key, 'u1')
   assert.equal(items[0].sessionId, 'orca_session_id:aaa')
-  assert.equal(items[1].text, 'Fix login')
+  assert.equal(items[1].key, 'u3')
   assert.equal(items[1].updatedAt, 7)
   assert.equal(items[2].text, '（無內容）')
 })

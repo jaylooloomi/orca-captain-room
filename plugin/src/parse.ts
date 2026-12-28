@@ -184,14 +184,18 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
     if (!status) return
     const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? '（無內容）'
     const updated = raw.updatedAt ?? raw.lastActivityAt
+    // Real shape (checked on the CLI): `uid` identifies the item; `chat.id` is the conversation,
+    // the same kind of id as an agent's `orcaSessionId`.
+    const chat = isObject(raw.chat) ? raw.chat : null
+    const chatId = chat ? str(chat.id) : null
     items.push({
-      key: str(raw.id) ?? `${botName}:${index}`,
+      key: str(raw.uid) ?? `${botName}:${index}`,
       botName,
       text,
       status,
       updatedAt: typeof updated === 'number' ? updated : 0,
-      sessionId: str(raw.sessionId) ?? str(raw.orcaSessionId) ?? str(raw.chatId),
-      open: { kind: 'bot', botName }
+      sessionId: chatId,
+      open: { kind: 'bot', botName, chatId }
     })
   })
   return items

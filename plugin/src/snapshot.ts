@@ -1,5 +1,5 @@
 // Builds the panel's snapshot from what the last refreshes read. Pure: the worker supplies inputs.
-import type { BotCard, GroupCard, MailItem, MailStatus, Snapshot, WorkerRow } from './model'
+import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, Snapshot, WorkerRow } from './model'
 import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 
 export interface SnapshotInput {
@@ -17,6 +17,10 @@ export interface SnapshotInput {
   notices: string[]
   itemsAt?: number | null
   agentsAt?: number | null
+  /** The last item read failed (the items shown are older). */
+  itemsStale?: boolean
+  /** The last agent-list read failed (the agents shown are older). */
+  agentsStale?: boolean
   now: number
 }
 
@@ -50,21 +54,39 @@ export function agentMail(rows: WorkerRow[]): MailItem[] {
 }
 
 /**
- * One list, one line per thing: an agent that also appears as an item (same session id) is
- * dropped in favour of the item, so the 「等你 N」 count never counts it twice.
+ * One line per thing, with these rules:
+ * - Items are merged only by their own key (the item uid). Two items in one conversation are two lines.
+ * - An agent is left out only when an item of the same conversation has the same status, so the
+ *   count never counts that thing twice. An item in another status never hides the agent: an
+ *   in-progress item does not hide an agent that needs a reply.
  */
 export function combineMail(items: MailItem[], fromAgents: MailItem[]): MailItem[] {
-  const itemSessions = new Set(items.map((i) => i.sessionId).filter((s): s is string => s !== null))
-  const seen = new Set<string>()
+  const itemKeys = new Set<string>()
+  const itemStatusBySession = new Set<string>()
   const out: MailItem[] = []
-  for (const m of [...items, ...fromAgents]) {
-    if (m.sessionId && m.key.startsWith('agent:') && itemSessions.has(m.sessionId)) continue
-    const id = m.sessionId ?? m.key
-    if (seen.has(id)) continue
-    seen.add(id)
+  for (const m of items) {
+    if (itemKeys.has(m.key)) continue
+    itemKeys.add(m.key)
+    if (m.sessionId) itemStatusBySession.add(`${m.sessionId}|${m.status}`)
+    out.push(m)
+  }
+  for (const m of fromAgents) {
+    if (m.sessionId && itemStatusBySession.has(`${m.sessionId}|${m.status}`)) continue
     out.push(m)
   }
   return out
+}
+
+/** Whether the numbers can be trusted: never read → unknown; a failed read since → stale; else live. */
+export function countStatusOf(input: {
+  itemsAt: number | null
+  agentsAt: number | null
+  itemsStale?: boolean
+  agentsStale?: boolean
+}): CountStatus {
+  if (input.itemsAt === null || input.agentsAt === null) return 'unknown'
+  if (input.itemsStale || input.agentsStale) return 'stale'
+  return 'live'
 }
 
 export function buildSnapshot(input: SnapshotInput): Snapshot {
@@ -102,6 +124,12 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     unassigned: sortWorkers(workerRows.filter((w) => w.botName === null)),
     mail,
     waiting: mail.filter((m) => m.status === 'needs-you').length,
+    countStatus: countStatusOf({
+      itemsAt: input.itemsAt ?? null,
+      agentsAt: input.agentsAt ?? null,
+      itemsStale: input.itemsStale,
+      agentsStale: input.agentsStale
+    }),
     groupsStale: !groupsFresh && source !== null,
     notice: notices.length ? notices.join('；') : null,
     itemsAt: input.itemsAt ?? null,

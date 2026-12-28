@@ -26,6 +26,7 @@ import { singleFlight } from './single-flight'
 const HEARTBEAT_MS = 60_000
 /** The worker sends a picture only if its file is at most ~760 KB (the 1 MiB answer limit, base64 included). */
 const AVATAR_TOO_LARGE_NOTICE = '有一張頭像檔案太大（上限約 760 KB），無法顯示'
+const AVATAR_UNAVAILABLE_NOTICE = '頭像暫時讀不到，稍後會再試'
 
 const snapshot = atom<Snapshot | null>(null)
 const filter = atom<MailStatus>('needs-you')
@@ -68,9 +69,11 @@ async function loadAvatars(data: Snapshot): Promise<void> {
   for (const { key, botId } of wanted) {
     try {
       const res = await plugin.request('captain.avatar', { botId })
-      if (res.dataUrl === null && res.reason === 'unavailable') {
-        // A temporary failure is not stored as "no picture": the next refresh asks again.
+      if (res.dataUrl === null && (res.reason === 'unavailable' || res.reason === 'missing')) {
+        // A failure is not stored as "no picture": the next refresh asks again (the worker answers
+        // from its own cache until its retry time). An unavailable picture also gets a notice.
         requestedAvatars.delete(key)
+        if (res.reason === 'unavailable') set(feedback, AVATAR_UNAVAILABLE_NOTICE)
         continue
       }
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
@@ -253,7 +256,13 @@ export default function Panel() {
           >
             等我回覆
           </Button>
-          {waiting > 0 ? <Badge tone="danger">{waiting}</Badge> : null}
+          {data.countStatus === 'unknown' ? (
+            <Badge tone="neutral">?</Badge>
+          ) : data.countStatus === 'stale' ? (
+            <Badge tone="neutral">{`${waiting}（舊）`}</Badge>
+          ) : waiting > 0 ? (
+            <Badge tone="danger">{waiting}</Badge>
+          ) : null}
           <Button
             size="sm"
             variant={current === 'in-progress' ? 'solid' : 'ghost'}

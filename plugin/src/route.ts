@@ -6,6 +6,8 @@ import { UNASSIGNED_LABEL } from './snapshot'
 export type Plan =
   /** Bot: the worker first looks up its Home Chat id, then runs `botChatOpenArgs`. */
   | { type: 'bot-home'; botName: string }
+  /** A specific chat of a bot (an item's own chat): no lookup, straight to `botChatOpenArgs`. */
+  | { type: 'bot-chat'; botName: string; chatId: string }
   /** Run `orca <args>`; the worker adds `--json`. */
   | { type: 'cli'; args: string[]; note: string }
   /** Show a workspace in Orca: `workspace.open`. `workspaceId` is the key it expects. */
@@ -55,8 +57,14 @@ export function planWorker(target: Extract<OpenTarget, { kind: 'worker' }>): Pla
 
 export function planOpen(target: OpenTarget): Plan {
   switch (target.kind) {
-    case 'bot':
+    case 'bot': {
+      if (target.chatId) {
+        const named = planBot(target.botName)
+        if (named.type === 'none') return named
+        return { type: 'bot-chat', botName: target.botName, chatId: target.chatId }
+      }
       return planBot(target.botName)
+    }
     case 'group':
       return planGroup(target)
     case 'worker':

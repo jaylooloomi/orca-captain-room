@@ -177,7 +177,9 @@ test('when the plugin is not in `plugin list`, the command says so and opens not
 test('a picture that failed to read is retried, not cached as "no picture"', async () => {
   const f = fakeOrca()
   let attempt = 0
+  const clock = { t: 1_000_000 }
   const { io } = fakeIo({
+    now: () => clock.t,
     readAvatar: (): AvatarRead => {
       attempt++
       return attempt === 1 ? { ok: false, reason: 'unavailable' } : { ok: true, dataUrl: 'data:image/png;base64,AA==' }
@@ -185,6 +187,7 @@ test('a picture that failed to read is retried, not cached as "no picture"', asy
   })
   const dispose = activate(f.orca, io, 0)
   const first = (await f.call('captain.avatar', { botId: 'b1' })) as { dataUrl: string | null }
+  clock.t += 6 * 60_000 // an unavailable picture is retried after its backoff (5 minutes first)
   const second = (await f.call('captain.avatar', { botId: 'b1' })) as { dataUrl: string | null }
   assert.equal(first.dataUrl, null)
   assert.equal(second.dataUrl, 'data:image/png;base64,AA==')

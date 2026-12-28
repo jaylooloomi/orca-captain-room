@@ -43,6 +43,8 @@ export interface GroupCard {
 
 export type MailStatus = 'needs-you' | 'in-progress'
 
+export type CountStatus = 'live' | 'stale' | 'unknown'
+
 /** One line of the mail-style list. */
 export interface MailItem {
   key: string
@@ -63,6 +65,11 @@ export interface Snapshot {
   mail: MailItem[]
   /** The 「等你 N」 count: distinct needs-you entries (items plus blocked or waiting agents). */
   waiting: number
+  /**
+   * Whether `waiting` can be trusted. `unknown`: the mail items or the agent list was never read,
+   * so no number is shown. `stale`: a read failed, and the numbers are the last good ones. `live`: both are fresh.
+   */
+  countStatus: CountStatus
   /** True when the group list comes from the last good read, not from this read. */
   groupsStale: boolean
   /** A short Traditional Chinese notice for the panel, or null. */
@@ -75,7 +82,8 @@ export interface Snapshot {
 }
 
 export type OpenTarget =
-  | { kind: 'bot'; botName: string }
+  /** `chatId` is the chat an item belongs to; without it the bot's Home Chat is opened. */
+  | { kind: 'bot'; botName: string; chatId?: string | null }
   | { kind: 'group'; folderWorkspaceId: string | null; name: string }
   | {
       kind: 'worker'

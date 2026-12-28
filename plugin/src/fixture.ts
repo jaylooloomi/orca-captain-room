@@ -39,6 +39,7 @@ export function fixtureSnapshot(waiting = 1): Snapshot {
       { key: 'm2', botName: 'bot-alpha', text: 'Draft review', status: 'in-progress', updatedAt: 1, sessionId: null, open: { kind: 'bot', botName: 'bot-alpha' } }
     ],
     waiting,
+    countStatus: 'live',
     groupsStale: false,
     notice: null,
     itemsAt: null,

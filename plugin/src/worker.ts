@@ -23,6 +23,10 @@ const TICK_MS = 60_000
 export const COMMAND_OPEN = 'captain-room.open'
 export const PANEL_ID = 'captain-room'
 const STATUS_ITEM = 'waiting'
+const MINUTE = 60_000
+/** A picture that is missing or cannot be read is tried again after 5, 10, 20 … minutes, at most 60. */
+export const AVATAR_RETRY_BASE_MS = 5 * MINUTE
+export const AVATAR_RETRY_MAX_MS = 60 * MINUTE
 
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
@@ -30,6 +34,8 @@ export interface WorkerIo {
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
   readAvatar(folder: BotFolder): AvatarRead
+  /** The clock for picture retries; the default is `Date.now`. */
+  now?(): number
 }
 
 export const defaultIo: WorkerIo = {
@@ -42,8 +48,19 @@ export const defaultIo: WorkerIo = {
 const EMPTY_SNAPSHOT = (now: number): Snapshot =>
   buildSnapshot({ bots: [], avatarKeys: new Map(), groups: null, cachedGroups: null, agents: [], items: [], notices: ['尚未讀到資料'], now })
 
+interface AvatarEntry {
+  read: AvatarRead
+  /** Last time the picture was read (for the retry delay). */
+  retryAt: number
+  failures: number
+}
+
+/** A picture that is final (read, a mascot, or too big) is kept; a failure is kept only until its retry time. */
+const FINAL_AVATAR = new Set(['mascot', 'too-large'])
+
 /** Starts the worker. Returns a dispose function that stops the timers (used by tests). */
 export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs = TICK_MS): () => void {
+  const clock = (): number => (io.now ? io.now() : Date.now())
   const refresher = createRefresher({
     cli: (args) => io.cli(args),
     readGroups: () => io.readGroups(),
@@ -80,9 +97,9 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return { ok: true as const }
   })
 
-  // Only pictures that were read successfully are cached. A transient failure is retried on the
-  // next request, and a picture that was replaced gets a new key (its revision changed).
-  const avatarCache = new Map<string, AvatarRead>()
+  // A picture is read again after its retry time when it failed (missing or unavailable), and kept for
+  // good when it was read or is a mascot or too big. Between retries the cached answer is returned.
+  const avatarCache = new Map<string, AvatarEntry>()
   orca.panels.handle('captain.avatar', async ({ botId }: { botId: string }): Promise<AvatarResult> => {
     const scan = io.scanFolders()
     if (!scan.ok) return { dataUrl: null, reason: 'unavailable' }
@@ -90,10 +107,20 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     if (!folder) return { dataUrl: null, reason: 'missing' }
     const key = avatarKeyOf(folder)
     if (!key) return { dataUrl: null, reason: 'mascot' }
-    let read = avatarCache.get(key)
-    if (!read) {
+    const now = clock()
+    const entry = avatarCache.get(key)
+    let read: AvatarRead
+    if (entry && (entry.retryAt === Infinity || now < entry.retryAt)) {
+      read = entry.read
+    } else {
       read = io.readAvatar(folder)
-      if (read.ok || read.reason !== 'unavailable') avatarCache.set(key, read)
+      const failures = (entry?.failures ?? 0) + 1
+      if (read.ok || FINAL_AVATAR.has(read.reason)) {
+        avatarCache.set(key, { read, retryAt: Infinity, failures: 0 })
+      } else {
+        const delay = Math.min(AVATAR_RETRY_BASE_MS * 2 ** (failures - 1), AVATAR_RETRY_MAX_MS)
+        avatarCache.set(key, { read, retryAt: now + delay, failures })
+      }
     }
     return read.ok ? { dataUrl: read.dataUrl } : { dataUrl: null, reason: read.reason }
   })
@@ -102,6 +129,10 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     refresher.touchPanel()
     const plan = planOpen(target)
     if (plan.type === 'none') return { ok: false, message: plan.reason }
+    if (plan.type === 'bot-chat') {
+      const res = await io.cli(botChatOpenArgs(plan.chatId, plan.botName))
+      return res.ok ? { ok: true, message: '已打開這個對話' } : { ok: false, message: res.message }
+    }
     if (plan.type === 'bot-home') {
       const chats = await io.cli(['bot', 'chats', '--bot', plan.botName])
       if (!chats.ok) return { ok: false, message: `讀不到這個 Bot 的對話：${chats.message}` }
@@ -115,8 +146,15 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       return res.ok ? { ok: true, message: `已打開${plan.note}` } : { ok: false, message: res.message }
     }
     try {
-      if (plan.type === 'workspace') await orca.host.call('workspace.open', { workspaceId: plan.workspaceId })
-      else await orca.host.call('terminal.focus', { terminalId: plan.terminalId })
+      if (plan.type === 'workspace') {
+        await orca.host.call('workspace.open', { workspaceId: plan.workspaceId })
+      } else {
+        // `focused: false` means the host did not switch: the focus request was superseded or the window stayed put.
+        const focus = (await orca.host.call('terminal.focus', { terminalId: plan.terminalId })) as { focused?: unknown } | null
+        if (focus && focus.focused === false) {
+          return { ok: false, message: '沒有切換成功：Orca 沒有把焦點切到這個終端機' }
+        }
+      }
       return { ok: true, message: `已打開${plan.note}` }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '打開失敗' }

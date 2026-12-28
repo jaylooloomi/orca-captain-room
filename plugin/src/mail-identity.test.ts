@@ -1,7 +1,8 @@
 // Mail identity: item parsing on the real `bot item list` shape, the merge rules between items and
 // agents, and routing of a clicked item to its own chat. Every value is invented.
 import { assert, test } from 'orca/testing'
-import { parseItems, type WorkerRow } from './parse'
+import { parseItems } from './parse'
+import type { WorkerRow } from './model'
 import { buildSnapshot } from './snapshot'
 import { planOpen } from './route'
 import type { MailItem } from './model'
