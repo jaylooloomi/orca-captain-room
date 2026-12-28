@@ -243,7 +243,7 @@ test('不支援的平台不提供資料庫讀取器，Windows 讀取失敗仍可
   assert.equal(questionReaderFor('win32'), readQuestions)
 })
 
-test('項目連結透過隱藏視窗送出，逾時即退回', async () => {
+test('項目連結透過隱藏視窗送出，逾時保留送出狀態', async () => {
   const calls: { args: string[]; timeout: number; hidden: boolean; uri?: string }[] = []
   const url = 'orca://bot/demo?botItem=12'
   for (const link of [url, url + '&x', url.replace('demo', 'bad/id'), url.replace('12', '01')]) {
@@ -251,7 +251,7 @@ test('項目連結透過隱藏視窗送出，逾時即退回', async () => {
       calls.push({ args, timeout: options.timeout, hidden: options.windowsHide, uri: options.env?.CAPTAIN_ITEM_URI })
       done({ killed: true }, '')
     }, 'demo')
-    assert.equal(sent, false)
+    assert.equal(sent, link === url ? 'timeout' : false)
   }
   assert.equal(calls.length, 1)
   assert.equal(calls[0].timeout, 2500)

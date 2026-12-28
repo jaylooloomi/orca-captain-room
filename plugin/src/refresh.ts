@@ -138,6 +138,9 @@ export function createRefresher(deps: RefreshDeps) {
   /** When the last agent-list read started (recorded just before the command); two reads start at least EVENT_MIN_GAP_MS apart. */
   let agentStartedAt = NEVER
   let agentEventPending = false
+  // 讀取開始時才清空。讀取途中收到的回覆也會篩掉該次結果中的舊等待。
+  const answeredChats = new Map<string, string | undefined>()
+  let answerTimer: unknown = null
   let openRequested = false
   let lastPanelSeen = 0
   let eventTimer: unknown = null
@@ -177,6 +180,7 @@ export function createRefresher(deps: RefreshDeps) {
    */
   function agentListDue(now: number, open: boolean): boolean {
     if (retryAt.agents !== NEVER) return now >= retryAt.agents
+    if (answeredChats.size) return now - agentStartedAt >= EVENT_MIN_GAP_MS
     if (cadenceDue('agents', open ? OPEN_AGENTS_MS : CLOSED_AGENTS_MS, now)) return true
     return open && (agentEventPending || openRequested) && now - agentStartedAt >= EVENT_MIN_GAP_MS
   }
@@ -334,9 +338,12 @@ export function createRefresher(deps: RefreshDeps) {
       // Recorded immediately before the command, so the minimum gap between two reads is measured from the read itself.
       const startedAt = deps.now()
       agentStartedAt = startedAt
+      answeredChats.clear()
+      if (answerTimer !== null) deps.clearTimeout(answerTimer)
+      answerTimer = null
       const res = await deps.cli(['agent', 'list'])
       if (res.ok) {
-        agents = parseAgents(res.result, botByWorktree)
+        agents = parseAgents(res.result, botByWorktree).filter(keepAgent)
         agentsAt = deps.now()
         markOk('agents', startedAt)
       } else {
@@ -395,11 +402,24 @@ export function createRefresher(deps: RefreshDeps) {
     return `等你 ${snap.waiting}`
   }
 
-  // 只移除同一 Bot 對話的舊等待。獨立工作與較新的等待由 Agent 清單決定。
-  function clearCachedWait(chat: string | null | undefined, updatedAt: number) {
+  function keepAgent(a: WorkerRow) {
+    if (!a.isBotChat || !a.sessionId || !answeredChats.has(a.sessionId)) return true
+    if (a.state !== 'waiting' && a.state !== 'blocked') return true
+    const owner = a.worktreeId && treeOwners.get(a.worktreeId)?.id
+    const expected = answeredChats.get(a.sessionId)
+    return !!owner && !!expected && owner !== expected
+  }
+
+  function clearCachedWait(chat: string | null | undefined, owner: string | undefined) {
     if (!chat) return
-    agents = agents.filter(a => !(a.isBotChat && a.sessionId === chat &&
-      (a.state === 'waiting' || a.state === 'blocked') && (a.updatedAt ?? 0) <= updatedAt))
+    answeredChats.set(chat, owner)
+    agents = agents.filter(keepAgent)
+    if (answerTimer !== null) return
+    const due = Math.max(agentStartedAt + EVENT_MIN_GAP_MS, retryAt.agents)
+    answerTimer = deps.setTimeout(() => {
+      answerTimer = null
+      void runCli()
+    }, Math.max(0, due - deps.now()))
   }
 
   /** 比對可見內容，忽略更新時間，避免輪詢時重畫或重送狀態列。 */
@@ -571,6 +591,8 @@ export function createRefresher(deps: RefreshDeps) {
     version: () => version,
     /** Clears a pending event timer, so a stopped worker starts no read afterwards. */
     dispose: () => {
+      if (answerTimer !== null) deps.clearTimeout(answerTimer)
+      answerTimer = null
       if (eventTimer !== null) deps.clearTimeout(eventTimer)
       eventTimer = null
     },
@@ -579,7 +601,8 @@ export function createRefresher(deps: RefreshDeps) {
       const row = questions?.find((q) => q.uid === id) ??
         [...itemsByBot.values()].flat().find((m) => m.itemId === id && m.status === 'needs-you')
       if (!row) return
-      clearCachedWait('chat' in row ? row.chat : row.sessionId, row.updatedAt)
+      if ('chat' in row) clearCachedWait(row.chat, row.owner)
+      else clearCachedWait(row.sessionId, bots.find(b => b.name === row.botName)?.id)
       dismissed.set(id, row.updatedAt)
       await publish()
       await syncStatus()
@@ -593,7 +616,8 @@ export function createRefresher(deps: RefreshDeps) {
           if (rows) {
             const waiting = new Set(rows.filter(q => q.status === 'needs_you').map(q => q.uid))
             for (const q of questions ?? []) {
-              if (q.status === 'needs_you' && !waiting.has(q.uid)) clearCachedWait(q.chat, q.updatedAt)
+              if (q.status === 'needs_you' && !waiting.has(q.uid) && !dismissed.has(q.uid))
+                clearCachedWait(q.chat, q.owner)
             }
             for (const [uid, updatedAt] of dismissed) {
               const pending = rows.find((row) => row.uid === uid && row.status === 'needs_you')

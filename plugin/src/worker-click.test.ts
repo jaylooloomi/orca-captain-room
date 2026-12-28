@@ -46,7 +46,7 @@ function fakeHost(opts: HostOpts = {}) {
   const click = (target: unknown) => {
     const fn = handlers.get('captain.open')
     if (!fn) throw new Error('no captain.open handler')
-    return fn(target) as Promise<{ ok: boolean; message: string }>
+    return fn(target) as Promise<{ ok: boolean | null; message: string; fallback?: string }>
   }
   return { handlers, orca: orca as unknown as OrcaWorkerApi, calls, click }
 }
@@ -60,7 +60,7 @@ const io: WorkerIo = {
 
 test('去回覆只開啟對應項目，失敗或無編號改開對話', async () => {
   for (const number of [12, 0, -2, 10000000000, '1&x', null]) {
-    for (const success of [true, false]) {
+    for (const success of [true, false, 'timeout'] as const) {
       const h = fakeHost()
       const links: string[] = []
       const calls: string[] = []
@@ -80,6 +80,11 @@ test('去回覆只開啟對應項目，失敗或無編號改開對話', async ()
         await h.handlers.get('captain.detail')!({ id: 'q', token: 'test' })
         const result = await h.click({ kind: 'bot', botName: 'Demo', chatId: 'c', replyId: 'q' })
         assert.deepEqual(links, number === 12 ? ['orca://bot/demo?botItem=12'] : [])
+        if (number === 12 && success === 'timeout') {
+          assert.equal(result.ok, null)
+          assert.equal(result.message, '已送出，若沒有打開請再按一次')
+          assert.equal(result.fallback, 'Sent. If the page did not open, please try again.')
+        }
         if (number === 12 && success) {
           assert.equal(calls.some(c => c.startsWith('plugin ') || c.includes('chats open')), false)
         } else assert.match(result.message, /改用對話/)

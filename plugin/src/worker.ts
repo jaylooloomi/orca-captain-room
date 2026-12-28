@@ -40,7 +40,7 @@ export const AVATAR_RETRY_MAX_MS = MINUTE
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
   cli(args: string[], signal?: AbortSignal): Promise<Envelope>
-  openItem?(url: string): Promise<boolean>
+  openItem?(url: string): Promise<boolean | 'timeout'>
   readQuestions?: typeof readQuestions
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
@@ -316,6 +316,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
           if (sent) {
             itemPage = true
             revealPending = false
+            if (sent === 'timeout') return {
+              ok: null,
+              message: '已送出，若沒有打開請再按一次',
+              fallback: 'Sent. If the page did not open, please try again.'
+            }
             return { ok: true, message: '已送出項目連結' }
           }
           fallback = '無法送出項目連結'

@@ -272,8 +272,10 @@ export async function sendItemLink(
   const file = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const command = "try { Start-Process -FilePath $env:CAPTAIN_ITEM_URI -ErrorAction Stop } catch { exit 1 }"
   const options = { windowsHide: true, timeout: 2500, maxBuffer: 4096, env: { ...process.env, CAPTAIN_ITEM_URI: url } }
-  return new Promise<boolean>(resolve => {
-    exec(file, ['-NoProfile', '-NonInteractive', '-Command', command], options, error => resolve(!error))
+  return new Promise<boolean | 'timeout'>(resolve => {
+    exec(file, ['-NoProfile', '-NonInteractive', '-Command', command], options, error => {
+      resolve((error as { killed?: boolean } | null)?.killed ? 'timeout' : !error)
+    })
   }).catch(() => false)
 }
 
