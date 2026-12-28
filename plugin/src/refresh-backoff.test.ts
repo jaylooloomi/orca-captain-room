@@ -64,6 +64,7 @@ function harness(opts: Opts = {}) {
       posts.push(waiting)
     },
     log: () => undefined,
+    locale: 'zh-Hant',
     now: () => t,
     setTimeout: (fn, ms) => {
       const timer = { fn, due: t + ms }

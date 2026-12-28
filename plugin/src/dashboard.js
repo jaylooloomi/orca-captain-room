@@ -1,21 +1,23 @@
-const root = document.querySelector('main'),
-  zh = navigator.language.startsWith('zh'),
-  t = (a, b) => (zh ? a : b)
-document.documentElement.lang = zh ? 'zh-Hant' : 'en'
-const modes = [t('部門群組', 'Departments'), t('全員集合', 'Everyone'), t('專案總覽', 'Projects')]
+const root = document.querySelector('main')
+const hostLanguage = () => language(orca.locale || navigator.language || 'en')
+const locale = hostLanguage()
+const t = key => messages[key][languages.indexOf(locale)]
+const traditional = locale === 'zh-Hant'
+document.documentElement.lang = locale
+const modes = [t('Departments'), t('Everyone'), t('Projects')]
 const labels = {
-  all: t('全部', 'All'),
-  'needs-you': t('等我回覆', 'Needs me'),
-  failed: t('失敗', 'Failed'),
-  'in-progress': t('進行中', 'Working'),
-  done: t('剛完成', 'Recent')
+  all: t('All'),
+  'needs-you': t('Needsme'),
+  failed: t('Failed'),
+  'in-progress': t('Working'),
+  done: t('Recent')
 }
-const crewName = t('自由船員', 'Free crew'),
-  crewHint = t('沒有 Bot 負責的 Agent', 'Agent without a responsible Bot'),
-  noProject = t('未標示專案', 'No project'),
-  empty = t('目前沒有項目', 'Nothing here yet'),
-  create = t('請先在 Orca 建立第一個群組', 'Create your first group in Orca'),
-  settings = t('設定', 'Settings')
+const crewName = t('Freecrew'),
+  crewHint = t('AgentwithoutaresponsibleBot'),
+  noProject = t('Noproject'),
+  empty = t('Nothinghereyet'),
+  create = t('CreateyourfirstgroupinOrca'),
+  settings = t('Settings')
 const pictures = new Map(),
   pending = new Set(),
   retries = new Map()
@@ -125,10 +127,10 @@ function agentBadge(parent, row) {
   const groups = [...counts].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1))
   const badge = el('span', parent, 'agent')
   const names = groups.map(([id, n]) => {
-    const name = agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('未知 Agent', 'Unknown agent'))
+    const name = agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('Unknownagent'))
     return count > 1 ? name + ' ' + n : name
   })
-  const text = (count > 1 ? t(count + ' 位 worker：', count + ' workers: ') : '') + names.join(t('、', ', '))
+  const text = (count > 1 ? workerSummary(locale, count) : '') + names.join(['zh','zh-Hant','ja'].includes(locale) ? '、' : ', ')
   badge.dataset.tip = text
   badge.setAttribute('role', 'img')
   badge.setAttribute('aria-label', text)
@@ -303,6 +305,7 @@ function warn(message) {
 const stamp = (m) => JSON.stringify([m.key, m.updatedAt])
 let clickNumber = 0
 async function openTarget(target, m) {
+  if (editing) return
   const token = ++clickNumber
   const view = {
     mode,
@@ -316,22 +319,18 @@ async function openTarget(target, m) {
   try {
     const r = await orca.plugin.request('captain.open', { ...target, view })
     if (token !== clickNumber) return
-    if (r.ok === null) return warn(t(r.message, r.fallback ?? 'Switching is taking longer and may still be in progress.'))
-    if (!r.ok) return warn(t(r.message, 'Could not open conversation'))
+    if (!r.ok) return warn(openMessage(r, target))
     active = target.kind === 'bot' ? target.botName : ''
     if (m?.status === 'done') {
-      const recent = new Set(snap.mail.filter((row) => row.status === 'done').map(stamp))
+      const recent = new Set(recentRows().map(stamp))
       seen = Object.fromEntries(Object.entries(seen).filter(([key]) => recent.has(key)))
       seen[stamp(m)] = true
       await orca.storage.set('seen', seen)
     }
-    problem = r.fallback ? t(r.message, r.fallback) :
-      r.message?.includes('工作區') && target.kind === 'worker'
-        ? t(r.message, 'Only the workspace opened, not the worker conversation.')
-        : ''
+    problem = r.fallback || r.code === 'workspace' ? openMessage(r, target) : ''
     render()
   } catch {
-    warn(t('開啟或儲存失敗', 'Could not open or save'))
+    warn(t('Couldnotopenorsave'))
   }
 }
 function validIds(value) {
@@ -348,7 +347,7 @@ function sortable(node, scope, id, ids, commit) {
   node.dataset.order = scope
   node.dataset.key = id
   node.ondragstart = () => false
-  node.setAttribute('aria-description', t('拖曳或按 Alt 加方向鍵排序', 'Drag or use Alt + arrows to reorder'))
+  node.setAttribute('aria-description', t('DragoruseAltarrowstoreorder'))
   const peers = () => [...root.querySelectorAll('[data-order]')].filter((n) => n.dataset.order === scope)
   async function move(target) {
     if (!target || target === node || saving) return
@@ -466,7 +465,7 @@ function person(parent, b, pin = false) {
   }
   const n = btn(
     parent,
-    b.reachable === false ? t('不在 Bot 清單的成員', 'Unavailable member') : b.name,
+    b.reachable === false ? t('Unavailablemember') : b.name,
     b.reachable ? () => openTarget({ kind: 'bot', botName: b.name }) : null,
     pin ? '' : 'flat person',
     pin ? active === b.name : undefined
@@ -478,7 +477,7 @@ function tasks(parent, rows) {
   for (const w of rows) {
     const task = btn(
       parent,
-      w.title,
+      w.title || missing('untitled'),
       () =>
         openTarget({
           kind: 'worker',
@@ -490,18 +489,12 @@ function tasks(parent, rows) {
     )
     task.prepend(glyph(w.state === 'working' ? 'circle-dashed' : 'circle'))
     const agent = agentBadge(task, w)
-    task.dataset.tip = [labels[w.state === 'working' ? 'in-progress' : 'needs-you'], w.title, agent].join(' · ')
+    task.dataset.tip = [labels[w.state === 'working' ? 'in-progress' : 'needs-you'], w.title || missing('untitled'), agent].join(' · ')
     task.setAttribute('aria-label', task.dataset.tip)
   }
 }
 function departmentCrest(parent, name) {
-  const kind = /開發|軟體|\bdev\b/i.test(name)
-    ? 'dev'
-    : /影音|影片|\bvideo\b/i.test(name)
-      ? 'video'
-      : /直播|\b(?:vtube|live)\b/i.test(name)
-        ? 'live'
-        : 'general'
+  const kind = crestKind(name)
   const badge = el('img', parent, 'crest')
   badge.dataset.crest = kind
   badge.alt = ''
@@ -527,7 +520,7 @@ function memberList(parent, rows, groupId = null) {
     if (!ids.length) delete memberOrder[groupId]
     return save({ ...prefs, memberOrder })
   }
-  if (manual) btn(parent, t('恢復自動排序', 'Restore automatic order'), () => commit([]), 'flat autoOrder')
+  if (manual) btn(parent, t('Restoreautomaticorder'), () => commit([]), 'flat autoOrder')
   const ids = members.map(b => b.id)
   for (const b of members) {
     sortable(person(parent, b), loose ? 'ungrouped' : 'members:' + groupId, b.id, ids, commit)
@@ -543,16 +536,16 @@ function tree(parent) {
     const departments = el('div', columns)
     if (!snap.groups.length) el('p', departments, '', create)
     const groups = ordered(snap.groups, prefs.groupOrder)
-    const visible = groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
+    const visible = editing ? groups : groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
     if (snap.groups.length && !visible.length) {
       const info = el('article', departments)
       el(
         'p',
         info,
         '',
-        t('所有部門都已隱藏，可在設定中重新顯示。', 'All departments are hidden. Show them in Settings.')
+        t('AlldepartmentsarehiddenShowt')
       )
-      btn(info, t('去設定', 'Go to settings'), showSettings)
+      btn(info, t('Gotosettings'), showSettings)
     }
     for (const g of visible) {
       const a = card(departments, g.name, () =>
@@ -570,6 +563,13 @@ function tree(parent) {
         groups.map((x) => x.id),
         (groupOrder) => save({ ...prefs, groupOrder })
       )
+      if (editing) {
+        const hidden = prefs.hiddenGroups
+        a.classList.toggle('dim', hidden.includes(g.id))
+        const l = choice(a, '', !hidden.includes(g.id), on => save({ ...prefs,
+          hiddenGroups: on ? hidden.filter(id => id !== g.id) : [...hidden, g.id] }))
+        l.querySelector('input').setAttribute('aria-label', g.name)
+      }
       memberList(a, g.members, g.id)
     }
     const side = el('div', columns)
@@ -577,10 +577,10 @@ function tree(parent) {
       const assigned = new Set(groups.flatMap(g => g.members.map(b => b.id)))
       const loose = bots.filter(b => !assigned.has(b.id))
       if (loose.length) {
-        const a = card(side, t('未分組', 'Ungrouped'))
+        const a = card(side, t('Ungrouped'))
         a.classList.add('ungrouped')
         const title = a.querySelector('h3')
-        const hint = t('還沒分到群組的 Bot', 'Bots not yet assigned to a group')
+        const hint = t('Botsnotyetassignedtoagroup')
         title.dataset.tip = title.querySelector('span').dataset.tip = hint
         title.setAttribute('aria-description', hint)
         departmentCrest(title, '')
@@ -619,7 +619,7 @@ function tree(parent) {
       const action = p.workspaceId ? () => openTarget({ kind: 'project', workspaceId: p.workspaceId }) : null
       const button = btn(parent, p.name, action, 'flat projectLink ' + cls)
       if (!action) {
-        button.dataset.tip += t('：查不到可開啟的主要工作區', ': No available main workspace')
+        button.dataset.tip += t('Noavailablemainworkspace')
         button.setAttribute('aria-label', button.dataset.tip)
         button.firstChild.dataset.tip = button.dataset.tip
       }
@@ -650,7 +650,7 @@ async function showDetail(m, bot) {
   status.setAttribute('role', 'status')
   const title = el('h3', content, '', m.text)
   const time = el('small', content)
-  const message = el('p', content, '', t('讀取中…', 'Loading…'))
+  const message = el('p', content, '', t('Loading'))
   const actions = el('div', dialog, 'actions')
   const token = crypto.getRandomValues(new Uint32Array(4)).join('-')
   let loading = true,
@@ -665,10 +665,10 @@ async function showDetail(m, bot) {
     const focus = row || root.querySelector('footer button')
     focus?.focus({ preventScroll: true })
   }
-  btn(actions, t('關閉', 'Close'), close)
+  btn(actions, t('Close'), close)
   const reply = btn(
     actions,
-    t('去回覆', 'Go to reply'),
+    t('Gotoreply'),
     () => {
       close()
       void openTarget({ ...m.open, replyId: m.itemId }, m)
@@ -685,8 +685,8 @@ async function showDetail(m, bot) {
   function finish(missing) {
     ended = true
     status.textContent = missing
-      ? t('項目已刪除或不存在', 'Item deleted or missing')
-      : t('項目已回覆或不再需要回答', 'Already answered or no longer waiting')
+      ? t('Itemdeletedormissing')
+      : t('Alreadyansweredornolongerwai')
     message.textContent = ''
     reply.disabled = true
   }
@@ -712,16 +712,13 @@ async function showDetail(m, bot) {
     return
   }
   const updated = data.updatedAt || m.updatedAt
-  time.textContent = t('更新時間 ', 'Updated ') + (updated ? new Date(updated).toLocaleString() : '—')
+  time.textContent = t('Updated') + (updated ? new Date(updated).toLocaleString(locale) : '—')
   if (data.state === 'unavailable') {
-    message.textContent = t('無法讀取內容，請按「去回覆」查看', 'Content unavailable. Select Go to reply to view it.')
+    message.textContent = t('ContentunavailableSelectGoto')
     return
   }
   if (data.state !== 'waiting') {
-    message.textContent = t(
-      '讀取失敗，仍可按「去回覆」。',
-      'Could not load details. You can still select Go to reply.'
-    )
+    message.textContent = t('CouldnotloaddetailsYoucansti')
     return
   }
   title.textContent = data.title || m.text
@@ -738,9 +735,9 @@ async function showDetail(m, bot) {
       'div',
       message,
       '',
-      t('另有 ' + n + ' 個附件，請按「去回覆」查看', 'View ' + n + ' attachments via Go to reply.')
+      t('Attachments') + ' ×' + n + ' · ' + t('Gotoreply')
     )
-  el('div', message, '', t('按「去回覆」開啟項目頁，無法開啟時改用對話。', 'Go to reply opens the item page or, if unavailable, the conversation.'))
+  el('div', message, '', t('Gotoreplyopenstheitempageori'))
 }
 
 let dragging,
@@ -749,7 +746,7 @@ function splitter() {
   const bar = el('div', root, 'split')
   bar.tabIndex = 0
   bar.setAttribute('role', 'separator')
-  bar.setAttribute('aria-label', t('調整信箱高度', 'Resize inbox'))
+  bar.setAttribute('aria-label', t('Resizeinbox'))
   const tree = bar.previousElementSibling
   let ratio = prefs.split ?? 0.6
   function layout(value = ratio) {
@@ -835,19 +832,30 @@ window.addEventListener('resize', () => root.querySelector('.split')?.resize())
 for (const event of ['pointerdown', 'pointermove'])
   document.addEventListener(event, () => document.documentElement.removeAttribute('data-keyboard'), true)
 document.addEventListener('keydown', () => document.documentElement.setAttribute('data-keyboard', ''), true)
+let renderedRecent = 0
+function recentRows() {
+  const now = Date.now()
+  return (snap.recent ?? snap.mail).flatMap(m => {
+    if (m.status !== 'done' || now - (m.doneAt ?? m.updatedAt) >= 86400000) return []
+    if (!m.completions) return [m]
+    const agents = m.completions.filter(c => now - c.at < 86400000).map(c => c.agent)
+    return agents.length ? [{ ...m, agents, agent: agents[0], workerCount: agents.length }] : []
+  })
+}
 function inbox() {
   const foot = el('footer', root),
     nav = el('nav', foot),
     list = el('div', foot, 'list')
+  renderedRecent = recentRows().reduce((sum, m) => sum + (m.workerCount || 1), 0)
   const mail = snap.mail.filter((m) => {
     if (m.status === 'failed') return m.settledAt == null || Date.now() - m.settledAt <= 604800000
     return m.status !== 'done' || (prefs.done && Date.now() - (m.doneAt ?? m.updatedAt) < 86400000)
   })
   if (filter === 'failed' && !mail.some((m) => m.status === 'failed')) filter = 'all'
   for (const [k, title] of Object.entries(labels)) {
-    const rows = mail.filter((m) => m.status === k)
+    const rows = k === 'done' ? recentRows() : mail.filter((m) => m.status === k)
     const count = k === 'needs-you' ? rows.length : rows.reduce((sum, m) => sum + (m.workerCount || 1), 0)
-    if ((k === 'failed' && !count) || (k === 'done' && !prefs.done)) continue
+    if ((k === 'failed' && !count)) continue
     const n = btn(
       nav,
       title,
@@ -857,22 +865,25 @@ function inbox() {
         render()
       },
       'flat',
-      filter === k
+      !editing && filter === k
     )
+    if (!editing && k === 'done' && !prefs.done) n.style.visibility = 'hidden'
+    if (editing && k === 'done') mark(n, 'done')
+    else if (editing) n.onclick = null
     if (k === 'needs-you' && snap.countStatus !== 'live') {
-      const value = snap.countStatus === 'stale' ? count + t(' 舊', ' old') : '?'
+      const value = snap.countStatus === 'stale' ? count + t('old') : '?'
       el('span', n, '', value)
       n.setAttribute('aria-description', value)
     } else if (count) {
       el(k === 'needs-you' ? 'b' : 'span', n, '', count)
       if (k !== 'needs-you') {
-        n.dataset.tip = t(count + ' 位 worker，' + rows.length + ' 項工作',
-          count + (count === 1 ? ' worker, ' : ' workers, ') + rows.length + (rows.length === 1 ? ' task' : ' tasks'))
+        n.dataset.tip = workerSummary(locale, count, rows.length)
         n.setAttribute('aria-description', n.dataset.tip)
       }
     }
   }
-  for (const m of mail) {
+  if (editing) return resetControls(list)
+  for (const m of filter === 'done' ? recentRows() : mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
       name = m.botName || crewName
@@ -900,7 +911,7 @@ function inbox() {
   sizeAgents(list)
   updateTimes()
   if (!list.childElementCount)
-    el('p', list, '', snap.countStatus === 'unknown' ? t('資料不完整', 'Incomplete data') : empty)
+    el('p', list, '', snap.countStatus === 'unknown' ? t('Incompletedata') : empty)
 }
 function sizeAgents(list) {
   const compact = innerWidth <= 360
@@ -925,8 +936,8 @@ let popup,
   viewKey = ''
 const defaults = () => ({ pins: [], hiddenGroups: [], everyone: false, projects: false, done: true })
 const available = (ids) => ids.filter((id) => bots.some((b) => b.id === id))
-const addTitle = t('加人到最上面', 'Pin bots')
-const lastReason = t('至少要保留一位大副', 'Keep at least one first mate')
+const addTitle = t('Pinbots')
+const lastReason = t('Keepatleastonefirstmate')
 function closePicker() {
   popup?.remove()
   popup = null
@@ -994,8 +1005,8 @@ async function save(next, finish = false, keep = false) {
     problem = ''
   } catch {
     problem = keep
-      ? t('無法儲存分隔線位置', 'Could not save divider position')
-      : t('設定儲存失敗，已還原', 'Save failed. Changes reverted.')
+      ? t('Couldnotsavedividerposition')
+      : t('SavefailedChangesreverted')
   } finally {
     saving = false
     render()
@@ -1032,7 +1043,7 @@ document.addEventListener('keydown', (e) => {
   if (popup && e.key === 'Escape') {
     e.preventDefault()
     closePicker()
-  }
+  } else if (editing && !dragging && e.key === 'Escape') showSettings()
 })
 document.addEventListener('click', (e) => {
   if (popup && !popup.contains(e.target) && !e.target.closest('.plus')) closePicker()
@@ -1074,6 +1085,7 @@ async function resetRoom() {
     }
     prefs = null
     seen = {}
+    editing = false
     draft = defaults()
     step = 1
     mode = 0
@@ -1082,13 +1094,13 @@ async function resetRoom() {
     confirming = false
     problem = ''
   } catch {
-    problem = t('重新設定失敗，保留原設定', 'Reset failed. Previous settings retained.')
+    problem = t('ResetfailedPrevioussettingsr')
   } finally {
     saving = false
     render()
   }
 }
-const departmentsTitle = t('選擇要顯示的部門', 'Choose visible departments')
+const departmentsTitle = t('Choosevisibledepartments')
 function departmentChoices(parent, options, change) {
   parent.classList.add('departments')
   if (!snap.groups.length) el('p', parent, '', create)
@@ -1100,20 +1112,58 @@ function departmentChoices(parent, options, change) {
       change({ ...current, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
     })
     departmentCrest(row, g.name)
-    const count = el('small', row, '', g.members.length + t(' 人', ' members'))
+    const count = el('small', row, '', memberCount(locale, g.members.length))
     row.querySelector('input').before(count)
     const members = el('div', group, 'members')
     for (const member of g.members) {
       const chip = el('span', members)
       avatar(chip, member)
-      el('span', chip, '', member.name)
+      el('span', chip, '', member.reachable === false ? t('Unavailablemember') : member.name)
     }
   }
 }
+let editing = false, mailScroll = 0
 function showSettings() {
-  draft = structuredClone(prefs)
-  step = 0
+  if (!editing) mailScroll = root.querySelector('.list').scrollTop
+  editing = !editing
+  confirming = false
   render()
+  if (!editing) root.querySelector('.list').scrollTop = mailScroll
+  root.querySelector('.settingsButton').focus({ preventScroll: true })
+}
+function mark(n, key) {
+  n.classList.add('mark')
+  n.setAttribute('aria-label', n.dataset.tip + ' · ' + t(prefs[key] ? 'visible' : 'hidden'))
+  n.classList.toggle('current', n.getAttribute('aria-pressed') === 'true' && key !== 'done')
+  const badge = el('i', n, 'corner')
+  badge.setAttribute('aria-hidden', 'true')
+  if (prefs[key]) badge.append(glyph('check'))
+  n.setAttribute('aria-pressed', prefs[key])
+  n.onclick = () => save({ ...prefs, [key]: !prefs[key] })
+}
+function resetControls(f) {
+    if (prefs.groupOrder?.length)
+      btn(f, t('Restoreoriginaldepartmentord'),
+        () => save({ ...prefs, groupOrder: [] }), 'flat')
+    const reset = card(f, t('Reset'))
+    el(
+      'p',
+      reset,
+      '',
+      t('OnlyCaptainRoomchoicesandrea')
+    )
+    const actions = el('div', reset, 'actions')
+    if (confirming) {
+      btn(actions, t('Cancel'), () => {
+        confirming = false
+        render()
+      })
+      btn(actions, t('Confirmreset'), resetRoom, 'alert')
+    } else
+      btn(actions, t('ResetCaptainRoom'), () => {
+        confirming = true
+        render()
+      })
 }
 function setup() {
   pendingForm = false
@@ -1121,105 +1171,24 @@ function setup() {
   f.onsubmit = (e) => e.preventDefault()
   const names = [
     settings,
-    t('選大副', 'Choose first mates'),
+    t('Choosefirstmates'),
     departmentsTitle,
-    t('進入船長室', 'Enter CaptainRoom')
+    t('EnterCaptainRoom')
   ]
   const top = el('div', f, 'top')
-  if (step) el('h2', top, '', step + ' / 3 · ' + names[step])
-  else {
-    top.classList.add('breadcrumb')
-    const back = () => {
-      draft = null
-      confirming = false
-      render()
-      root.querySelector('.settingsButton')?.focus()
-    }
-    const arrow = btn(top, '', back, 'flat back')
-    arrow.dataset.tip = t('返回', 'Back')
-    arrow.setAttribute('aria-label', arrow.dataset.tip)
-    arrow.append(glyph('chevron-left'))
-    btn(top, t('船長室', 'CaptainRoom'), back, 'flat')
-    el('span', top, '', '/').setAttribute('aria-hidden', 'true')
-    el('h2', top, '', settings)
-  }
-  if (!step) {
-    const a = card(f, t('固定在最上面的 Bot', 'Pinned bots')),
-      pins = el('div', a, 'pins')
-    for (const id of prefs.pins) {
-      const b = bots.find((b) => b.id === id)
-      const chip = el('div', pins, 'chip')
-      avatar(chip, b)
-      label(chip, b?.name || t('找不到 Bot', 'Missing bot'))
-      const remove = btn(chip, '', () => toggleBot(id), 'flat')
-      remove.append(glyph('x'))
-      remove.dataset.tip =
-        b && available(prefs.pins).length === 1 ? lastReason : t('移除 ', 'Remove ') + (b?.name || 'Bot')
-      remove.setAttribute('aria-label', remove.dataset.tip)
-    }
-    addButton(pins)
-    const display = card(f, t('工作檢視', 'Work views'))
-    for (const [key, name] of [
-      ['everyone', modes[1]],
-      ['projects', modes[2]]
-    ])
-      choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
-    el('hr', display)
-    el('h4', display, '', t('顯示的部門', 'Visible departments'))
-    el('small', display, 'hint', t('只影響部門群組', 'Only affects Departments'))
-    if (prefs.groupOrder?.length)
-      btn(display, t('恢復部門原本順序', 'Restore original department order'),
-        () => save({ ...prefs, groupOrder: [] }), 'flat')
-    departmentChoices(el('div', display), prefs, (next) => save(next))
-    const inbox = card(f, t('信箱', 'Inbox'))
-    const recent = choice(inbox, t('信箱顯示『剛完成』', 'Show “Recent” in the inbox'), prefs.done, (done) =>
-      save({ ...prefs, done })
-    )
-    const hint = el(
-      'small',
-      inbox,
-      'hint',
-      t('列出 24 小時內做完的工作', 'Lists work completed in the last 24 hours')
-    )
-    hint.id = 'recentHint'
-    recent.querySelector('input').setAttribute('aria-describedby', hint.id)
-    el('hr', f)
-    const reset = card(f, t('重新設定', 'Reset'))
-    el(
-      'p',
-      reset,
-      '',
-      t(
-        '只清除船長室的選擇與已看過的記號，不影響 Orca 的 Bot、群組和項目。',
-        'Only CaptainRoom choices and read marks are cleared. Orca bots, groups and items stay unchanged.'
-      )
-    )
-    const actions = el('div', reset, 'actions')
-    if (confirming) {
-      btn(actions, t('取消', 'Cancel'), () => {
-        confirming = false
-        render()
-      })
-      btn(actions, t('確認重新設定', 'Confirm reset'), resetRoom, 'alert')
-    } else
-      btn(actions, t('重新設定船長室', 'Reset CaptainRoom'), () => {
-        confirming = true
-        render()
-      })
-    return
-  }
+  el('h2', top, '', step + ' / 3 · ' + names[step])
   const a = card(
     f,
     [
       null,
-      t('依勾選順序固定，至少選一位', 'Pin in selection order. Choose at least one.'),
+      t('PininselectionorderChooseatl'),
       null,
-      t('顯示模式', 'Display modes')
+      t('Displaymodes')
     ][step]
   )
   if (step === 1) {
     const list = el('div', a, 'mates')
-    if (!bots.length) el('p', list, '', t('請先在 Orca 建立 Bot', 'Create a bot in Orca'))
+    if (!bots.length) el('p', list, '', t('CreateabotinOrca'))
     for (const b of bots)
       choice(
         list,
@@ -1242,13 +1211,13 @@ function setup() {
   }
   const actions = el('div', f, 'actions')
   if (step > 1)
-    btn(actions, t('上一步', 'Back'), () => {
+    btn(actions, t('Back'), () => {
       step--
       render()
     })
   const next = btn(
     actions,
-    step === 3 ? names[3] : t('下一步', 'Next'),
+    step === 3 ? names[3] : t('Next'),
     () => {
       if (!available(draft.pins).length) {
         step = 1
@@ -1269,31 +1238,31 @@ function relative(ms) {
     min = Math.floor(age / 60000),
     h = Math.floor(min / 60),
     d = Math.floor(h / 24)
-  if (!min) return t('剛剛', 'now')
-  if (!h) return t(min + ' 分鐘前', min + 'm')
-  if (!d) return t(h + ' 小時前', h + 'h')
-  if (age <= 604800000) return d === 1 ? t('昨天', '1d') : t(d + ' 天前', d + 'd')
-  const date = new Date(ms)
-  return date.getMonth() + 1 + '/' + date.getDate()
+  if (!min) return t('now')
+  if (!h) return elapsed(locale, min, 'minute')
+  if (!d) return elapsed(locale, h, 'hour')
+  if (age <= 604800000) return d === 1 ? t('d') : elapsed(locale, d, 'day')
+  return new Date(ms).toLocaleDateString(locale, {month:'numeric',day:'numeric'})
 }
 function updateTimes() {
+  const currentMail = filter === 'done' ? recentRows() : snap.mail
   const list = root.querySelector('.list')
   if (list?.moveBefore) {
     const rows = new Map([...list.querySelectorAll('time')].map((n) => [n.dataset.key, n.parentNode]))
     let cursor = list.firstElementChild
-    for (const m of snap.mail) {
+    for (const m of currentMail) {
       const row = rows.get(m.key)
       if (!row) continue
       if (row !== cursor) list.moveBefore(row, cursor)
       cursor = row.nextElementSibling
     }
   }
-  const byKey = new Map(snap.mail.map((m) => [m.key, m.updatedAt]))
+  const byKey = new Map(currentMail.map((m) => [m.key, m.updatedAt]))
   for (const n of root.querySelectorAll('time')) {
     const ms = byKey.get(n.dataset.key),
       row = n.parentNode
     n.textContent = relative(ms)
-    n.dataset.tip = ms ? new Date(ms).toLocaleString() : t('時間不明', 'Time unknown')
+    n.dataset.tip = ms ? new Date(ms).toLocaleString(locale) : t('Timeunknown')
     row.dataset.tip = row.dataset.title + ' · ' + n.dataset.tip
     row.setAttribute('aria-label', row.dataset.tip)
   }
@@ -1311,40 +1280,61 @@ function render() {
     'aside',
     root,
     'alert',
-    problem || (snap?.notice ? t(snap.notice, 'Some data is unavailable or out of date') : '')
+    problem || noticeText(snap?.notice)
   ).setAttribute('role', 'status')
   if (!snap) {
-    if (!problem) el('p', root, '', t('讀取中…', 'Loading…'))
+    if (!problem) el('p', root, '', t('Loading'))
     return
   }
   if (draft) setup()
   else {
     const h = el('header', root)
-    el('small', h, '', t('固定在最上面', 'Pinned bots'))
+    const top = el('div', h, 'top')
+    if (!editing) el('small', top, '', t('Pinnedbots'))
+    else {
+      top.classList.add('breadcrumb')
+      const back = showSettings
+    const arrow = btn(top, '', back, 'flat back')
+    arrow.dataset.tip = t('BackAlt')
+    arrow.setAttribute('aria-label', arrow.dataset.tip)
+    arrow.append(glyph('chevron-left'))
+    btn(top, t('CaptainRoom'), back, 'flat')
+    el('span', top, '', '/').setAttribute('aria-hidden', 'true')
+    el('h2', top, '', settings)
+  }
     const pins = el('div', h, 'pins')
     if (snap.botsReady && !available(prefs.pins).length) {
-      btn(pins, t('找不到大副，重新選擇', 'First mate missing. Choose again'), () => {
-        draft = structuredClone(prefs)
-        step = 0
-        render()
+      btn(pins, t('FirstmatemissingChooseagain'), () => {
+        showSettings()
       })
     }
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
-      if (b) sortable(person(pins, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
+      if (!b && !editing) continue
+      const chip = el('div', pins, 'chip')
+      if (b) sortable(person(chip, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
+      else label(chip, t('Missingbot'))
+      if (editing) {
+      const remove = btn(chip, '', () => toggleBot(id), 'flat')
+      el('i', remove, 'corner').append(glyph('x'))
+      remove.dataset.tip =
+        b && available(prefs.pins).length === 1 ? lastReason : t('Remove') + (b?.name || 'Bot')
+      remove.setAttribute('aria-label', remove.dataset.tip)
+      }
     }
     addButton(pins)
     if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
-      el('small', pins, '', t('部分大副找不到', 'Some first mates are unavailable'))
+      el('small', pins, '', t('Somefirstmatesareunavailable'))
     const s = btn(pins, '', showSettings, 'iconButton settingsButton')
+    s.classList.toggle('selected', editing)
     s.append(glyph('settings'))
     s.dataset.tip = settings
     s.setAttribute('aria-label', settings)
     s.style.marginLeft = 'auto'
     const nav = el('nav', root)
     modes.forEach((name, i) => {
-      if ([true, prefs.everyone, prefs.projects][i])
-        btn(
+      {
+        const tab = btn(
           nav,
           name,
           () => {
@@ -1355,6 +1345,9 @@ function render() {
           '',
           mode === i
         )
+        if (!editing && ![true, prefs.everyone, prefs.projects][i]) tab.style.visibility = 'hidden'
+        if (editing && i) mark(tab, i === 1 ? 'everyone' : 'projects')
+      }
     })
     tree(el('section', root))
     splitter()
@@ -1368,14 +1361,14 @@ function backgroundRender() {
   if (!draft || !root.querySelector('form')) return render()
   pendingForm = true
   root.querySelector('aside').textContent =
-    problem || (snap?.notice ? t(snap.notice, 'Some data is unavailable or out of date') : '')
+    problem || noticeText(snap?.notice)
   const form = root.querySelector('form')
   if (
     step === 1 &&
     !form.querySelector('.reload') &&
     form.querySelectorAll('.mates input').length !== bots.length
   )
-    btn(form, t('更新名單', 'Update list'), render, 'reload')
+    btn(form, t('Updatelist'), render, 'reload')
 }
 // No raw errors cross the bridge. Logging failures must not trigger another report.
 const reported = new Map()
@@ -1417,6 +1410,7 @@ function logReadFailure(source, error) {
   sendFault(source, code)
 }
 async function refresh() {
+  if (locale !== hostLanguage()) return location.reload()
   if (hidden || timer != null) return
   if (busy) {
     again = true
@@ -1447,7 +1441,7 @@ async function refresh() {
       } else draft = defaults()
     }
     const previous = snap
-    const reply = await orca.plugin.request('captain.snapshot')
+    const reply = await orca.plugin.request('captain.snapshot', { locale })
     recovered('refresh')
     if (reply.loading) {
       problem = ''
@@ -1456,6 +1450,10 @@ async function refresh() {
       return
     }
     snap = reply
+    for (const group of snap.groups) group.name ||= missing('unnamed')
+    for (const row of [...snap.mail, ...(snap.recent ?? [])]) {
+      row.text ||= missing(row.key.startsWith('agent:') ? 'untitled' : 'noContent')
+    }
     checkDetail?.()
     const key = JSON.stringify(
       [
@@ -1465,6 +1463,7 @@ async function refresh() {
         snap.unassigned,
         snap.projects,
         [...snap.mail].sort((a, b) => a.key.localeCompare(b.key)),
+        snap.recent,
         snap.countStatus,
         snap.notice,
         snap.botsReady
@@ -1505,7 +1504,7 @@ async function refresh() {
     void photos()
   } catch (error) {
     logReadFailure('refresh', error)
-    problem = t('讀取失敗，稍後重試', 'Read failed, retrying')
+    problem = t('Readfailedretrying')
     backgroundRender()
     if (!hidden)
       timer = setTimeout(
@@ -1525,9 +1524,11 @@ async function refresh() {
 }
 orca.plugin.on('captain.changed', refresh)
 async function heartbeat() {
+  if (locale !== hostLanguage()) return location.reload()
   if (hidden) return
   if (snap && !draft) {
     updateTimes()
+    if (renderedRecent !== recentRows().reduce((sum, m) => sum + (m.workerCount || 1), 0)) render()
     const byId = new Map(snap.mail.map((m) => [m.key, m]))
     if (
       [...root.querySelectorAll('time')].some((n) => {
@@ -1550,7 +1551,7 @@ async function heartbeat() {
     }
   } catch (error) {
     logReadFailure('captain.heartbeat', error)
-    warn(t('連線中斷，資料可能已過期', 'Disconnected, data may be stale'))
+    warn(t('Disconnecteddatamaybestale'))
   }
 }
 function pause() {

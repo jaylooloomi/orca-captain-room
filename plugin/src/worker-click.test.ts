@@ -46,7 +46,7 @@ function fakeHost(opts: HostOpts = {}) {
   const click = (target: unknown) => {
     const fn = handlers.get('captain.open')
     if (!fn) throw new Error('no captain.open handler')
-    return fn(target) as Promise<{ ok: boolean | null; message: string; fallback?: string }>
+    return fn(target) as Promise<{ ok: boolean | null; message: string; code?: string; fallback?: string }>
   }
   return { handlers, orca: orca as unknown as OrcaWorkerApi, calls, click }
 }
@@ -82,12 +82,12 @@ test('去回覆只開啟對應項目，失敗或無編號改開對話', async ()
         assert.deepEqual(links, number === 12 ? ['orca://bot/demo?botItem=12'] : [])
         if (number === 12 && success === 'timeout') {
           assert.equal(result.ok, null)
-          assert.equal(result.message, '已送出，若沒有打開請再按一次')
-          assert.equal(result.fallback, 'Sent. If the page did not open, please try again.')
+          assert.equal(result.message, 'SentRetryifneeded')
+          assert.equal(result.fallback, undefined)
         }
         if (number === 12 && success) {
           assert.equal(calls.some(c => c.startsWith('plugin ') || c.includes('chats open')), false)
-        } else assert.match(result.message, /改用對話/)
+        } else assert.ok(result.fallback)
       } finally { dispose() }
     }
   }
@@ -127,7 +127,7 @@ test('a worker whose terminal is in its workspace is focused by that terminal', 
   const dispose = activate(h.orca, io, 0)
   const res = await h.click(worker)
   assert.equal(res.ok, true)
-  assert.equal(res.message, '已切到這個 worker 的終端機')
+  assert.equal(res.message, 'terminalOpened')
   assert.deepEqual(h.calls.find((c) => c.method === 'agents.list')?.params, { workspaceId: 'wt-1' })
   assert.deepEqual(h.calls.find((c) => c.method === 'terminal.focus')?.params, { terminalId: 't-9' })
   assert.equal(
@@ -143,9 +143,9 @@ test('a worker with no terminal in its workspace opens the workspace, and the me
   const dispose = activate(h.orca, io, 0)
   const res = await h.click(worker)
   assert.equal(res.ok, true)
-  assert.ok(res.message.includes('只打開了工作區'), res.message)
-  assert.ok(res.message.includes('找不到這個 worker 的終端機'), res.message)
-  assert.ok(res.message.includes('不是這個 worker 的對話'), res.message)
+  assert.ok(res.code === 'workspace', res.message)
+  assert.ok(res.message === 'noTerminal', res.message)
+  assert.ok(res.ok, res.message)
   assert.deepEqual(h.calls.find((c) => c.method === 'workspace.open')?.params, { workspaceId: 'wt-1' })
   assert.equal(methods(h.calls).includes('terminal.focus'), false)
   dispose()
@@ -156,8 +156,8 @@ test('a failing agents list opens the workspace and says why', async () => {
   const dispose = activate(h.orca, io, 0)
   const res = await h.click(worker)
   assert.equal(res.ok, true)
-  assert.ok(res.message.includes('查詢終端機失敗'), res.message)
-  assert.ok(res.message.includes('只打開了工作區'), res.message)
+  assert.ok(res.message.includes('queryTerminal'), res.message)
+  assert.ok(res.code === 'workspace', res.message)
   assert.deepEqual(h.calls.find((c) => c.method === 'workspace.open')?.params, { workspaceId: 'wt-1' })
   dispose()
 })
@@ -170,8 +170,8 @@ test('a terminal focus that reports focused: false opens the workspace and says 
   const dispose = activate(h.orca, io, 0)
   const res = await h.click(worker)
   assert.equal(res.ok, true)
-  assert.ok(res.message.includes('Orca 沒有把焦點切到這個終端機'), res.message)
-  assert.ok(res.message.includes('只打開了工作區'), res.message)
+  assert.ok(res.message.includes('focusDenied'), res.message)
+  assert.ok(res.code === 'workspace', res.message)
   assert.deepEqual(h.calls.find((c) => c.method === 'workspace.open')?.params, { workspaceId: 'wt-1' })
   dispose()
 })
@@ -181,7 +181,7 @@ test('a worker without a session id opens its workspace without looking for a te
   const dispose = activate(h.orca, io, 0)
   const res = await h.click({ ...worker, sessionId: null })
   assert.equal(res.ok, true)
-  assert.ok(res.message.includes('沒有對話 id'), res.message)
+  assert.ok(res.message === 'noSession', res.message)
   assert.equal(methods(h.calls).includes('agents.list'), false)
   dispose()
 })

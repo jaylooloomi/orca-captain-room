@@ -55,9 +55,9 @@ export async function runOrca(
           const parsed = parseEnvelope(String(stdout ?? ''))
           if (parsed.ok) return resolve(parsed)
           const code = (error as { code?: string } | null)?.code
-          if (code === 'ENOENT') return resolve({ ok: false, code: 'orca_not_found', message: '找不到 orca 指令' })
+          if (code === 'ENOENT') return resolve({ ok: false, code: 'orca_not_found', message: 'cliMissing' })
           if ((error as { killed?: boolean } | null)?.killed) {
-            return resolve({ ok: false, code: 'timeout', message: 'orca 指令逾時' })
+            return resolve({ ok: false, code: 'timeout', message: 'cliTimeout' })
           }
           resolve(parsed)
         }
@@ -111,7 +111,7 @@ async function openReadOnly(dbPath: string): Promise<{ db: SqliteDatabase; drive
 export function orchestrationDbPath(): { ok: true; path: string } | { ok: false; reason: string } {
   const appData = process.env.APPDATA
   if (process.platform !== 'win32' || !appData) {
-    return { ok: false, reason: '目前只支援 Windows 上的群組讀取' }
+    return { ok: false, reason: 'windowsOnly' }
   }
   return { ok: true, path: join(appData, 'orca', 'orchestration.db') }
 }
@@ -122,7 +122,7 @@ export function orchestrationDbPath(): { ok: true; path: string } | { ok: false;
  * so the panel can show it and fall back to the last good list.
  */
 export async function readGroupRowsFrom(dbPath: string): Promise<GroupRead> {
-  if (!existsSync(dbPath)) return { ok: false, reason: '找不到 Orca 的群組資料' }
+  if (!existsSync(dbPath)) return { ok: false, reason: 'groupsNotFound' }
   let opened: { db: SqliteDatabase; driver: 'bun:sqlite' | 'node:sqlite' } | null = null
   try {
     opened = await openReadOnly(dbPath)
@@ -147,7 +147,7 @@ export async function readGroupRowsFrom(dbPath: string): Promise<GroupRead> {
     return { ok: true, rows, dispatches, driver: opened.driver }
   } catch (error) {
     const code = errorCode(error)
-    return { ok: false, reason: `群組資料暫時讀不到（${code}）；Orca 可能正在使用，或此執行環境沒有 SQLite` }
+    return { ok: false, reason: 'groupsBusy:' + code }
   } finally {
     opened?.db.close()
   }
@@ -200,7 +200,7 @@ export function scanBotFolders(root: string = botsRoot()): FolderScan {
   try {
     entries = readdirSync(root, { withFileTypes: true })
   } catch (error) {
-    return { ok: false, reason: `讀不到 Bot 資料夾（${errorCode(error)}）` }
+    return { ok: false, reason: 'botFolder:' + errorCode(error) }
   }
   const folders: BotFolder[] = []
   const unreadable: string[] = []
@@ -281,7 +281,7 @@ export async function sendItemLink(
 
 export type QuestionRow = {
   number?: number
-  status: 'needs_you' | 'working' | 'in_progress'
+  status: 'needs_you' | 'working' | 'in_progress' | 'done'
   uid: string
   owner: string
   chat: string
@@ -303,18 +303,25 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
     const { db } = await openReadOnly(path)
     try {
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
-      const rows = db
-        .prepare(
-          `SELECT uid, number, owner_bot_id AS owner, chat_id AS chat, title,
-        updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
-        )
-        .all()
+      const cutoff = Date.now() - 86400000
+      const select = `SELECT uid, number, owner_bot_id AS owner, chat_id AS chat, title,
+        updated_at AS updatedAt, status FROM items`
+      // Closed items only provide labels for dispatched agents. No standalone completions.
+      let rows: unknown[]
+      try {
+        rows = db.prepare(`${select} WHERE (closed_at IS NULL AND status <> 'done')
+          OR (status = 'done' AND COALESCE(closed_at, updated_at) > ? AND EXISTS (
+            SELECT 1 FROM item_links WHERE item_uid = items.uid AND kind = 'dispatch'
+          ))`).all(cutoff)
+      } catch {
+        rows = db.prepare(`${select} WHERE closed_at IS NULL AND status <> 'done'`).all()
+      }
       const refs = new Map<string, string[]>()
       try {
         for (const { id, record } of db.prepare(
           `SELECT item_uid AS id, ref AS record FROM item_links
-           JOIN items ON uid = item_uid WHERE closed_at IS NULL AND kind = 'dispatch'`
-        ).all()) {
+           JOIN items ON uid = item_uid WHERE (closed_at IS NULL OR (items.status = 'done' AND closed_at > ?)) AND kind = 'dispatch'`
+        ).all(cutoff)) {
           if (typeof id !== 'string' || typeof record !== 'string' || !record) continue
           if (!refs.has(id)) refs.set(id, [])
           refs.get(id)!.push(record)
@@ -325,9 +332,9 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
       const result: QuestionRow[] = []
       for (const raw of rows) {
         const { uid, number, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
-        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you'].includes(status))
+        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you', 'done'].includes(status))
           return null
-        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress') continue
+        if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress' && status !== 'done') continue
         if (
           typeof uid !== 'string' ||
           !uid ||
@@ -341,7 +348,7 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
         )
           return null
         const dispatchIds = refs.get(uid)
-        result.push({ status, uid, ...(typeof number === 'number' ? { number } : {}), owner, chat, title: title.trim() || '（無內容）', updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
+        result.push({ status, uid, ...(typeof number === 'number' ? { number } : {}), owner, chat, title: title.trim(), updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
       }
       return result
     } finally {

@@ -313,14 +313,33 @@
         min-height: 34px;
         margin-bottom: 10px;
       }
-      .top.breadcrumb {
-        margin: -10px -10px 14px;
-        height: 37px;
-        padding: 0 8px 6px;
-        gap: 4px;
-        border-bottom: 1px solid var(--orca-border, var(--line));
-        color: var(--secondary);
+      header .top {height:28px;min-height:28px;margin:0;gap:3px}
+      .chip, .mark, article {position:relative}
+      .chip {max-width:100%}
+      .pins .chip button.flat, .mark .corner {
+        position:absolute; right:-3px; top:-4px; z-index:1;
       }
+      .pins .chip button.flat {
+        display:grid; place-items:center; padding:0; width:24px; height:24px;
+        min-height:24px; border:0; background:transparent;
+      }
+      .corner {
+        display:grid; place-items:center; width:17px; height:17px; border-radius:50%;
+        color:white; background:color-mix(in srgb, var(--secondary) 72%, #383838);
+        pointer-events:none;
+      }
+      .corner svg {width:11px; height:11px; stroke-width:2.6}
+      .mark {overflow:visible}
+      .mark::after {
+        content:''; position:absolute; width:24px; height:24px; top:-5px; right:-4px;
+      }
+      .mark[aria-pressed=false] .corner {background:color-mix(in srgb,var(--secondary) 48%,var(--bg))}
+      .mark[aria-pressed=false], .dim {opacity:.58}
+      .settingsButton.selected {background:var(--hover)}
+      .grouped article > .choice {position:absolute;right:10px;top:8px;padding:0;min-height:28px}
+      .grouped .heading {padding-right:44px;height:28px}
+      header .breadcrumb {color:var(--secondary)}
+      .list article {overflow-wrap:anywhere}
       .breadcrumb button { padding: 0 2px; min-height: 28px; }
       .breadcrumb .back { width: 28px; justify-content: center; }
       .breadcrumb h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--fg); }
@@ -396,16 +415,6 @@
       .mates {
         max-height: calc(100vh - 220px);
         overflow: auto;
-      }
-      .chip {
-        max-width: 100%;
-        padding: 3px 5px;
-        border: 1px solid var(--line);
-        border-radius: 7px;
-      }
-      .chip button {
-        flex: none;
-        font-size: 16px;
       }
       .pins .iconButton {
         width: 28px;
@@ -540,8 +549,10 @@
         background: color-mix(in srgb, var(--fg) var(--tab-hover), var(--bg));
         color: var(--fg);
       }
-      button[aria-pressed='true'],
-      button:enabled[aria-pressed='true']:hover {
+      button[aria-pressed='true']:not(.mark),
+      button.mark.current,
+      button:enabled.mark.current:hover,
+      button:enabled[aria-pressed='true']:not(.mark):hover {
         background: color-mix(in srgb, var(--fg) 15%, var(--bg));
         color: var(--fg);
       }
@@ -737,12 +748,22 @@
           opacity: 1;
         }
       }
+      .actions, .top {flex-wrap:wrap}
+      header .top {flex-wrap:nowrap}
+      .actions button span, .list article button span, form button span, nav button span {
+        white-space:normal; overflow-wrap:anywhere;
+      }
+      main > nav button:not(:first-child), footer nav button:last-child {padding-right:17px}
+      nav button {min-height:28px}
+      footer nav button.flat:last-child {padding-right:17px}
+      header .pins button[aria-pressed] {padding-right:19px}
     </style>
   </head>
   <body>
     <main></main>
     <script src="icons.js"></script>
     <script src="glyphs.js"></script>
+    <script src="messages.js"></script>
     <script src="dashboard.js"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { statusLabel, startupLanguage } from './status-label'
 // The refresh logic, with every side effect injected so it can be tested without Orca.
 // The worker wires the real CLI, storage and timers into `createRefresher`. Agent state comes from
 // `orca agent list` only; the host API is used only when a worker is clicked (see worker.ts).
@@ -10,6 +11,7 @@ import {
   parseItems,
   projectMap,
   parseWorktreeBots,
+  botHomes,
   type BotInfo,
   type Envelope,
   type GroupRecord
@@ -41,11 +43,11 @@ export const DUE_TOLERANCE_MS = 30_000
 export const STATUS_RETRY_MAX_MS = 5 * MINUTE
 export const GROUP_CACHE_KEY = 'groups.cache'
 
-export const NOTICE_STRUCTURE_STALE = 'Bot 或工作區資料讀取失敗，顯示上次成功的內容'
-export const NOTICE_AGENTS_STALE = 'worker 清單讀取失敗，顯示上次成功的內容'
-export const NOTICE_AGENTS_UNKNOWN = 'worker 清單尚未讀到，「等你」數字不是實際值'
-export const NOTICE_ITEMS_STALE = '部分 Bot 的信箱項目讀取失敗，顯示上次成功的內容'
-export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數字不是實際值'
+export const NOTICE_STRUCTURE_STALE = 'structureStale'
+export const NOTICE_AGENTS_STALE = 'agentsStale'
+export const NOTICE_AGENTS_UNKNOWN = 'agentsUnknown'
+export const NOTICE_ITEMS_STALE = 'itemsStale'
+export const NOTICE_ITEMS_UNKNOWN = 'itemsUnknown'
 
 export interface RefreshDeps {
   locale?: string
@@ -98,6 +100,7 @@ export function createRefresher(deps: RefreshDeps) {
   const expired = (m: MailItem) =>
     m.status === 'failed' && m.settledAt !== undefined && deps.now() - m.settledAt > 7 * 86400000
   let projects = projectMap(null)
+  let homes = new Set<string>()
   let botByWorktree = new Map<string, string>()
   // A worktree may keep reporting its original bot name after a rename.
   let treeOwners = new Map<string, { raw: string; id: string }>()
@@ -234,7 +237,7 @@ export function createRefresher(deps: RefreshDeps) {
       }
     } else {
       groupsRead = null
-      groupFailure = rows.ok ? '群組紀錄格式不符' : rows.reason
+      groupFailure = rows.ok ? 'groupsFormat' : rows.reason
       groupsKey = `fail:${groupFailure}`
       groupsFails = Math.min(groupsFails + 1, 10)
       groupsRetryAt = now + retryDelay(groupsFails)
@@ -316,6 +319,7 @@ export function createRefresher(deps: RefreshDeps) {
       if (wt.ok) {
         const previous = treeOwners
         treeOwners = new Map()
+        homes = botHomes(wt.result)
         botByWorktree = parseWorktreeBots(wt.result)
         const byName = new Map(bots.map((b) => [b.name, b.id]))
         const byId = new Map(bots.map((b) => [b.id, b.name]))
@@ -396,10 +400,10 @@ export function createRefresher(deps: RefreshDeps) {
 
   function notices(): string[] {
     const out: string[] = []
-    if (incomplete.size) out.push('部分 Bot 超過 100 筆，只顯示第一頁，信箱與數量不完整')
+    if (incomplete.size) out.push('page100')
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
-    if (questionStale()) out.push('待答與進行中項目讀取失敗，顯示命令列資料（可能已過期）')
+    if (questionStale()) out.push('questionsStale')
     if (stale.items || renameFailures) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
@@ -407,10 +411,7 @@ export function createRefresher(deps: RefreshDeps) {
 
   /** The status bar's text: a number only when it can be trusted; unknown or old data is said so. */
   function statusText(snap: Snapshot): string {
-    if (snap.countStatus === 'unknown')
-      return (deps.locale ?? 'zh').startsWith('zh') ? '等你 ?（資料不完整）' : 'Needs you ? (incomplete data)'
-    if (snap.countStatus === 'stale') return `等你 ${snap.waiting}（資料舊）`
-    return `等你 ${snap.waiting}`
+    return statusLabel(deps.locale ?? startupLanguage(null), snap.countStatus, snap.waiting)
   }
 
   function matchesWait(a: WorkerRow, chat: string, expected?: string) {
@@ -457,6 +458,7 @@ export function createRefresher(deps: RefreshDeps) {
         a.worktreeId
           ? {
               ...a,
+              inBotHome: homes.has(a.worktreeId),
               botName: botByWorktree.get(a.worktreeId) ?? null,
               project: projects.get(a.worktreeId)?.name ?? '',
               projectId: projects.get(a.worktreeId)?.id ?? ''
@@ -466,15 +468,19 @@ export function createRefresher(deps: RefreshDeps) {
       items: bots.flatMap(({ id, name }) => {
         const cached = itemsByBot.get(id) ?? []
         const live = (questions ?? []).filter((q) => q.owner === id && (q.status !== 'needs_you' || !dismissed.has(q.uid)))
-        const pending: MailItem[] = live.flatMap((q) =>
-          parseItems({ items: [{ ...q, chat: { id: q.chat } }] }, name).map((m) => ({
-            ...m,
-            dispatchIds: [...new Set([
-              ...(q.dispatchIds ?? []),
-              ...(cached.find((c) => c.itemId === q.uid)?.dispatchIds ?? [])
-            ])]
-          }))
-        )
+        const pending: MailItem[] = live.flatMap((q): MailItem[] => {
+          const dispatchIds = [...new Set([
+            ...(q.dispatchIds ?? []),
+            ...cached.filter(c => c.itemId === q.uid).flatMap(c => c.dispatchIds ?? [])
+          ])]
+          if (q.status === 'done') return [{
+            key: q.uid, itemId: q.uid, botName: name, text: q.title, sessionId: q.chat,
+            status: 'done', updatedAt: q.updatedAt, doneAt: q.updatedAt,
+            dispatchIds, open: { kind: 'bot', botName: name, chatId: q.chat }
+          }]
+          return parseItems({ items: [{ ...q, chat: { id: q.chat } }] }, name)
+            .map(m => ({ ...m, dispatchIds }))
+        })
         return pending.concat(
           cached
             .filter(
@@ -597,6 +603,12 @@ export function createRefresher(deps: RefreshDeps) {
   return {
     runCli,
     onAgentEvent,
+    language(locale: string) {
+      if (locale !== deps.locale) {
+        deps.locale = locale
+        void syncStatus()
+      }
+    },
     heartbeat,
     touchPanel,
     isOpen: () => isOpen(deps.now()),
