@@ -3,6 +3,7 @@
 <p align="center">
   <b>One person. One company.</b><br>
   Let the crew work. You only make the decisions.<br>
+  An Orca plugin that puts your bots, their work, and the replies they are waiting on in one right-side panel.<br>
   <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=en">Product page</a>
 </p>
 
