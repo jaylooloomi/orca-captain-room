@@ -138,7 +138,7 @@ export function createRefresher(deps: RefreshDeps) {
   /** When the last agent-list read started (recorded just before the command); two reads start at least EVENT_MIN_GAP_MS apart. */
   let agentStartedAt = NEVER
   let agentEventPending = false
-  const answeredChats = new Map<string, { owner?: string; at: number; removedAt?: number }>()
+  const answeredChats = new Map<string, { owner?: string; at: number }>()
   let answerPending = false
   let answerTimer: unknown = null
   let openRequested = false
@@ -426,8 +426,7 @@ export function createRefresher(deps: RefreshDeps) {
 
   function clearCachedWait(chat: string | null | undefined, owner: string | undefined) {
     if (!chat) return
-    const removedAt = agents.find(a => matchesWait(a, chat, owner))?.updatedAt
-    answeredChats.set(chat, { owner, at: deps.now(), removedAt })
+    answeredChats.set(chat, { owner, at: deps.now() })
     answerPending = true
     agents = agents.filter(keepAgent)
     if (answerTimer !== null) return

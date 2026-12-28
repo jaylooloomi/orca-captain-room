@@ -2,7 +2,7 @@ const root = document.querySelector('main'),
   zh = navigator.language.startsWith('zh'),
   t = (a, b) => (zh ? a : b)
 document.documentElement.lang = zh ? 'zh-Hant' : 'en'
-const modes = [t('群組模式', 'Groups'), t('全員模式', 'Everyone'), t('專案模式', 'Projects')]
+const modes = [t('部門群組', 'Departments'), t('全員集合', 'Everyone'), t('專案總覽', 'Projects')]
 const labels = {
   all: t('全部', 'All'),
   'needs-you': t('等我回覆', 'Needs me'),
@@ -116,24 +116,39 @@ const agentNames = new Map(Object.entries({
 const aliases = new Map([['claude-agent-teams','claude'], ['opencode2','opencode'], ['dsb','dsh'], ['qoder-cn','qoder']])
 const agentVectors = new Set(['claude','codex','pi','droid','omp','kilo','aider','copilot','grok','opencode'])
 function agentBadge(parent, row) {
-  const ids = [...new Set((row.agents?.length ? row.agents : [row.agent]).map(a => (a || '').toLowerCase()))]
+  const count = row.workerCount || 1
+  const counts = new Map()
+  for (let i = 0; i < count; i++) {
+    const id = (row.agents?.[i] ?? (count === 1 ? row.agent : '') ?? '').toLowerCase()
+    counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  const groups = [...counts].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1))
   const badge = el('span', parent, 'agent')
-  const names = ids.map(id => agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('未知 Agent', 'Unknown agent')))
-  const count = row.workerCount
+  const names = groups.map(([id, n]) => {
+    const name = agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('未知 Agent', 'Unknown agent'))
+    return count > 1 ? name + ' ' + n : name
+  })
   const text = (count > 1 ? t(count + ' 位 worker：', count + ' workers: ') : '') + names.join(t('、', ', '))
   badge.dataset.tip = text
   badge.setAttribute('role', 'img')
   badge.setAttribute('aria-label', text)
-  for (const id of ids.slice(0, 3)) {
+  let remaining = count
+  for (const [id, n] of groups.slice(0, 3)) {
+    const pair = el('span', badge, 'pair')
+    remaining -= n
+    if (badge.childElementCount === 3) badge.dataset.rest = remaining + n
     const key = aliases.get(id) || id
     if (agentImages.has(key)) {
-      const image = el('img', badge)
+      const image = el('img', pair)
       image.alt = ''
       image.src = 'agents/' + key + '.png'
-    } else badge.append(glyph(agentVectors.has(key) ? key : 'bot'))
+    } else pair.append(glyph(agentVectors.has(key) ? key : 'bot'))
+    if (count > 1) el('span', pair, 'workerCount', 'x' + n)
   }
-  if (ids.length > 3) el('span', badge, '', '+' + (ids.length - 3))
-  if (count > 1) el('span', badge, 'workerCount', String(count))
+  if (groups.length >= 3) {
+    const more = el('span', badge, 'more')
+    more.dataset.remaining = remaining
+  }
   return text
 }
 
@@ -874,12 +889,28 @@ function inbox() {
     row.dataset.title = title
     el('time', row).dataset.key = m.key
   }
-  const badges = [...list.querySelectorAll('.agent')]
-  list.style.setProperty('--agents', Math.max(14, ...badges.map(n => n.offsetWidth)) + 'px')
+  sizeAgents(list)
   updateTimes()
   if (!list.childElementCount)
     el('p', list, '', snap.countStatus === 'unknown' ? t('資料不完整', 'Incomplete data') : empty)
 }
+function sizeAgents(list) {
+  const compact = innerWidth <= 360
+  const badges = [...list.querySelectorAll('.agent')]
+  for (const badge of badges) {
+    const more = badge.querySelector('.more')
+    if (!more) continue
+    more.previousElementSibling.style.display = compact ? 'none' : ''
+    const n = Number(compact ? badge.dataset.rest : more.dataset.remaining)
+    more.textContent = n ? '+' + n : ''
+    more.style.display = n ? '' : 'none'
+  }
+  list.style.setProperty('--agents', Math.max(14, ...badges.map(n => n.offsetWidth)) + 'px')
+}
+window.addEventListener('resize', () => {
+  const list = root.querySelector('.list')
+  if (list) sizeAgents(list)
+})
 let popup,
   confirming = false,
   saving = false,
@@ -1127,7 +1158,7 @@ function setup() {
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
     el('hr', display)
     el('h4', display, '', t('顯示的部門', 'Visible departments'))
-    el('small', display, 'hint', t('只影響群組模式', 'Only affects group mode'))
+    el('small', display, 'hint', t('只影響部門群組', 'Only affects Departments'))
     if (prefs.groupOrder?.length)
       btn(display, t('恢復部門原本順序', 'Restore original department order'),
         () => save({ ...prefs, groupOrder: [] }), 'flat')

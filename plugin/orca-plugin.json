@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "captain-room",
   "name": "船長室 CaptainRoom",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。",
   "engines": {
     "orca": ">=1.4.259"

@@ -225,7 +225,7 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
       ...(best.doneAt !== undefined ? { doneAt: best.doneAt } : {}),
       updatedAt: Math.max(base.updatedAt, ...workers.map((w) => w.updatedAt)),
       workerCount: workers.length,
-      ...(workers.length > 1 ? { agents: [...new Set(workers.map(w => w.agent || ''))] } : {}),
+      ...(workers.length > 1 ? { agents: workers.map(w => w.agent || '') } : {}),
       ...(first?.project ? { project: first.project } : {}),
       ...(agent ? { agent } : {})
     })

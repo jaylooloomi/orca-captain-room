@@ -328,7 +328,7 @@ test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略�
   assert.equal(row.updatedAt, 12348)
   assert.equal(row.status, 'needs-you')
   assert.equal(row.workerCount, 3)
-  assert.deepEqual(row.agents, ['Demo'])
+  assert.deepEqual(row.agents, ['Demo', 'Demo', 'Demo'])
   assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
 })
 

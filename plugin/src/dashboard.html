@@ -432,14 +432,15 @@
         width: max-content;
         flex: none;
         align-items: center;
-        gap: 2px;
+        gap: 7px;
         color: var(--fg);
         font-size: 12px;
       }
       .agent img, .agent svg[data-icon] { width: 14px; height: 14px; border-radius: 2px; }
       .row i svg[data-icon] { width: 14px; height: 14px; }
       .task .agent { margin-left: auto; }
-      .agent span + .workerCount { margin-left: 4px; font-weight: 600; }
+      .agent .pair { display: inline-flex; align-items: center; gap: 2px; }
+      .workerCount { font-weight: 600; }
       .picker {
         position: fixed;
         z-index: 5;
