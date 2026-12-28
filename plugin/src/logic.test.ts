@@ -198,6 +198,35 @@ test('the 等你 count includes blocked agents but not double-counts one that ha
   )
 })
 
+test('merged inbox counts and agent icons include only workers matching the task status', () => {
+  for (const state of ['done', 'working'] as const) {
+    const { mail } = buildSnapshot({
+      bots: [],
+      avatarKeys: new Map(),
+      groups: [],
+      cachedGroups: null,
+      dispatches: new Map([['first', 'a'], ['second', 'b']]),
+      agents: [
+        worker({ key: 'a', sessionId: 'a', agent: 'claude', state, ...(state === 'done' ? { completedAt: 90 } : {}) }),
+        worker({ key: 'b', sessionId: 'b', agent: 'codex', state: 'working' })
+      ],
+      items: [
+        item({ key: 'linked', status: 'in-progress', dispatchIds: ['first', 'second'] }),
+        ...Array.from({ length: 5 }, (_, i) => item({ key: 'solo-' + i, status: 'in-progress' }))
+      ],
+      notices: [],
+      now: 100
+    })
+    assert.equal(mail.length, 6)
+    assert.ok(mail.every(row => row.status === 'in-progress'))
+    const linked = mail.find(row => row.key === 'linked')!
+    const icons = linked.agents ?? [linked.agent]
+    assert.deepEqual(icons.slice().sort(), state === 'done' ? ['codex'] : ['claude', 'codex'])
+    assert.equal(linked.workerCount, icons.length)
+    assert.equal(mail.reduce((sum, row) => sum + (row.workerCount ?? 1), 0), state === 'done' ? 6 : 7)
+  }
+})
+
 test('workers sort blocked, waiting, then working; done workers are left out', () => {
   const rows = sortWorkers([
     worker({ key: 'a', state: 'done', title: 'a' }),

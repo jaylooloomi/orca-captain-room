@@ -33,7 +33,7 @@
 
 ### English
 
-Choose departments during setup or in Settings. This affects Groups only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
+Choose departments during setup or in Settings. This affects Departments only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
 
 ## 檔案
 
