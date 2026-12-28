@@ -31,27 +31,28 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-departments-dark.png">
-    <img src="docs/images/en-departments-light.png" width="440" alt="Departments view: bots grouped into department cards, each with its current task, and an Ungrouped card beside them.">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-everyone-dark.png">
-    <img src="docs/images/en-everyone-light.png" width="440" alt="Everyone view: all bots in one list, busy bots first, each with its project and current task.">
-  </picture>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-projects-dark.png">
-    <img src="docs/images/en-projects-light.png" width="440" alt="Projects view: bots grouped under their project names, with projects without active work listed below.">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-settings-dark.png">
-    <img src="docs/images/en-settings-light.png" width="440" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
-  </picture>
-</p>
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/en-departments-dark.png#gh-dark-mode-only" width="96%" alt="Departments view: bots grouped into department cards, each with its current task, and an Ungrouped card beside them.">
+        <img src="docs/images/en-departments-light.png#gh-light-mode-only" width="96%" alt="Departments view: bots grouped into department cards, each with its current task, and an Ungrouped card beside them.">
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/en-everyone-dark.png#gh-dark-mode-only" width="96%" alt="Everyone view: all bots in one list, busy bots first, each with its project and current task.">
+        <img src="docs/images/en-everyone-light.png#gh-light-mode-only" width="96%" alt="Everyone view: all bots in one list, busy bots first, each with its project and current task.">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/en-projects-dark.png#gh-dark-mode-only" width="96%" alt="Projects view: bots grouped under their project names, with projects without active work listed below.">
+        <img src="docs/images/en-projects-light.png#gh-light-mode-only" width="96%" alt="Projects view: bots grouped under their project names, with projects without active work listed below.">
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/en-settings-dark.png#gh-dark-mode-only" width="96%" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
+        <img src="docs/images/en-settings-light.png#gh-light-mode-only" width="96%" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
+    </td>
+  </tr>
+</table>
 
 ## Requirements
 
