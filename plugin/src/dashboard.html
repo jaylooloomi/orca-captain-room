@@ -8,15 +8,15 @@
         min-width: 0;
       }
       :root {
-        --bg: var(--orca-background, #fff);
-        --fg: var(--orca-foreground, #22252b);
+        --bg: var(--orca-card, var(--orca-background, #fff));
+        --fg: var(--orca-card-foreground, var(--orca-foreground, #22252b));
         --line: color-mix(in srgb, var(--fg) 16%, transparent);
         --hover: color-mix(in srgb, var(--fg) 8%, var(--bg));
         --red: #c12630;
       }
       .dark {
-        --bg: var(--orca-background, #191a20);
-        --fg: var(--orca-foreground, #eeeef2);
+        --bg: var(--orca-card, var(--orca-background, #191a20));
+        --fg: var(--orca-card-foreground, var(--orca-foreground, #eeeef2));
         --red: #ff8888;
       }
       body {
@@ -77,7 +77,7 @@
         background: var(--hover);
       }
 
-      button[aria-pressed='true'] {
+      button.primary {
         background: var(--fg);
         color: var(--bg);
       }
@@ -107,12 +107,12 @@
         height: 28px;
         width: 28px;
       }
+      header .pins button[aria-pressed] { padding: 4px 8px; }
+      header .pins img, header .pins .icon { width: 22px; height: 22px; }
       main > nav button {
         padding: 4px 8px;
       }
-      .pins button {
-        font-weight: 600;
-      }
+
       section {
         flex: 1.5;
         min-height: 0;
@@ -128,6 +128,11 @@
         column-count: 2;
         column-gap: 10px;
       }
+      .columns.grouped { column-count: auto; display: grid; grid-template-columns: minmax(0, 1fr); }
+      @media (min-width: 620px) {
+        .grouped:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      form h4,
       h3,
       .heading {
         font-size: 13px;
@@ -173,11 +178,7 @@
         font-size: 12px;
         padding: 8px;
       }
-      footer nav button[aria-pressed='true'] {
-        background: var(--fg);
-        color: var(--bg);
-        font-weight: bold;
-      }
+
       b {
         background: #d92132;
         color: white;
@@ -202,7 +203,7 @@
       .row {
         width: 100%;
         display: grid;
-        grid-template-columns: 15px 24px 1fr 16% 12% 74px;
+        grid-template-columns: 15px 24px 1fr 16% var(--agents, auto) 74px;
         text-align: left;
         border-radius: 0;
         border-bottom: 1px solid var(--line);
@@ -236,15 +237,13 @@
           column-count: 1;
         }
         .row {
-          grid-template-columns: 14px 23px 1fr 20% 74px;
+          grid-template-columns: 14px 23px 1fr 20% var(--agents, auto) 74px;
         }
-        .agent {
-          display: none;
-        }
+
       }
       @media (max-width: 459px) {
         .row {
-          grid-template-columns: 14px 23px 1fr 66px;
+          grid-template-columns: 14px 23px 1fr var(--agents, auto) 66px;
         }
         .meta {
           display: none;
@@ -280,7 +279,6 @@
       }
       form {
         padding: 10px;
-        max-width: 560px;
         width: 100%;
         overflow: auto;
       }
@@ -315,10 +313,17 @@
         min-height: 34px;
         margin-bottom: 10px;
       }
-      .top button {
-        position: absolute;
-        left: 0;
+      .top.breadcrumb {
+        margin: -10px -10px 14px;
+        height: 37px;
+        padding: 0 8px 6px;
+        gap: 4px;
+        border-bottom: 1px solid var(--orca-border, var(--line));
+        color: var(--secondary);
       }
+      .breadcrumb button { padding: 0 2px; min-height: 28px; }
+      .breadcrumb .back { width: 28px; justify-content: center; }
+      .breadcrumb h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--fg); }
       .actions {
         justify-content: flex-end;
       }
@@ -402,14 +407,39 @@
         flex: none;
         font-size: 16px;
       }
-      .pins .plus {
-        height: 36px;
-        width: 44px;
+      .pins .iconButton {
+        width: 28px;
+        height: 28px;
+        padding: 0;
         justify-content: center;
-        font-size: 18px;
-        border: 1px dashed currentColor;
-        opacity: 0.8;
+        background: transparent;
+        border: 0;
+        color: var(--secondary);
+        border-radius: calc(var(--radius) + 2px);
       }
+      .pins .iconButton:enabled:hover,
+      [data-keyboard] .pins .iconButton:focus-visible {
+        background: var(--over);
+        color: var(--orca-accent-foreground, var(--fg));
+      }
+      .pins .plus[aria-expanded=true]:enabled {
+        background: color-mix(in srgb, var(--fg) 15%, var(--bg));
+        color: var(--fg);
+      }
+      svg[data-icon] { display: block; flex: none; pointer-events: none; }
+      .agent {
+        display: inline-flex;
+        width: max-content;
+        flex: none;
+        align-items: center;
+        gap: 2px;
+        color: var(--fg);
+        font-size: 12px;
+      }
+      .agent img, .agent svg[data-icon] { width: 14px; height: 14px; border-radius: 2px; }
+      .row i svg[data-icon] { width: 14px; height: 14px; }
+      .task .agent { margin-left: auto; }
+      .agent span + .workerCount { margin-left: 4px; font-weight: 600; }
       .picker {
         position: fixed;
         z-index: 5;
@@ -445,12 +475,14 @@
       }
       :root {
         color-scheme: light;
+        --tab-hover: 5%;
         --secondary: var(--orca-muted-foreground, #737373);
         --over: var(--orca-accent, #eaeaea);
         --radius: var(--orca-radius, 6px);
       }
       :root.dark {
         color-scheme: dark;
+        --tab-hover: 6%;
         --secondary: var(--orca-muted-foreground, #a3a3a3);
         --over: var(--orca-accent, #353535);
       }
@@ -495,11 +527,35 @@
       .choice:active {
         background: color-mix(in srgb, var(--over), var(--fg) 8%);
       }
+      button[aria-pressed] {
+        background: transparent;
+        color: var(--secondary);
+        border: 0;
+        border-radius: calc(var(--radius) + 2px);
+        min-height: 28px;
+        font-weight: 400;
+      }
+      button:enabled[aria-pressed]:hover {
+        background: color-mix(in srgb, var(--fg) var(--tab-hover), var(--bg));
+        color: var(--fg);
+      }
+      button[aria-pressed='true'],
       button:enabled[aria-pressed='true']:hover {
+        background: color-mix(in srgb, var(--fg) 15%, var(--bg));
+        color: var(--fg);
+      }
+      [data-keyboard] button[aria-pressed]:focus-visible {
+        outline: 1px solid var(--orca-ring, Highlight);
+        outline-offset: -1px;
+      }
+      @media (forced-colors: active) {
+        button[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+      }
+      button:enabled.primary:hover {
         background: color-mix(in srgb, var(--fg), var(--bg) 10%);
         color: var(--bg);
       }
-      button:enabled[aria-pressed='true']:active {
+      button:enabled.primary:active {
         background: var(--fg);
       }
       :focus {
@@ -685,6 +741,7 @@
   <body>
     <main></main>
     <script src="icons.js"></script>
+    <script src="glyphs.js"></script>
     <script src="dashboard.js"></script>
   </body>
 </html>

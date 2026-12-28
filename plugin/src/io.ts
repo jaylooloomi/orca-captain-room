@@ -31,7 +31,7 @@ function release(): void {
 export type ExecLike = (
   file: string,
   args: string[],
-  options: { signal?: AbortSignal; windowsHide: boolean; timeout: number; maxBuffer: number },
+  options: { env?: Record<string, string | undefined>; signal?: AbortSignal; windowsHide: boolean; timeout: number; maxBuffer: number },
   callback: (error: unknown, stdout: string | { toString(): string }) => void
 ) => unknown
 
@@ -260,7 +260,27 @@ export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
   }
 }
 
+// 固定指令只讀環境變數，連結從不插入程式碼。由 Windows 檢查通訊協定關聯。
+export async function sendItemLink(
+  url: string,
+  platform = process.platform,
+  exec: ExecLike = realExecFile as ExecLike,
+  systemRoot = process.env.SystemRoot
+) {
+  if (platform !== 'win32' || !/^orca:\/\/bot\/[A-Za-z0-9_-]{1,128}\?botItem=[1-9][0-9]{0,9}$/.test(url)) return false
+  if (!systemRoot) return false
+  const file = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const command = "try { Start-Process -FilePath $env:CAPTAIN_ITEM_URI -ErrorAction Stop } catch { exit 1 }"
+  const options = { windowsHide: true, timeout: 2500, maxBuffer: 4096, env: { ...process.env, CAPTAIN_ITEM_URI: url } }
+  return new Promise<boolean | 'timeout'>(resolve => {
+    exec(file, ['-NoProfile', '-NonInteractive', '-Command', command], options, error => {
+      resolve((error as { killed?: boolean } | null)?.killed ? 'timeout' : !error)
+    })
+  }).catch(() => false)
+}
+
 export type QuestionRow = {
+  number?: number
   status: 'needs_you' | 'working' | 'in_progress'
   uid: string
   owner: string
@@ -285,7 +305,7 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
       const rows = db
         .prepare(
-          `SELECT uid, owner_bot_id AS owner, chat_id AS chat, title,
+          `SELECT uid, number, owner_bot_id AS owner, chat_id AS chat, title,
         updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
         )
         .all()
@@ -304,7 +324,7 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
       }
       const result: QuestionRow[] = []
       for (const raw of rows) {
-        const { uid, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
+        const { uid, number, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
         if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'in_progress', 'needs_you'].includes(status))
           return null
         if (status !== 'needs_you' && status !== 'working' && status !== 'in_progress') continue
@@ -316,13 +336,12 @@ export async function readQuestions(path?: string): Promise<QuestionRow[] | null
           typeof chat !== 'string' ||
           !chat ||
           typeof title !== 'string' ||
-          !title ||
           typeof updatedAt !== 'number' ||
           !Number.isSafeInteger(updatedAt)
         )
           return null
         const dispatchIds = refs.get(uid)
-        result.push({ status, uid, owner, chat, title, updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
+        result.push({ status, uid, ...(typeof number === 'number' ? { number } : {}), owner, chat, title: title.trim() || '（無內容）', updatedAt, ...(dispatchIds ? { dispatchIds } : {}) })
       }
       return result
     } finally {

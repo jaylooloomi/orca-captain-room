@@ -13,6 +13,7 @@ interface Overrides {
   scan?: RefreshDeps['scanFolders']
   worktrees?: unknown[]
   agents?: unknown[]
+  beforeAgents?: () => Promise<void>
   dispatches?: Map<string, string>
   nextCursor?: string
   cliFails?: (key: string) => boolean
@@ -47,6 +48,7 @@ function harness(overrides: Overrides = {}) {
     cli: async (args) => {
       const key = args.join(' ')
       cliCalls.push(key)
+      if (key === 'agent list' && overrides.beforeAgents) await overrides.beforeAgents()
       return answer(key)
     },
     readGroups: async () => {
@@ -95,6 +97,7 @@ function harness(overrides: Overrides = {}) {
     groupReads: () => groupReads,
     minutes,
     clock: () => t,
+    nextTimer: () => Math.min(...timers.map(timer => timer.due - t)),
     advance: (ms: number) => (t += ms)
   }
 }
@@ -325,6 +328,7 @@ test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略�
   assert.equal(row.updatedAt, 12348)
   assert.equal(row.status, 'needs-you')
   assert.equal(row.workerCount, 3)
+  assert.deepEqual(row.agents, ['Demo'])
   assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
 })
 
@@ -360,7 +364,7 @@ function renameFixture() {
     cliFails: (k) => !!fail && k.startsWith(fail),
     groupRows: () => [group('g', 'Team', ['id-0'])],
     worktrees: [{ worktreeId: 'wt', bot: 'Before', repo: 'Project' }],
-    agents: [{ orcaSessionId: 's', worktreeId: 'wt', state: 'working' }],
+    agents: [{ orcaSessionId: 's', worktreeId: 'wt', state: 'working', updatedAt: 123 }],
     items: { Before: [item], After: [item] }
   })
   h.refresher.touchPanel()
@@ -461,7 +465,7 @@ test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
   assert.deepEqual(h.cliCalls.slice(start), ['agent list'])
 })
 
-test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程序', async () => {
+test('關閉面板每分鐘更新待答，回覆後補查一次，讀取失敗退回舊清單', async () => {
   const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123, status: 'needs_you' as const }
   let rows: (typeof q)[] | null = []
   const h = harness({
@@ -481,7 +485,8 @@ test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程�
   rows = null
   await h.minutes(1)
   assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
-  assert.equal(h.cliCalls.length, 16)
+  assert.equal(h.cliCalls.length, 17)
+  assert.equal(h.cliCalls.filter(key => key === 'agent list').length, 2)
 })
 
 test('未識別的擁有者不影響其他項目，回覆後改列進行中，結案移除', async () => {
@@ -546,6 +551,118 @@ test('詳情已回覆後，舊待答不復活，同項目新提問仍出現', as
   await h.minutes(1)
   rows = [pendingQuestion]
   await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('回覆後清除同對話的舊等待，保留獨立工作', async () => {
+  let rows = [pendingQuestion]
+  const h = harness({ readQuestions: async () => rows, agents: [
+    { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt: 101 },
+    { orcaSessionId: 'other', state: 'waiting', updatedAt: 102 }
+  ] })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.waiting, 2)
+  await h.refresher.dismiss('demo')
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  rows = []
+  await h.minutes(1)
+  assert.equal(h.cliCalls.filter(key => key === 'agent list').length, 2)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('補查只恢復回覆後的新等待，五分鐘後依下一份清單恢復', async () => {
+  for (const delta of [-1, 0, 1, null]) {
+    const agent = { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'blocked', updatedAt: 101 as number | undefined }
+    const h = harness({ readQuestions: async () => [pendingQuestion], agents: [agent] })
+    await h.refresher.tick()
+    await h.refresher.dismiss('demo')
+    agent.updatedAt = delta === null ? undefined : h.clock() + delta
+    await h.minutes(1)
+    assert.equal(h.refresher.snapshot()?.waiting, delta === 1 ? 1 : 0)
+    h.advance(4 * MINUTE)
+    h.refresher.touchPanel()
+    await h.refresher.runCli()
+    assert.equal(h.refresher.snapshot()?.waiting, 1)
+  }
+})
+
+test('補查已恢復工作後再次等待立即顯示', async () => {
+  const agent = { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt: 101 }
+  const h = harness({ readQuestions: async () => [pendingQuestion], agents: [agent] })
+  await h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  agent.state = 'working'
+  await h.minutes(1)
+  agent.state = 'waiting'
+  h.advance(MINUTE)
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('不開詳情也會在下次查詢移除舊等待，保留其他對話', async () => {
+  for (const updatedAt of [99, 100, 101]) {
+    let rows = [pendingQuestion]
+    const h = harness({ readQuestions: async () => rows, agents: [
+      { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt },
+      { orcaSessionId: 'other', worktreeId: 'folder:demo', state: 'waiting', updatedAt: 102 }
+    ] })
+    await h.refresher.tick()
+    rows = []
+    h.advance(59000)
+    await h.refresher.tick()
+    assert.equal(h.refresher.snapshot()?.waiting, 1)
+    assert.equal(h.cliCalls.filter(key => key === 'agent list').length, 1)
+    assert.equal(h.nextTimer(), 1000)
+    assert.ok(h.refresher.snapshot()?.mail.some(m => m.sessionId === 'other'))
+  }
+})
+
+test('其他 Bot 的同名對話不受回覆影響', async () => {
+  const h = harness({
+    readQuestions: async () => [pendingQuestion],
+    worktrees: [{ worktreeId: 'folder:other', bot: 'bot-02' }],
+    agents: [{ orcaSessionId: 'home', worktreeId: 'folder:other', state: 'waiting', updatedAt: 100 }]
+  })
+  await h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('回覆前已開始的清單不可恢復舊等待，新的問題仍會顯示', async () => {
+  let release!: () => void
+  let started!: () => void
+  const reading = new Promise<void>(resolve => { started = resolve })
+  let rows = [pendingQuestion]
+  const h = harness({
+    readQuestions: async () => rows,
+    beforeAgents: () => new Promise<void>(resolve => { release = resolve; started() }),
+    agents: [{ orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt: 101 }]
+  })
+  const pass = h.refresher.tick()
+  await reading
+  await h.refresher.dismiss('demo')
+  release()
+  await pass
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = [{ ...pendingQuestion, updatedAt: 102 }]
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.mail[0].itemId, 'demo')
+})
+
+test('較早的讀取失效仍會啟動 CLI', async () => {
+  const h = harness({ readQuestions: async () => [pendingQuestion] })
+  const first = h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  await first
+  assert.ok(h.cliCalls.includes('bot list'))
+})
+
+test('找不到的項目不預先隱藏', async () => {
+  const item = { uid: 'q', title: '提問', status: 'needs-you', chat: { id: 'home' }, updatedAt: 0 }
+  const h = harness({ names: ['demo'], items: { demo: [item] } })
+  await h.refresher.dismiss('q')
+  await h.refresher.tick()
   assert.equal(h.refresher.snapshot()?.waiting, 1)
 })
 

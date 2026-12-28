@@ -4,6 +4,7 @@ import type { PanelView } from './protocol'
 // tests can run it with fakes; the defaults are the real CLI, database and folders.
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
+  sendItemLink,
   avatarKeyOf,
   readAvatarDataUrl,
   questionReaderFor,
@@ -39,6 +40,7 @@ export const AVATAR_RETRY_MAX_MS = MINUTE
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
   cli(args: string[], signal?: AbortSignal): Promise<Envelope>
+  openItem?(url: string): Promise<boolean | 'timeout'>
   readQuestions?: typeof readQuestions
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
@@ -49,6 +51,7 @@ export interface WorkerIo {
 
 export const defaultIo: WorkerIo = {
   cli: (args, signal) => runOrca(args, 20000, undefined, signal),
+  openItem: sendItemLink,
   readQuestions: questionReaderFor(process.platform),
   readGroups: () => readGroupRows(),
   scanFolders: () => scanBotFolders(),
@@ -166,6 +169,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return { ok: true }
   })
   let view: PanelView | undefined
+  let shownItem: { uid: string; number: unknown } | undefined
   const reads = new Map<string, AbortController>()
   orca.panels.handle('captain.cancel', ({ token }: { token: string }) => {
     reads.get(token)?.abort()
@@ -177,7 +181,10 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const controller = new AbortController()
     reads.set(token, controller)
     try {
-      const detail = itemDetail(await io.cli(['bot', 'item', 'show', id], controller.signal), id)
+      const response = await io.cli(['bot', 'item', 'show', id], controller.signal)
+      const detail = itemDetail(response, id)
+      const item = response.ok ? (response.result as { item?: { uid?: string; number?: unknown } } | null)?.item : null
+      if (!controller.signal.aborted && item?.uid === id) shownItem = { uid: id, number: item.number }
       if (detail.state === 'answered' || detail.state === 'missing') await refresher.dismiss(id)
       return detail
     } catch {
@@ -263,8 +270,9 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   let revealPending = false
   let navigation = Promise.resolve()
   let repairQueued = false
+  let itemPage = false
   function repairLateSwitch() {
-    if (stopped) return
+    if (stopped || itemPage) return
     revealPending = true
     if (repairQueued) return
     repairQueued = true
@@ -292,9 +300,34 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   orca.panels.handle('captain.open', (target: OpenTarget & { view?: PanelView }) => {
     const token = ++latest
     const task = navigation.then(async (): Promise<OpenResult> => {
-      if (token !== latest) return { ok: false, message: '已改選其他目標' }
+      if (stopped || token !== latest) return { ok: false, message: '已改選其他目標' }
       const prior = view
       if (target.view) view = target.view
+      let fallback = ''
+      if (target.kind === 'bot' && target.replyId) {
+        const id = target.replyId
+        const snap = refresher.snapshot()
+        const row = snap?.mail.find(m => m.itemId === id && m.status === 'needs-you' && m.botName === target.botName)
+        const bot = row && snap?.bots?.find(b => b.name === row.botName)
+        const number = bot && (refresher.questionNumber(id, bot.id) ?? (shownItem?.uid === id ? shownItem.number : null))
+        if (bot && /^[A-Za-z0-9_-]{1,128}$/.test(bot.id) && typeof number === 'number' && /^[1-9][0-9]{0,9}$/.test(String(number))) {
+          const url = `orca://bot/${bot.id}?botItem=${number}`
+          const sent = await Promise.resolve().then(() => io.openItem?.(url)).catch(() => false)
+          if (sent) {
+            itemPage = true
+            revealPending = false
+            if (sent === 'timeout') return {
+              ok: null,
+              message: '已送出，若沒有打開請再按一次',
+              fallback: 'Sent. If the page did not open, please try again.'
+            }
+            return { ok: true, message: '已送出項目連結' }
+          }
+          fallback = '無法送出項目連結'
+        } else fallback = '缺少有效的項目編號或 Bot'
+        if (token !== latest || stopped) return delayed
+      }
+      itemPage = false
       const result = await bounded(async active => {
         const switched = await switchTarget(target, active)
         if (!active() && switched.ok) repairLateSwitch()
@@ -306,6 +339,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       if (result.ok) revealPending = true
       else view = prior
       await revealIfNeeded(token)
+      if (fallback) return {
+        ...result,
+        message: fallback + '，改用對話。' + result.message,
+        fallback: fallback.startsWith('缺少') ? 'Missing item number or bot. Using the conversation.' : 'Could not send the item link. Using the conversation.'
+      }
       return result
     })
     navigation = task.then(
