@@ -2,9 +2,10 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import tempfile
 import subprocess
+import json
 
 # Exercise the production parser on a synthetic item show reply before rendering.
-details = subprocess.check_output(["node", "--input-type=module", "-e", r"""
+details = subprocess.check_output(["node", "--input-type=module", "-"], input=r"""
 import { itemDetail } from './plugin/src/parse.ts'
 const text = '說明\n\n題目？\n   - 選項一\n   - 選項二'
 const ask = {context:'說明',questions:[
@@ -20,7 +21,17 @@ console.log(JSON.stringify({
   plain:read(item,[{id:'current',data:{text}}]),
   unavailable:read({...item,question:null,lastEventId:'later'},[event])
 }))
-"""], cwd=Path(__file__).parent, encoding="utf8")
+""", cwd=Path(__file__).parent, encoding="utf8")
+if not details.strip():
+    raise RuntimeError("Node 未輸出待答測試資料，無法啟動面板測試")
+try:
+    fixtures = json.loads(details)
+except json.JSONDecodeError as error:
+    raise RuntimeError("Node 輸出的待答測試資料不是有效的 JSON") from error
+for name, state in {"waiting": "waiting", "plain": "waiting", "unavailable": "unavailable"}.items():
+    fixture = fixtures.get(name) if isinstance(fixtures, dict) else None
+    if not isinstance(fixture, dict) or fixture.get("state") != state:
+        raise RuntimeError(f"待答測試資料缺少 {name} 或狀態不符，預期為 {state}")
 
 out = Path(tempfile.mkdtemp(prefix="captain-"))
 print(out)
