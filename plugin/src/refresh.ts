@@ -33,6 +33,8 @@ export const GROUP_CACHE_KEY = 'groups.cache'
 export const NOTICE_STRUCTURE_STALE = 'Bot 或工作區資料讀取失敗，顯示上次成功的內容'
 export const NOTICE_AGENTS_STALE = 'worker 清單讀取失敗，顯示上次成功的內容'
 export const NOTICE_ITEMS_STALE = '部分 Bot 的信箱項目讀取失敗，顯示上次成功的內容'
+export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數字不是實際值'
+export const NOTICE_HOST_STALE = '即時狀態讀取失敗，顯示上次成功的內容'
 
 export interface RefreshDeps {
   cli(args: string[]): Promise<Envelope>
@@ -67,6 +69,8 @@ export function createRefresher(deps: RefreshDeps) {
   let groupsRead: GroupRecord[] | null = null
   let cachedGroups: GroupRecord[] | null = null
   let groupFailure: string | null = null
+  let groupsKey = ''
+  let hostStale = false
   let itemsAt: number | null = null
   let agentsAt: number | null = null
   const stamps: Record<PassKey, number> = { structure: 0, agents: 0, items: 0 }
@@ -115,13 +119,20 @@ export function createRefresher(deps: RefreshDeps) {
     }
   }
 
+  /**
+   * One pass over whatever is due. The group database is read in-process (no `orca` process), so an
+   * open panel re-reads it on every tick and publishes only when it changed; a closed panel reads it
+   * only when a CLI pass is due.
+   */
   async function cliPass(): Promise<boolean> {
     const now = deps.now()
-    const cadence = isOpen(now) ? OPEN_CLI_MS : CLOSED_CLI_MS
+    const open = isOpen(now)
+    const cadence = open ? OPEN_CLI_MS : CLOSED_CLI_MS
     const structureDue = isDue('structure', STRUCTURE_MS, now)
     const agentsDue = isDue('agents', cadence, now)
     const itemsDue = isDue('items', cadence, now)
-    if (!structureDue && !agentsDue && !itemsDue) return false
+    const anyDue = structureDue || agentsDue || itemsDue
+    if (!anyDue && !open) return false
 
     let botsOk = true
     if (structureDue || itemsDue) {
@@ -154,7 +165,8 @@ export function createRefresher(deps: RefreshDeps) {
       }
     }
     if (itemsDue) {
-      let allOk = true
+      // Without a bot list the items cannot be read, so the pass counts as failed (not as an empty success).
+      let allOk = botsOk
       for (const bot of bots) {
         const res = await deps.cli(['bot', 'item', 'list', '--bot', bot.name])
         if (res.ok) itemsByBot.set(bot.name, parseItems(res.result, bot.name))
@@ -168,11 +180,13 @@ export function createRefresher(deps: RefreshDeps) {
       }
     }
 
+    const before = groupsKey
     const rows = await deps.readGroups()
     if (rows.ok) {
       groupsRead = parseGroupRows(rows.rows)
       cachedGroups = groupsRead
       groupFailure = null
+      groupsKey = JSON.stringify(groupsRead)
       try {
         await deps.storageSet(GROUP_CACHE_KEY, JSON.stringify({ at: deps.now(), groups: groupsRead }))
       } catch (error) {
@@ -181,9 +195,10 @@ export function createRefresher(deps: RefreshDeps) {
     } else {
       groupsRead = null
       groupFailure = rows.reason
+      groupsKey = `fail:${rows.reason}`
       await loadCachedGroups()
     }
-    return true
+    return anyDue || groupsKey !== before
   }
 
   async function hostPass(): Promise<void> {
@@ -196,7 +211,10 @@ export function createRefresher(deps: RefreshDeps) {
         rows.push(...parseHostAgents(id, res, botByWorktree))
       }
       hostAgents = rows
+      hostStale = false
     } catch (error) {
+      // The last good host rows stay; the panel says they are old.
+      hostStale = true
       deps.log(`host pass failed: ${errorText(error)}`)
     }
     await publish()
@@ -206,9 +224,17 @@ export function createRefresher(deps: RefreshDeps) {
     const out: string[] = []
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(NOTICE_AGENTS_STALE)
-    if (stale.items) out.push(NOTICE_ITEMS_STALE)
+    if (stale.items) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
+    if (hostStale) out.push(NOTICE_HOST_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
+  }
+
+  /** What the status bar says: unknown until the mail was read once, and marked when the data is old. */
+  function statusText(waiting: number): string {
+    if (itemsAt === null) return '等你 ?（尚未讀到）'
+    if (stale.items) return `等你 ${waiting}（資料舊）`
+    return `等你 ${waiting}`
   }
 
   async function publish(): Promise<void> {
@@ -235,7 +261,7 @@ export function createRefresher(deps: RefreshDeps) {
     })
     const waiting = snapshot.waiting
     try {
-      await deps.setStatus(`等你 ${waiting}`, waiting > 0 ? 'accent' : 'neutral')
+      await deps.setStatus(statusText(waiting), waiting > 0 && itemsAt !== null ? 'accent' : 'neutral')
     } catch (error) {
       // Desktop only; the panel still shows the count. Logged, not silent.
       deps.log(`status bar update failed: ${errorText(error)}`)

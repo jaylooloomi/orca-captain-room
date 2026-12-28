@@ -24,6 +24,8 @@ import { singleFlight } from './single-flight'
 
 /** The open panel sends a heartbeat this often. The worker treats five minutes of silence as closed. */
 const HEARTBEAT_MS = 60_000
+/** The worker sends a picture only if its file is at most ~760 KB (the 1 MiB answer limit, base64 included). */
+const AVATAR_TOO_LARGE_NOTICE = '有一張頭像檔案太大（上限約 760 KB），無法顯示'
 
 const snapshot = atom<Snapshot | null>(null)
 const filter = atom<MailStatus>('needs-you')
@@ -66,8 +68,13 @@ async function loadAvatars(data: Snapshot): Promise<void> {
   for (const { key, botId } of wanted) {
     try {
       const res = await plugin.request('captain.avatar', { botId })
+      if (res.dataUrl === null && res.reason === 'unavailable') {
+        // A temporary failure is not stored as "no picture": the next refresh asks again.
+        requestedAvatars.delete(key)
+        continue
+      }
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
-      if (res.reason === 'too-large') set(feedback, '有一張頭像超過 1 MB，無法顯示')
+      if (res.reason === 'too-large') set(feedback, AVATAR_TOO_LARGE_NOTICE)
     } catch (error) {
       requestedAvatars.delete(key)
       set(feedback, error instanceof Error ? `頭像讀取失敗：${error.message}` : '頭像讀取失敗')

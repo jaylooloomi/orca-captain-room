@@ -7,11 +7,22 @@ import type { Envelope } from './parse'
 const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
-function harness(overrides: { cliFails?: (key: string) => boolean; storageSetFails?: boolean; items?: Record<string, unknown[]> } = {}) {
+interface Overrides {
+  cliFails?: (key: string) => boolean
+  storageSetFails?: boolean
+  items?: Record<string, unknown[]>
+  /** The group rows the database read returns; read on every call, so a test can change them. */
+  groupRows?: () => { id: string; record: string }[]
+  hostFails?: () => boolean
+}
+
+function harness(overrides: Overrides = {}) {
   let t = 1_000_000_000
   const cliCalls: string[] = []
   const hostCalls: string[] = []
   const posts: number[] = []
+  const statuses: string[] = []
+  let groupReads = 0
   const timers: { fn: () => void; due: number }[] = []
   const ok = (result: unknown): Envelope => ({ ok: true, result })
   const answer = (key: string): Envelope => {
@@ -31,10 +42,14 @@ function harness(overrides: { cliFails?: (key: string) => boolean; storageSetFai
       cliCalls.push(key)
       return answer(key)
     },
-    readGroups: async () => ({ ok: true, rows: [], driver: 'node:sqlite' }),
+    readGroups: async () => {
+      groupReads++
+      return { ok: true, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
+    },
     scanFolders: () => ({ ok: true, folders: [] }),
     hostCall: async (method) => {
       hostCalls.push(method)
+      if (method === 'workspace.list' && overrides.hostFails?.()) throw new Error('host down')
       if (method === 'workspace.list') return { workspaces: [] }
       return {}
     },
@@ -42,7 +57,9 @@ function harness(overrides: { cliFails?: (key: string) => boolean; storageSetFai
     storageSet: async () => {
       if (overrides.storageSetFails) throw new Error('storage down')
     },
-    setStatus: async () => {},
+    setStatus: async (text) => {
+      statuses.push(text)
+    },
     post: (waiting) => posts.push(waiting),
     log: () => {},
     now: () => t,
@@ -69,8 +86,24 @@ function harness(overrides: { cliFails?: (key: string) => boolean; storageSetFai
       await refresher.tick()
     }
   }
-  return { refresher, cliCalls, hostCalls, posts, minutes, clock: () => t, advance: (ms: number) => (t += ms) }
+  return {
+    refresher,
+    cliCalls,
+    hostCalls,
+    posts,
+    statuses,
+    groupReads: () => groupReads,
+    minutes,
+    clock: () => t,
+    advance: (ms: number) => (t += ms)
+  }
 }
+
+/** A group record as Orca stores it: a name and member bot ids. */
+const group = (id: string, name: string, botIds: string[]) => ({
+  id,
+  record: JSON.stringify({ name, members: botIds.map((botId) => ({ botId })) })
+})
 
 // ---- the 5-minute idle rule ----------------------------------------------------------------------
 test('a panel that sends heartbeats stays open past five minutes, so events still refresh it', async () => {
@@ -109,7 +142,38 @@ test('a closed panel starts about 16 processes per hour (13 bots)', async () => 
   assert.equal(h.cliCalls.length - start, 16)
 })
 
-// ---- failures keep the last good data and back off ------------------------------------------------
+// ---- groups: re-read while open, only when due while closed --------------------------------------
+test('an open panel re-reads the group list every minute, so a rename shows within a minute', async () => {
+  let rows = [group('g1', '甲組', ['id-0'])]
+  const h = harness({ groupRows: () => rows })
+  h.refresher.touchPanel()
+  await h.minutes(2, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.groups[0]?.name, '甲組')
+  rows = [group('g1', '乙組', ['id-0'])]
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.groups[0]?.name, '乙組')
+})
+
+test('an open panel reads the group database every minute with no extra process', async () => {
+  const h = harness()
+  h.refresher.touchPanel()
+  await h.minutes(60, () => h.refresher.heartbeat()) // warm-up hour
+  const reads = h.groupReads()
+  const cli = h.cliCalls.length
+  await h.minutes(60, () => h.refresher.heartbeat())
+  assert.equal(h.groupReads() - reads, 60)
+  assert.equal(h.cliCalls.length - cli, 31, 'the process count per hour is unchanged')
+})
+
+test('a closed panel does not read the group database between passes', async () => {
+  const h = harness()
+  await h.minutes(60) // warm-up hour
+  const reads = h.groupReads()
+  await h.minutes(60)
+  assert.ok(h.groupReads() - reads <= 2, `group database read ${h.groupReads() - reads} times in a closed hour`)
+})
+
+// ---- failures keep the last good data, say so, and back off ---------------------------------------
 test('a failed bot item read keeps the previous items, so the 等你 count does not drop to zero', async () => {
   let failItems = false
   const h = harness({
@@ -128,10 +192,51 @@ test('a failed bot item read keeps the previous items, so the 等你 count does 
   assert.ok(snap?.itemsAt !== null && snap?.itemsAt !== undefined, 'snapshot must say when items were last read')
 })
 
+test('a bot list that fails at startup is not an empty success, and the retry brings the items back', async () => {
+  let failBots = true
+  const h = harness({
+    items: { 'bot-01': [{ id: 'q1', status: 'needs-you', title: 'Q', updatedAt: 1 }] },
+    cliFails: (key) => failBots && key === 'bot list'
+  })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.equal(h.statuses.at(-1), '等你 ?（尚未讀到）', 'the status bar must not say 等你 0 when nothing was read')
+  failBots = false
+  await h.minutes(6, () => h.refresher.heartbeat()) // structure and items retry after five minutes
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+  assert.equal(h.statuses.at(-1), '等你 1')
+})
+
+test('stale mail is marked in the status bar, not shown as a live count', async () => {
+  let failItems = false
+  const h = harness({
+    items: { 'bot-01': [{ id: 'q1', status: 'needs-you', title: 'Q', updatedAt: 1 }] },
+    cliFails: (key) => failItems && key.startsWith('bot item list')
+  })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  failItems = true
+  await h.minutes(31, () => h.refresher.heartbeat())
+  assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
+})
+
+test('a failed host pass leaves a notice that the live status is old', async () => {
+  let hostDown = false
+  const h = harness({ hostFails: () => hostDown })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.notice, null)
+  hostDown = true
+  h.refresher.onAgentEvent()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.ok(h.refresher.snapshot()?.notice?.includes('即時狀態讀取失敗'), 'the notice must say the live status is old')
+})
+
+// Uses only touchPanel (no heartbeat), so the same test also runs against the old refresher.
 test('a failing agent list is retried with backoff, not on every minute tick', async () => {
   const h = harness({ cliFails: (key) => key === 'agent list' })
   h.refresher.touchPanel()
-  await h.minutes(10, () => h.refresher.heartbeat())
+  await h.minutes(10)
   const agentCalls = h.cliCalls.filter((c) => c === 'agent list').length
   assert.ok(agentCalls <= 2, `agent list called ${agentCalls} times in 10 minutes`)
 })

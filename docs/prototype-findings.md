@@ -42,21 +42,35 @@
 
 | # | 阻擋項 | 修正 | 測試（修正後通過） | 修正前的結果 |
 |---|---|---|---|---|
-| 1 | 面板 5 分鐘沒有心跳就視為關閉 | 面板每 60 秒送 `captain.heartbeat`，背景程式只更新「仍開著」的時間，不啟動程序；卸載時清除計時器 | 「stays open past five minutes」「heartbeat starts no CLI process」「open panel ... about 31 processes」「closed panel ... about 16」 | 心跳方法不存在（`TypeError`）。這一項的舊行為沒有獨立重現。 |
+| 1 | 面板 5 分鐘沒有心跳就視為關閉 | 面板每 60 秒送 `captain.heartbeat`，背景程式只更新「仍開著」的時間，不啟動程序；卸載時清除計時器 | 「stays open past five minutes」「heartbeat starts no CLI process」「open panel ... about 31 processes」「closed panel ... about 16」 | **無法在舊程式上重現**：舊面板從不定時送請求，舊版也沒有心跳方法可測。這一項沒有舊程式的失敗輸出。 |
 | 2 | 「未標示 Bot」被當成 Bot 名稱傳給 `bot chats --bot` | 信箱列新增 `open` 目標；未標示的 worker 列指向 worker（`planWorker`），不指向 Bot；`planBot` 拒絕空名稱與未標示標籤 | 「a row with no bot name never becomes a bot click target」「a mail row with no bot name is refused and starts no bot lookup」 | **重現**：`planBot` 回傳 `bot-home`。 |
 | 3a | `bot item list` 失敗時清空項目，等你數變 0 | 每個 Bot 各自保存上次成功的項目；失敗的 Bot 保留舊項目，快照帶 `itemsAt`，並顯示「顯示上次成功的內容」提示 | 「a failed bot item read keeps the previous items」 | **重現**：等你數 1 → 0。 |
-| 3b | `agent list` 失敗後每分鐘重試，沒有退避 | 失敗後退避（5、10、20 分鐘，不超過一般週期）；快照帶 `agentsAt` 與提示 | 「a failing agent list is retried with backoff」 | 測試因 `heartbeat` 不存在而失敗，**舊行為未獨立重現**。 |
+| 3b | `agent list` 失敗後每分鐘重試，沒有退避 | 失敗後退避（5、10、20 分鐘，不超過一般週期）；快照帶 `agentsAt` 與提示 | 「a failing agent list is retried with backoff」（只用 `touchPanel`，不需要心跳） | **在 400f8c9 的舊 refresh 上重現**：`agent list called 10 times in 10 minutes`，上限為 2。 |
 | 3c | `orca.storage` 失敗會中斷 `publish()` | 讀寫群組快取都包在 try 裡，失敗時記錄並繼續發布快照 | 「a failing storage write does not stop the snapshot from being published」 | **重現**：快照沒有發布。 |
 | 4a | 面板 `refreshSnapshot` 沒有並發保護 | `src/single-flight.ts`：執行中的呼叫合併成一次後續執行 | `src/single-flight.test.ts` 兩項 | 模組原本不存在。 |
 | 4b | 同一 Bot 在多個群組中重複請求頭像；單次失敗被快取為 null | 以鍵去重；失敗不快取，下次重試；worker 只快取成功或已知原因的結果 | `worker.test.ts`「a picture that failed to read is retried」 | 舊程式直接快取 null（以程式碼推論，未用測試重現）。 |
-| 4c | 過大的頭像沒有提示 | worker 回傳 `reason: too-large`；面板顯示「有一張頭像超過 1 MB，無法顯示」 | `worker.test.ts`「an oversized picture is reported with its reason」 | 沒有 `reason` 欄位。 |
+| 4c | 過大的頭像沒有提示 | worker 回傳 `reason: too-large`；面板顯示「有一張頭像檔案太大（上限約 760 KB），無法顯示」 | `worker.test.ts`「an oversized picture is reported with its reason」 | 沒有 `reason` 欄位。 |
 | 4d | `scanBotFolders` 的 `readdirSync` 在 try 外面 | 回傳 `{ok, folders}` 或 `{ok:false, reason}`，不拋出 | `io.test.ts`「a bots root that cannot be listed is a reason」 | 舊程式會拋出。 |
 | 其他 | 唯讀資料庫：busy_timeout、錯誤不靜默 | 設定 `PRAGMA busy_timeout = 2000`；失敗理由含錯誤代碼（不含路徑）；行轉為一般物件 | `io.test.ts`「a database locked by another writer waits ... SQLITE_BUSY」「a damaged database gives a reason」 | 新測試，沒有在舊程式上執行。 |
 | 其他 | 不寫死外掛金鑰 | 指令先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的金鑰；找不到時回報 | `worker.test.ts`「finds this plugin key」「when the plugin is not in plugin list」 | 舊程式寫死 `local.captain-room`。 |
 | 其他 | `terminal.focus` 是否需要終端機權限 | 不需要：上游 host API 參考說它需要 `workspace:write`（1.7 起），清單已有此權限。沒有新增任何權限 | 無（文件查證） | 無 |
 | 其他 | 外掛描述與 PR 內容與實際行為不符 | 描述改為「背景程式會定時執行 orca 指令…並需要 workspace:write」；README 同步 | 無（文字，由 `inspect` 的雜湊涵蓋） | 無 |
 
-未完成的缺口：面板端的頭像去重與並發保護只有單元測試（`single-flight`）與面板既有測試，沒有針對「同一 Bot 在兩個群組」的面板測試。
+未測：面板每分鐘送心跳的計時器本身（`setInterval`）沒有測試；worker 端的心跳處理有測試。面板端的頭像去重與 `unavailable` 重試已有面板測試。
+## 第三輪 QA 處理（90d3f80 之後）
+
+| # | 問題 | 修正 | 測試 |
+|---|---|---|---|
+| 1 | 頭像 `unavailable` 被存成「沒有圖片」，之後永不重試 | 面板對 `unavailable` 不存入，並刪除請求記錄，下次刷新重試 | panel「a picture that is unavailable for a moment…」 |
+| 2 | bot list 失敗時項目被當成空的成功，等你 0 會誤顯示 | 項目需要 bot list 成功才算成功；從未讀到時狀態列顯示「等你 ?（尚未讀到）」；資料舊時顯示「等你 N（資料舊）」 | refresh「a bot list that fails at startup…」「stale mail is marked in the status bar…」 |
+| 3 | 群組改名最長要 30 分鐘才顯示 | 面板開著時每分鐘讀一次群組（在程序內讀取，不啟動程序），有變化才發布；面板關閉時只在到期的 CLI 通道讀取 | refresh「an open panel re-reads the group list every minute…」「reads the group database every minute with no extra process」「a closed panel does not read…」 |
+| 4 | 阻擋項 1 與 3b 的測試沒有重現舊行為 | 3b 已在 400f8c9 的舊 refresh 上重現（見上表）；阻擋項 1 無法重現，原因見上表 | 同上 |
+| 5 | 同一 Bot 在兩個群組只請求一次頭像 | 無程式變更，補上測試 | panel「a bot that sits in two groups gets one picture request」 |
+| 6 | 過大頭像的文字寫錯上限 | 改為「檔案太大（上限約 760 KB）」 | panel「an oversized picture says the file is too big…」 |
+| 7 | `hostPass` 失敗時畫面沒有提示 | 失敗時保留上次即時狀態，並顯示「即時狀態讀取失敗，顯示上次成功的內容」 | refresh「a failed host pass leaves a notice…」 |
+
+舊程式的輸出：`orca plugin test` 在 400f8c9 的 refresh（只保留 `refresh.test.ts` 中的 agent 退避測試，並把 `scanFolders` 改回陣列）上執行。agent 退避測試失敗：`agent list called 10 times in 10 minutes`。
+
 ## PR #1 審查意見的處理
 
 | # | 意見 | 處理 |
@@ -79,7 +93,7 @@
 |---|---|
 | `orca plugin validate plugin --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
 | `orca plugin inspect plugin --json` | 通過，列出權限與貢獻（見下方核准清單） |
-| `orca plugin test plugin --json` | 59 項全部通過（約 4 秒） |
+| `orca plugin test plugin --json` | 68 項全部通過（約 4 秒） |
 | `orca plugin check plugin --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
 | TypeScript 嚴格型別檢查（`tsc --noEmit`，Orca 的型別，使用另一份已安裝的 TypeScript 編譯器） | 通過 |
 
@@ -97,7 +111,7 @@
 | 面板打開 | 約 31 | 每 30 分鐘：`agent list`、13 次 `bot item list`；每 60 分鐘另加 `bot list`、`worktree ps` |
 | 面板打開時的 agent 事件 | 0 個程序 | 只有宿主 API（`workspace.list` 與最多 8 次 `agents.list`），事件之間至少間隔 60 秒 |
 
-面板打開時每分鐘送一次心跳（只更新「仍開著」的時間，不啟動程序；超過 5 分鐘沒有心跳才視為關閉）。面板打開時，工作中 agent 的狀態會因事件即時更新，但對話型 agent 的狀態只在 CLI 讀取時更新（最長 30 分鐘延遲）。
+面板打開時每分鐘送一次心跳（只更新「仍開著」的時間，不啟動程序；超過 5 分鐘沒有心跳才視為關閉）。群組名單在面板打開時每分鐘讀一次（程序內讀取，不啟動程序）。面板打開時，工作中 agent 的狀態會因事件即時更新，但對話型 agent 的狀態只在 CLI 讀取時更新（最長 30 分鐘延遲）。
 
 ## 核准清單（尚未核准，擁有者決定）
 
@@ -112,7 +126,7 @@
 
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 N」。
 
-內容雜湊（2026-12-28 最後一次 inspect）：`54a2097000a89ff0cbf49550d88cfc96ed6934ee13867556b891c9cc92f86688`。之後若再改 `plugin/` 下的任何檔案，雜湊會變，以 `orca plugin inspect plugin --json` 為準。
+內容雜湊（2026-12-28 最後一次 inspect）：`44477a96ab1eed360fc033d7aa9f3a928373c7d797ed4ddcfd92672b6a52d915`。之後若再改 `plugin/` 下的任何檔案，雜湊會變，以 `orca plugin inspect plugin --json` 為準。
 
 要載入（擁有者自行執行，我沒有執行）：
 
