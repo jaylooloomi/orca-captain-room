@@ -171,7 +171,13 @@ function tree(parent) {
   if (snap.unassigned.length) people.push({ name: unknown, workers: snap.unassigned })
   if (mode === 0) {
     if (!snap.groups.length) el('p', columns, '', create)
-    for (const g of snap.groups) {
+    const visible = snap.groups.filter(g => !prefs.hiddenGroups.includes(g.id))
+    if (snap.groups.length && !visible.length) {
+      const info = el('article', columns)
+      el('p', info, '', t('所有部門都已隱藏，可在設定中重新顯示。', 'All departments are hidden. Show them in Settings.'))
+      btn(info, t('去設定', 'Go to settings'), showSettings)
+    }
+    for (const g of visible) {
       const a = card(columns, g.name, () =>
         openTarget({
           kind: 'group',
@@ -283,7 +289,7 @@ let popup,
   confirming = false,
   saving = false,
   viewKey = ''
-const defaults = () => ({ pins: [], everyone: false, projects: false, done: true })
+const defaults = () => ({ pins: [], hiddenGroups: [], everyone: false, projects: false, done: true })
 const available = (ids) => ids.filter((id) => bots.some((b) => b.id === id))
 const addTitle = t('加人到最上面', 'Pin bots')
 const lastReason = t('至少要保留一位大副', 'Keep at least one first mate')
@@ -408,6 +414,7 @@ function choice(parent, name, on, change, b) {
     }
     change(c.checked)
   }
+  return l
 }
 async function resetRoom() {
   if (saving) return
@@ -441,6 +448,11 @@ async function resetRoom() {
     saving = false
     render()
   }
+}
+function showSettings() {
+  draft = structuredClone(prefs)
+  step = 0
+  render()
 }
 function setup() {
   pendingForm = false
@@ -485,6 +497,21 @@ function setup() {
       ['done', t('信箱顯示 24 小時內完成的項目', 'Show items completed in the last 24 hours in inbox')]
     ])
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
+    const departments = card(f, t('顯示的部門', 'Visible departments'))
+    departments.classList.add('departments')
+    if (!snap.groups.length) el('p', departments, '', t('目前沒有可顯示的部門', 'No departments available'))
+    for (const g of snap.groups) {
+      const hidden = prefs.hiddenGroups
+      const row = choice(departments, g.name, !hidden.includes(g.id), on =>
+        save({ ...prefs, hiddenGroups: on ? hidden.filter(id => id !== g.id) : [...hidden, g.id] })
+      )
+      const faces = el('span', row, 'faces')
+      row.prepend(faces)
+      for (const member of g.members.slice(0, 5)) avatar(faces, member)
+      if (g.members.length > 5) el('small', faces, '', '+' + (g.members.length - 5))
+      const count = el('small', row, '', g.members.length + t(' 人', ' members'))
+      row.querySelector('input').before(count)
+    }
     const reset = card(f, t('重新設定', 'Reset'))
     el(
       'p',
@@ -638,11 +665,7 @@ function render() {
     const s = btn(
       pins,
       '⚙',
-      () => {
-        draft = structuredClone(prefs)
-        step = 0
-        render()
-      },
+      showSettings,
       'flat'
     )
     s.title = settings
