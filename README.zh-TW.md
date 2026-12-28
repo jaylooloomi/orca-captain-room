@@ -34,22 +34,30 @@
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/zh-departments-dark.png#gh-dark-mode-only" width="96%" alt="部門群組檢視：Bot 依部門分成卡片，每張卡片列出目前的工作，旁邊是未分組卡片。">
-        <img src="docs/images/zh-departments-light.png#gh-light-mode-only" width="96%" alt="部門群組檢視：Bot 依部門分成卡片，每張卡片列出目前的工作，旁邊是未分組卡片。">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-departments-dark.png">
+        <img src="docs/images/zh-departments-light.png" width="96%" alt="部門群組檢視：Bot 依部門分成卡片，每張卡片列出目前的工作，旁邊是未分組卡片。">
+      </picture>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/zh-everyone-dark.png#gh-dark-mode-only" width="96%" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
-        <img src="docs/images/zh-everyone-light.png#gh-light-mode-only" width="96%" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-everyone-dark.png">
+        <img src="docs/images/zh-everyone-light.png" width="96%" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
+      </picture>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/zh-projects-dark.png#gh-dark-mode-only" width="96%" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
-        <img src="docs/images/zh-projects-light.png#gh-light-mode-only" width="96%" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-projects-dark.png">
+        <img src="docs/images/zh-projects-light.png" width="96%" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
+      </picture>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/images/zh-settings-dark.png#gh-dark-mode-only" width="96%" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">
-        <img src="docs/images/zh-settings-light.png#gh-light-mode-only" width="96%" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-settings-dark.png">
+        <img src="docs/images/zh-settings-light.png" width="96%" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">
+      </picture>
     </td>
   </tr>
 </table>
