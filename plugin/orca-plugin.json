@@ -1,0 +1,50 @@
+{
+  "manifestVersion": 2,
+  "id": "captain-room",
+  "name": "船長室 CaptainRoom（試驗版）",
+  "version": "0.1.0",
+  "description": "試驗版：右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。不連外網。",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "captain-room",
+        "title": "船長室",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.changed" }
+    ],
+    "commands": [
+      {
+        "id": "captain-room.open",
+        "title": "船長室：打開面板"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "waiting",
+        "text": "等你 ?",
+        "icon": "bell",
+        "tone": "neutral",
+        "tooltip": "船長室：等你回覆的數量；按一下打開面板",
+        "command": "captain-room.open"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
+  ]
+}
