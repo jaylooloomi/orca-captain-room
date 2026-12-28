@@ -51,3 +51,17 @@ footer{border-top:1px solid var(--line)}
  .switch{margin-bottom:6px}
 }
 video{display:block;width:100%;aspect-ratio:16/9;background:#000}
+footer,pre{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+pre code{min-width:0;font-size:15px}
+#copy{background:var(--accent);color:var(--bg)}
+.zoom{display:block;cursor:zoom-in}
+@media(max-width:600px){
+ .zoom{max-width:390px;margin:auto}
+ img{aspect-ratio:1/2}
+ figure{padding:6px}
+ .switch button{font-size:14px;padding:0 2px}
+}
+@media(max-width:360px){
+ body{width:95%}
+ .switch button{font-size:13px}
+}

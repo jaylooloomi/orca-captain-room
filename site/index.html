@@ -28,7 +28,7 @@
     <button data-en="Everyone">全員集合</button>
     <button data-en="Projects">專案總覽</button>
    </div>
-   <img width="1320" height="1200" alt="部門群組" src="zh-0-light.png">
+   <a class="zoom" href="zh-0-light.png"><img width="1320" height="1200" alt="部門群組" src="zh-0-light.png"></a>
    <figcaption aria-live="polite"></figcaption>
   </figure>
  </section>
@@ -39,10 +39,8 @@
  </section>
  <section id="install">
   <h2 data-en="Install CaptainRoom">安裝船長室</h2>
-  <p data-en="Verified only on Windows 10 with Orca 1.4.322. Clone first. Direct installation from the repository is unsupported.">僅在 Windows 10、Orca 1.4.322 驗證。請先複製儲存庫，不能直接從儲存庫安裝。</p>
-  <pre><code>git clone https://github.com/jaylooloomi/orca-captain-room.git</code></pre>
-  <p data-en="Replace the placeholder with the cloned repository’s absolute path. Run the command and approve the prompts.">將「&lt;完整路徑&gt;」換成複製下來的儲存庫完整路徑，執行後依提示核准。</p>
-  <pre><code data-en="orca plugin install &lt;absolute-path&gt;/plugin">orca plugin install &lt;完整路徑&gt;/plugin</code></pre>
+  <p data-en="Verified only on Windows 10 with Orca 1.4.322. Run this command and approve the prompts.">僅在 Windows 10、Orca 1.4.322 驗證。執行以下指令，依提示核准。</p>
+  <pre><code id="command">orca plugin install jaylooloomi/orca-captain-room</code><button id="copy" data-en="Copy" aria-live="polite">複製</button></pre>
  </section>
  <section>
   <h2 data-en="Permissions and local data">權限與本機資料</h2>
@@ -56,8 +54,10 @@
  </section>
 </main>
 <footer>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/plugin/ICON-LICENSES.md" data-en="Icon credits">圖示來源</a>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/plugin/MASCOTS.md" data-en="Mascot credits">頭像來源</a>
+ <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/docs/plugin-details.md" data-en="Plugin details">外掛詳情</a>
+ <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/LICENSE" data-en="MIT License">MIT 授權</a>
+ <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/ICON-LICENSES.md" data-en="Icon credits">圖示來源</a>
+ <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/MASCOTS.md" data-en="Mascot credits">頭像來源</a>
 </footer>
 <script src="site.js"></script>
 </html>

@@ -1,8 +1,10 @@
-﻿const root = document.documentElement
+const root = document.documentElement
 const language = document.querySelector('#language')
 const theme = document.querySelector('#theme')
 const modes = [...document.querySelectorAll('.switch button')]
 const shot = document.querySelector('img')
+const narrow = matchMedia('(max-width: 600px)')
+narrow.addEventListener('change', render)
 let english = false
 let dark = matchMedia('(prefers-color-scheme: dark)').matches
 let current = 0
@@ -19,7 +21,9 @@ function render() {
     node.textContent = node.dataset[lang].replace('|', '\n')
   }
   modes.forEach((button, i) => button.setAttribute('aria-pressed', current === i))
-  shot.src = lang + '-' + current + (dark ? '-dark.png' : '-light.png')
+  shot.src = (narrow.matches ? 'mobile-' : '') + lang + '-' + current + (dark ? '-dark.png' : '-light.png')
+  shot.parentElement.href = shot.src
+  shot.parentElement.setAttribute('aria-label', (english ? 'View full size · ' : '查看原圖 · ') + modes[current].textContent)
   shot.alt = modes[current].textContent + (english ? ' · Two items need you' : ' · 兩項等我回覆')
   document.querySelector('figcaption').textContent = (english ? 'Sample data · ' : '示範資料 · ') + modes[current].textContent
 }
@@ -53,3 +57,19 @@ function loadFilm() {
 }
 loadFilm()
 language.addEventListener('click', loadFilm)
+
+const copy = document.querySelector('#copy')
+const command = document.querySelector('#command')
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent)
+    copy.textContent = english ? 'Copied' : '已複製'
+  } catch {
+    const range = document.createRange()
+    range.selectNodeContents(command)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    copy.textContent = english ? 'Copy manually' : '請手動複製'
+  }
+}
