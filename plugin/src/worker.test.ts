@@ -534,6 +534,8 @@ for (const [scenario, pause, late] of [
       if (late) release()
       await advance(6000)
       assert.deepEqual(trace, late && pause === 'switch' ? [...before, 'panel'] : before)
+      if (pause === 'switch') assert.equal(trace.filter(op => op === 'panel').length, late ? 2 : 1)
+      assert.equal(timers.size, 0)
       assert.deepEqual(lines, logs)
       const snap = await f.call('captain.snapshot') as { view: { activeId: string } }
       assert.equal(snap.view.activeId, 'B')
