@@ -8,7 +8,7 @@
 
 點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。點專案名稱開啟主要工作區，找不到時停用並提示。信箱的進行中和失敗各自加總與列狀態相同的 worker 人數，沒有符合的 worker 時該列算一人。等我回覆以工作列計數，依來源更新，點開不會清掉。剛完成獨立計算未滿 24 小時、位於 Bot 家目錄外的已完成 Agent。沒有派工的已完成項目不列入剛完成或全部。仍在進行、等待回覆或失敗的項目在此只顯示已完成的人數與時間，全部仍維持一列。點過會變淡。Windows 透過既有唯讀資料庫取得已完成派工的項目名稱。每個 Bot 的 CLI 只讀未結案項目的第一頁，最多 100 筆。有下一頁時提示資料不完整，等我回覆顯示問號。失敗只列未結案、沒有較晚啟動派工的 failed 連結，結算超過七天即移除，無結算時間則保留。Agent 或專案不明時顯示破折號。
 
-上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](MASCOTS.md)。操作圖示與 Agent 圖示隨外掛附帶，來源及授權見 [ICON-LICENSES.md](ICON-LICENSES.md)。滑過 Agent 圖示或用鍵盤聚焦工作列可查看完整名稱。合併列依人數顯示前三種 Agent 與各自人數（窄面板前兩種），其餘以 +N 表示剩餘人數。找不到圖片時顯示中性圖示。
+上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](../MASCOTS.md)。操作圖示與 Agent 圖示隨外掛附帶，來源及授權見 [ICON-LICENSES.md](../ICON-LICENSES.md)。滑過 Agent 圖示或用鍵盤聚焦工作列可查看完整名稱。合併列依人數顯示前三種 Agent 與各自人數（窄面板前兩種），其餘以 +N 表示剩餘人數。找不到圖片時顯示中性圖示。
 
 ## 語言設定
 
@@ -16,7 +16,7 @@
 
 Orca 的外掛清單（manifest）不支援翻譯，因此面板名稱、指令、外掛說明與預設狀態列提示採中英並列。切換語言後，面板會在下次更新時套用，通常約 60 秒內生效。背景程式沒有直接讀取介面語言的 API，狀態列啟動時使用上次面板回報的語言，沒有紀錄時依序使用系統語言、英文。
 
-## 0.3.8 操作
+## 0.3.9 操作
 
 按齒輪原地編輯，按返回、齒輪或 Esc 離開。點部門群組可切回卡片，點其他工作分頁或剛完成切換顯示。模式、信箱分類和固定列以柔和底色標示選取。原有設定與四項權限不變。
 
@@ -88,10 +88,10 @@ agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機�
 ## 指令
 
 ```sh
-orca plugin validate plugin --json
-orca plugin test plugin --json
-orca plugin check plugin --json
-orca plugin inspect plugin --json
+orca plugin validate . --json
+orca plugin test . --json
+orca plugin check . --json
+orca plugin inspect . --json
 ```
 
 `test` 與 `check` 在本機執行程式碼，未經沙箱（`orca plugin test` 的說明）。只對自己信任的程式碼執行。
@@ -100,7 +100,7 @@ orca plugin inspect plugin --json
 
 ## 面板回歸測試
 
-在儲存庫根目錄執行 `orca plugin test plugin --json`，再用裝有 Playwright 的 Python 與 Edge 執行 `python dashboard_test.py`。後者只載入本機 HTML 和假資料，輸出目錄會印在第一行。HTML 的 DOM、捲動、瀏覽器事件及計時器需要瀏覽器，Orca 的元件測試工具無法掛載它。
+在儲存庫根目錄執行 `orca plugin test . --json`，再用裝有 Playwright 的 Python 與 Edge 執行 `python dashboard_test.py`。後者只載入本機 HTML 和假資料，輸出目錄會印在第一行。HTML 的 DOM、捲動、瀏覽器事件及計時器需要瀏覽器，Orca 的元件測試工具無法掛載它。
 
 | 行為 | Orca 測試 | 瀏覽器測試 |
 |---|---|---|
@@ -110,3 +110,7 @@ orca plugin inspect plugin --json
 | 同一頭像只讀一次、暫時失敗重試 | worker.test.ts 驗證頭像讀取與重試 | 多處引用同圖，首次失敗、再次成功、後續不重抓 |
 | 隱藏與卸載 | worker.test.ts 檢查背景計時器清理 | visibilitychange、pagehide 清空心跳與重試 |
 | 點擊目標 | worker-click.test.ts、logic.test.ts、dashboard.test.ts 驗證路由與信件 | 點 Bot、群組、worker，切換篩選及已讀 |
+
+## ??
+
+???????? [MIT ??](../LICENSE)????? MIT ????????????????????????????????????????[????](../ICON-LICENSES.md)?[????](../MASCOTS.md)?
