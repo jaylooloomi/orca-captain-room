@@ -549,6 +549,51 @@ test('詳情已回覆後，舊待答不復活，同項目新提問仍出現', as
   assert.equal(h.refresher.snapshot()?.waiting, 1)
 })
 
+test('回覆後清除同對話的舊等待，保留獨立工作', async () => {
+  let rows = [pendingQuestion]
+  const h = harness({ readQuestions: async () => rows, agents: [
+    { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting' },
+    { orcaSessionId: 'other', state: 'waiting' }
+  ] })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.waiting, 2)
+  await h.refresher.dismiss('demo')
+  rows = []
+  await h.minutes(1)
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
+test('不開詳情也會在下次查詢移除舊等待，保留其他對話和較新的等待', async () => {
+  for (const updatedAt of [99, 101]) {
+    let rows = [pendingQuestion]
+    const h = harness({ readQuestions: async () => rows, agents: [
+      { orcaSessionId: 'home', worktreeId: 'folder:demo', state: 'waiting', updatedAt },
+      { orcaSessionId: 'other', worktreeId: 'folder:demo', state: 'waiting' }
+    ] })
+    await h.refresher.tick()
+    rows = []
+    await h.minutes(1)
+    assert.equal(h.refresher.snapshot()?.waiting, updatedAt === 99 ? 1 : 2)
+    assert.ok(h.refresher.snapshot()?.mail.some(m => m.sessionId === 'other'))
+  }
+})
+
+test('較早的讀取失效仍會啟動 CLI', async () => {
+  const h = harness({ readQuestions: async () => [pendingQuestion] })
+  const first = h.refresher.tick()
+  await h.refresher.dismiss('demo')
+  await first
+  assert.ok(h.cliCalls.includes('bot list'))
+})
+
+test('找不到的項目不預先隱藏', async () => {
+  const item = { uid: 'q', title: '提問', status: 'needs-you', chat: { id: 'home' }, updatedAt: 0 }
+  const h = harness({ names: ['demo'], items: { demo: [item] } })
+  await h.refresher.dismiss('q')
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.waiting, 1)
+})
+
 test('較早開始的查詢不可跨過詳情確認或覆蓋較新的查詢', async () => {
   let resolveRead!: (rows: typeof pendingQuestion[]) => void
   const h = harness({ readQuestions: () => new Promise(resolve => { resolveRead = resolve }) })

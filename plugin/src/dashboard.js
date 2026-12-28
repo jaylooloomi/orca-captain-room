@@ -204,7 +204,7 @@ async function openTarget(target, m) {
       seen[stamp(m)] = true
       await orca.storage.set('seen', seen)
     }
-    problem =
+    problem = r.fallback ? t(r.message, r.fallback) :
       r.message?.includes('工作區') && target.kind === 'worker'
         ? t(r.message, 'Only the workspace opened, not the worker conversation.')
         : ''
@@ -413,11 +413,13 @@ function tree(parent) {
   const people = [...bots]
   if (snap.unassigned.length) people.push({ freeCrew: true, name: crewName, workers: snap.unassigned })
   if (mode === 0) {
-    if (!snap.groups.length) el('p', columns, '', create)
+    columns.classList.add('grouped')
+    const departments = el('div', columns)
+    if (!snap.groups.length) el('p', departments, '', create)
     const groups = ordered(snap.groups, prefs.groupOrder)
     const visible = groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
     if (snap.groups.length && !visible.length) {
-      const info = el('article', columns)
+      const info = el('article', departments)
       el(
         'p',
         info,
@@ -427,7 +429,7 @@ function tree(parent) {
       btn(info, t('去設定', 'Go to settings'), showSettings)
     }
     for (const g of visible) {
-      const a = card(columns, g.name, () =>
+      const a = card(departments, g.name, () =>
         openTarget({
           kind: 'group',
           name: g.name,
@@ -444,11 +446,12 @@ function tree(parent) {
       )
       memberList(a, g.members, g.id)
     }
+    const side = el('div', columns)
     if (snap.groupsFresh && snap.botsReady) {
       const assigned = new Set(groups.flatMap(g => g.members.map(b => b.id)))
       const loose = bots.filter(b => !assigned.has(b.id))
       if (loose.length) {
-        const a = card(columns, t('未分組', 'Ungrouped'))
+        const a = card(side, t('未分組', 'Ungrouped'))
         a.classList.add('ungrouped')
         const title = a.querySelector('h3')
         const hint = t('還沒分到群組的 Bot', 'Bots not yet assigned to a group')
@@ -459,10 +462,11 @@ function tree(parent) {
       }
     }
     if (snap.unassigned.length) {
-      const group = el('article', columns)
+      const group = el('article', side)
       person(group, { freeCrew: true, name: crewName })
       tasks(group, snap.unassigned)
     }
+    if (!side.childElementCount) side.remove()
   } else if (mode === 1) {
     for (const b of people.sort((a, b) => Number(!a.workers.length) - Number(!b.workers.length))) {
       const a = el('article', columns, b.workers.length ? '' : 'muted')
@@ -541,10 +545,9 @@ async function showDetail(m, bot) {
     t('去回覆', 'Go to reply'),
     () => {
       close()
-      void openTarget(m.open, m)
+      void openTarget({ ...m.open, replyId: m.itemId }, m)
     },
-    '',
-    true
+    'primary'
   )
   dialog.oncancel = (e) => {
     e.preventDefault()
@@ -585,13 +588,13 @@ async function showDetail(m, bot) {
   const updated = data.updatedAt || m.updatedAt
   time.textContent = t('更新時間 ', 'Updated ') + (updated ? new Date(updated).toLocaleString() : '—')
   if (data.state === 'unavailable') {
-    message.textContent = t('無法讀取內容，請到對話中查看', 'Content unavailable. Please check the conversation.')
+    message.textContent = t('無法讀取內容，請按「去回覆」查看', 'Content unavailable. Select Go to reply to view it.')
     return
   }
   if (data.state !== 'waiting') {
     message.textContent = t(
-      '讀取失敗，仍可前往對話回覆。',
-      'Could not load details. You can still reply in the conversation.'
+      '讀取失敗，仍可按「去回覆」。',
+      'Could not load details. You can still select Go to reply.'
     )
     return
   }
@@ -609,9 +612,9 @@ async function showDetail(m, bot) {
       'div',
       message,
       '',
-      t('另有 ' + n + ' 個附件，請到對話中查看', 'View ' + n + ' attachments in the conversation.')
+      t('另有 ' + n + ' 個附件，請按「去回覆」查看', 'View ' + n + ' attachments via Go to reply.')
     )
-  el('div', message, '', t('請到對話中回覆', 'Please reply in the conversation.'))
+  el('div', message, '', t('按「去回覆」開啟項目頁，無法開啟時改用對話。', 'Go to reply opens the item page or, if unavailable, the conversation.'))
 }
 
 let dragging,
@@ -1006,7 +1009,8 @@ function setup() {
       ['projects', modes[2]]
     ])
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
-    el('strong', display, '', t('顯示的部門', 'Visible departments'))
+    el('hr', display)
+    el('h4', display, '', t('顯示的部門', 'Visible departments'))
     el('small', display, 'hint', t('只影響群組模式', 'Only affects group mode'))
     if (prefs.groupOrder?.length)
       btn(display, t('恢復部門原本順序', 'Restore original department order'),
@@ -1100,8 +1104,7 @@ function setup() {
         render()
       } else void save(draft, true)
     },
-    '',
-    true
+    'primary'
   )
   next.disabled = step === 1 && !available(draft.pins).length
 }

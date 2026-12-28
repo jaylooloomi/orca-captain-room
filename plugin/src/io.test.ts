@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  sendItemLink,
   questionReaderFor,
   readQuestions,
   avatarKeyOf,
@@ -216,8 +217,10 @@ CREATE TABLE "item_links" (
     VALUES ('i',1,'b','c','demo','問題','needs_you',1,1,1,123,100,123);
     `)
     assert.deepEqual(await readQuestions(path), [
-      { uid: 'i', owner: 'b', chat: 'c', title: '問題', updatedAt: 123, status: 'needs_you' }
+      { uid: 'i', number: 1, owner: 'b', chat: 'c', title: '問題', updatedAt: 123, status: 'needs_you' }
     ])
+    db.exec("UPDATE items SET title=''")
+    assert.equal((await readQuestions(path))?.[0].title, '（無內容）')
     db.exec("INSERT INTO item_links VALUES ('i','dispatch','d',1)")
     db.exec("UPDATE items SET status='working'")
     assert.deepEqual((await readQuestions(path))?.[0].dispatchIds, ['d'])
@@ -238,4 +241,21 @@ test('不支援的平台不提供資料庫讀取器，Windows 讀取失敗仍可
   assert.equal(questionReaderFor('darwin'), undefined)
   assert.equal(questionReaderFor('linux'), undefined)
   assert.equal(questionReaderFor('win32'), readQuestions)
+})
+
+test('項目連結透過隱藏視窗送出，逾時即退回', async () => {
+  const calls: { args: string[]; timeout: number; hidden: boolean; uri?: string }[] = []
+  const url = 'orca://bot/demo?botItem=12'
+  for (const link of [url, url + '&x', url.replace('demo', 'bad/id'), url.replace('12', '01')]) {
+    const sent = await sendItemLink(link, 'win32', (_, args, options, done) => {
+      calls.push({ args, timeout: options.timeout, hidden: options.windowsHide, uri: options.env?.CAPTAIN_ITEM_URI })
+      done({ killed: true }, '')
+    }, 'demo')
+    assert.equal(sent, false)
+  }
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].timeout, 2500)
+  assert.equal(calls[0].hidden, true)
+  assert.equal(calls[0].uri, url)
+  assert.ok(!calls[0].args.join(' ').includes(url))
 })

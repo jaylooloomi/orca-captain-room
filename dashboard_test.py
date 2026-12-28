@@ -100,6 +100,7 @@ with sync_playwright() as engine:
     """)
     page.add_init_script("window.coldStart=true;window.details="+details)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
+    page.add_style_tag(content=".dark{--orca-background:#171717;--orca-foreground:#f0f0f0;--orca-muted-foreground:#acacac}")
     assert "讀取中" in page.locator("main").inner_text()
     assert not page.locator("form").count()
     page.evaluate("async()=>{coldStart=false;await update()}")
@@ -157,10 +158,11 @@ with sync_playwright() as engine:
     check_crests(".departments")
     shot("guide2")
     page.locator(".departments input").first.click()
-    for width in [360,700]:
+    for width in [320,360,619,620,700,1200]:
         for theme in ["light","dark"]:
             page.set_viewport_size(dict(width=width,height=800))
             page.evaluate("x=>document.documentElement.className=x",theme)
+            assert page.locator("form").bounding_box()["width"]==width
             shot(f"guide2-{width}-{theme}")
     page.locator(".departments input").first.click()
     click("下一步")
@@ -178,6 +180,9 @@ with sync_playwright() as engine:
         page.locator(".crest").last.evaluate("n=>n.decode()")
         assert page.locator(".crest").last.get_attribute("data-crest")=="general"
         shot("crests-"+theme)
+    page.evaluate("async()=>{data.groupsFresh=false;await update()}")
+    assert page.locator("section article").evaluate_all("ns=>ns.every(n=>n.offsetWidth>640)")
+    page.evaluate("async()=>{data.groupsFresh=true;await update()}")
     page.evaluate("async()=>{data.groups.pop();await update()}")
     page.set_viewport_size(dict(width=700,height=800))
     check("徽章優先序與完整單字","""async()=>{
@@ -219,6 +224,20 @@ with sync_playwright() as engine:
     loose=page.locator(".ungrouped")
     assert loose.locator(".person").count()==2
     assert loose.locator("h3 .crest[data-crest=general]").count()==1
+    page.evaluate("async()=>{data.groups.push({id:'empty',name:'Demo',members:[]});await update()}")
+    for width in [320,459,460,619,620,700,960,1200]:
+        page.set_viewport_size(dict(width=width,height=800))
+        cards=page.locator("section article").evaluate_all("ns=>ns.map(n=>n.getBoundingClientRect().toJSON())")
+        left=cards[:-2]
+        assert len(left)==2 and left[0]["bottom"]<=left[1]["top"]
+        assert all(c["x"]==left[0]["x"] for c in left),width
+        assert cards[-1]["x"]==cards[-2]["x"]
+        assert (cards[-2]["x"]>left[0]["x"])==(width>=620)
+        for theme in ["light","dark"]:
+            page.evaluate("x=>document.documentElement.className=x",theme)
+            shot(f"groups-{width}-{theme}")
+    page.set_viewport_size(dict(width=700,height=800))
+    page.evaluate("async()=>{data.groups.pop();await update()}")
     assert loose.locator("h3[data-order]").count()==0
     assert page.locator("article.ungrouped + article .crewIcon").count()==1
     loose.locator(".person").first.press("Alt+ArrowDown")
@@ -287,7 +306,7 @@ with sync_playwright() as engine:
                 if state=="waiting":
                     assert "包含測試資料" in body and "其他建議？" in body
                 if state=="unavailable":
-                    assert "無法讀取內容，請到對話中查看" in body and "題目？" not in body
+                    assert "無法讀取內容，請按「去回覆」查看" in body and "題目？" not in body
                 if state in ["answered","missing"]:
                     assert not page.locator(".row[data-key=k1]").count()
                     assert page.locator("dialog button:disabled").evaluate("n=>getComputedStyle(n).opacity")=="0.5"
@@ -300,7 +319,7 @@ with sync_playwright() as engine:
                     page.evaluate("async()=>{data.mail[1].status='needs-you';data.notice='';await update()}")
                 if state=="error":
                     click("去回覆")
-                    assert page.evaluate("last.kind==='bot'")
+                    assert page.evaluate("last.kind==='bot' && last.replyId==='demo'")
                 elif state=="waiting":
                     page.mouse.click(1,1)
                 elif state=="answered": click("關閉")
@@ -310,6 +329,11 @@ with sync_playwright() as engine:
                 assert not page.locator("dialog").count()
                 assert page.evaluate("calls['captain.detail']")==n+1
             assert page.evaluate("calls['captain.cancel']>0 && document.activeElement.dataset.key==='k1'")
+            assert page.locator("button[aria-pressed]").evaluate_all("""ns=>ns.every(n=>{
+                const s=getComputedStyle(n)
+                return s.borderWidth==='0px' && Number(s.fontWeight)<=500
+            })""")
+            page.locator("main>nav").screenshot(path=out/f"tabs-{key}.png")
             hover("main>nav button[aria-pressed=true]","selected-"+key)
             hover("main>nav button[aria-pressed=false]","tab-"+key)
             scroll_shots(".list","mail-"+key)
@@ -330,11 +354,16 @@ with sync_playwright() as engine:
             check("設定焦點",stable)
             check_crests(".departments")
             assert page.locator("form article h3").all_text_contents()==["固定在最上面的 Bot","工作檢視","信箱","重新設定"]
+            assert page.locator("form article hr + h4").inner_text()=="顯示的部門"
+            assert page.locator("form").bounding_box()["width"]==width
             recent=page.get_by_role("switch",name="信箱顯示『剛完成』")
             assert recent.get_attribute("aria-describedby")=="recentHint"
             assert page.locator("#recentHint").inner_text()=="列出 24 小時內做完的工作"
             assert page.locator("form").evaluate("n=>n.scrollWidth<=n.clientWidth")
-            shot(f"settings-{width}-{theme}")
+            for panel in [320,459,460,619,620,960,1200,width]:
+                page.set_viewport_size(dict(width=panel,height=800))
+                shot(f"settings-{panel}-{theme}")
+
             recent.scroll_into_view_if_needed()
             shot(f"settings-inbox-{width}-{theme}")
             switches=page.locator(".departments input")
@@ -449,6 +478,10 @@ with sync_playwright() as engine:
     pins.first.press("Alt+ArrowRight")
     assert page.evaluate("db.preferences.pins") == before
     headings=page.locator(".heading")
+    headings.first.press("Alt+ArrowDown")
+    assert page.evaluate("db.preferences.groupOrder[0]")=="g1"
+    headings.nth(1).press("Alt+ArrowUp")
+    assert "Demo Live" in headings.first.inner_text()
     headings.first.drag_to(headings.nth(1))
     assert page.evaluate("db.preferences.groupOrder[0]") == "g1"
     click("設定")
@@ -522,7 +555,7 @@ with sync_playwright() as engine:
             return [row,row.querySelector('i')].every(n=>getComputedStyle(n).color===expected)
         }""")
     check_waiting("live")
-    check("只改時間不重畫","async()=>{const n=document.querySelector('.row');n.focus();data.mail[0].updatedAt-=60000;await update();return document.activeElement===n&&n.querySelector('time').textContent==='1 分鐘前'}")
+    check("只改時間不重畫","async()=>{const n=document.querySelector('.row');n.focus();data.mail[0].updatedAt=Date.now()-60000;await update();return document.activeElement===n&&n.querySelector('time').textContent==='1 分鐘前'}")
     check("即時紅圈","document.querySelector('footer b')?.textContent==='2'")
     check("捲動","async()=>{document.querySelector('.list').scrollTop=120;await update();return document.querySelector('.list').scrollTop===120}")
     check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")

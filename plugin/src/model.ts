@@ -104,7 +104,7 @@ export interface Project {
 export type OpenTarget =
   | { kind: 'project'; workspaceId: string }
   /** `chatId` is the chat an item belongs to; without it the bot's Home Chat is opened. */
-  | { kind: 'bot'; botName: string; chatId?: string | null }
+  | { kind: 'bot'; botName: string; chatId?: string | null; replyId?: string }
   | { kind: 'group'; folderWorkspaceId: string | null; name: string }
   | {
       kind: 'worker'
@@ -114,6 +114,7 @@ export type OpenTarget =
     }
 
 export interface OpenResult {
+  fallback?: string
   /** null means switching may still be in progress. */
   ok: boolean | null
   message: string

@@ -395,11 +395,14 @@ export function createRefresher(deps: RefreshDeps) {
     return `等你 ${snap.waiting}`
   }
 
-  /**
-   * Builds the snapshot and publishes it only when something visible changed (content, count status or
-   * notices). The times are left out of the comparison, so a read that changed nothing does not repaint
-   * the panel or touch the status bar.
-   */
+  // 只移除同一 Bot 對話的舊等待。獨立工作與較新的等待由 Agent 清單決定。
+  function clearCachedWait(chat: string | null | undefined, updatedAt: number) {
+    if (!chat) return
+    agents = agents.filter(a => !(a.isBotChat && a.sessionId === chat &&
+      (a.state === 'waiting' || a.state === 'blocked') && (a.updatedAt ?? 0) <= updatedAt))
+  }
+
+  /** 比對可見內容，忽略更新時間，避免輪詢時重畫或重送狀態列。 */
   async function publish(): Promise<void> {
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
@@ -563,6 +566,7 @@ export function createRefresher(deps: RefreshDeps) {
     touchPanel,
     isOpen: () => isOpen(deps.now()),
     snapshot: () => snapshot,
+    questionNumber: (uid: string, owner: string) => questions?.find(q => q.uid === uid && q.owner === owner)?.number,
     /** The content version: changes whenever the snapshot the panel shows changes. */
     version: () => version,
     /** Clears a pending event timer, so a stopped worker starts no read afterwards. */
@@ -574,7 +578,9 @@ export function createRefresher(deps: RefreshDeps) {
       ++readSequence
       const row = questions?.find((q) => q.uid === id) ??
         [...itemsByBot.values()].flat().find((m) => m.itemId === id && m.status === 'needs-you')
-      dismissed.set(id, row?.updatedAt ?? 0)
+      if (!row) return
+      clearCachedWait('chat' in row ? row.chat : row.sessionId, row.updatedAt)
+      dismissed.set(id, row.updatedAt)
       await publish()
       await syncStatus()
     },
@@ -583,17 +589,22 @@ export function createRefresher(deps: RefreshDeps) {
       if (deps.readQuestions) {
         const sequence = ++readSequence
         const rows = await deps.readQuestions().catch(() => null)
-        if (sequence !== readSequence) return
-        questions = rows
-        if (rows) {
-          for (const [uid, updatedAt] of dismissed) {
-            const pending = rows.find((row) => row.uid === uid && row.status === 'needs_you')
-            if (!pending || pending.updatedAt > updatedAt) dismissed.delete(uid)
+        if (sequence === readSequence) {
+          if (rows) {
+            const waiting = new Set(rows.filter(q => q.status === 'needs_you').map(q => q.uid))
+            for (const q of questions ?? []) {
+              if (q.status === 'needs_you' && !waiting.has(q.uid)) clearCachedWait(q.chat, q.updatedAt)
+            }
+            for (const [uid, updatedAt] of dismissed) {
+              const pending = rows.find((row) => row.uid === uid && row.status === 'needs_you')
+              if (!pending || pending.updatedAt > updatedAt) dismissed.delete(uid)
+            }
           }
-        }
-        if (snapshot) {
-          await publish()
-          await syncStatus()
+          questions = rows
+          if (snapshot) {
+            await publish()
+            await syncStatus()
+          }
         }
       }
       await runCli()

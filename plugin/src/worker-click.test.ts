@@ -48,7 +48,7 @@ function fakeHost(opts: HostOpts = {}) {
     if (!fn) throw new Error('no captain.open handler')
     return fn(target) as Promise<{ ok: boolean; message: string }>
   }
-  return { orca: orca as unknown as OrcaWorkerApi, calls, click }
+  return { handlers, orca: orca as unknown as OrcaWorkerApi, calls, click }
 }
 
 const io: WorkerIo = {
@@ -57,6 +57,62 @@ const io: WorkerIo = {
   scanFolders: () => ({ ok: true, folders: [] }),
   readAvatar: () => ({ ok: false, reason: 'unavailable' })
 }
+
+test('去回覆只開啟對應項目，失敗或無編號改開對話', async () => {
+  for (const number of [12, 0, -2, 10000000000, '1&x', null]) {
+    for (const success of [true, false]) {
+      const h = fakeHost()
+      const links: string[] = []
+      const calls: string[] = []
+      const dispose = activate(h.orca, {
+        ...io,
+        openItem: async url => { links.push(url); return success },
+        cli: async args => {
+          calls.push(args.join(' '))
+          if (args[0] === 'bot' && args[1] === 'list') return ok({ bots: [{ id: 'demo', name: 'Demo' }] })
+          if (args[2] === 'list') return ok({ items: [{ uid: 'q', title: '問題', chat: { id: 'c' }, status: 'needs-you' }] })
+          if (args[2] === 'show') return ok({ item: { uid: 'q', number, status: 'needs-you' } })
+          return ok({})
+        }
+      }, 0)
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        await h.handlers.get('captain.detail')!({ id: 'q', token: 'test' })
+        const result = await h.click({ kind: 'bot', botName: 'Demo', chatId: 'c', replyId: 'q' })
+        assert.deepEqual(links, number === 12 ? ['orca://bot/demo?botItem=12'] : [])
+        if (number === 12 && success) {
+          assert.equal(calls.some(c => c.startsWith('plugin ') || c.includes('chats open')), false)
+        } else assert.match(result.message, /改用對話/)
+      } finally { dispose() }
+    }
+  }
+})
+
+test('已排隊的切換不會在項目頁送出後重開面板，資料庫編號依項目與 Bot 配對', async () => {
+  const h = fakeHost()
+  const links: string[] = []
+  const calls: string[] = []
+  const dispose = activate(h.orca, {
+    ...io,
+    readQuestions: async () => [1, 2].map(number => ({
+      uid: 'q' + number, number, title: '提問', owner: 'demo', chat: 'c', updatedAt: 10, status: 'needs_you' as const
+    })),
+    openItem: async url => { links.push(url); return true },
+    cli: async args => {
+      calls.push(args.join(' '))
+      return ok(args.join(' ') === 'bot list' ? { bots: [{ id: 'demo', name: 'Demo' }] } : {})
+    }
+  }, 0)
+  try {
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const chat = { kind: 'bot', botName: 'Demo', chatId: 'c' }
+    const first = h.click(chat)
+    await Promise.resolve()
+    await Promise.all([first, h.click({ ...chat, replyId: 'q2' })])
+    assert.deepEqual(links, ['orca://bot/demo?botItem=2'])
+    assert.equal(calls.some(c => c.startsWith('plugin ')), false)
+  } finally { dispose() }
+})
 
 const worker = { kind: 'worker' as const, sessionId: 'orca_session_id:aaa', worktreeId: 'wt-1', botName: null }
 const methods = (calls: { method: string }[]) => calls.map((c) => c.method)
