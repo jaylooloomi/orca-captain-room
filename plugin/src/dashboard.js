@@ -304,6 +304,7 @@ function warn(message) {
 }
 const stamp = (m) => JSON.stringify([m.key, m.updatedAt])
 let clickNumber = 0
+let lastSuccess = 0
 let pendingOpen = null
 function selectPin(id) {
   active = bots.find(b => b.id === id)?.name ?? ''
@@ -313,15 +314,19 @@ function selectPin(id) {
   }
 }
 function afterPaint() {
-  return new Promise(resolve => requestAnimationFrame(() => {
+  return new Promise(resolve => {
     const channel = new MessageChannel()
-    channel.port1.onmessage = () => {
+    const frame = requestAnimationFrame(() => channel.port2.postMessage(null))
+    const timer = setTimeout(finish, 50)
+    function finish() {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
       channel.port1.close()
       channel.port2.close()
       resolve()
     }
-    channel.port2.postMessage(null)
-  }))
+    channel.port1.onmessage = finish
+  })
 }
 async function openTarget(target, m) {
   if (editing) return
@@ -335,18 +340,18 @@ async function openTarget(target, m) {
     activeId: target.kind === 'bot' ? (bots.find((b) => b.name === target.botName)?.id ?? '') : ''
   }
 
-  pendingOpen ??= { first: token, previous: bots.find(b => b.name === active)?.id ?? '', success: 0 }
+  pendingOpen ??= { previous: bots.find(b => b.name === active)?.id ?? '' }
   selectPin(view.activeId)
   try {
-    await afterPaint()
+    if (!document.hidden) await afterPaint()
     const r = await orca.plugin.request('captain.open', { ...target, view })
-    if (token !== clickNumber) {
-      if (r.ok && pendingOpen && token > pendingOpen.success && token >= pendingOpen.first) {
-        pendingOpen.previous = view.activeId
-        pendingOpen.success = token
-      }
-      return
+    // Keep the newest confirmed click even if a later request already failed.
+    if (r.ok && token > lastSuccess) {
+      lastSuccess = token
+      if (pendingOpen) pendingOpen.previous = view.activeId
+      else selectPin(view.activeId)
     }
+    if (token !== clickNumber) return
     const previous = pendingOpen.previous
     pendingOpen = null
     if (!r.ok) {

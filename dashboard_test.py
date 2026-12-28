@@ -88,6 +88,7 @@ with sync_playwright() as engine:
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
+    window.nativeTimer=window.setTimeout
     window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
     window.clearTimeout=id=>delays.delete(id)
     window.data={groupsFresh:true,botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
@@ -124,7 +125,7 @@ with sync_playwright() as engine:
     probe.evaluate("""()=>{
       window.queue=[]
       const original=orca.plugin.request
-      orca.plugin.request=(key,arg)=>key==='captain.open'?new Promise(resolve=>queue.push({arg,resolve})):original(key,arg)
+      orca.plugin.request=(key,arg)=>key==='captain.open'?new Promise((resolve,reject)=>queue.push({arg,resolve,reject})):original(key,arg)
       window.pin=id=>document.querySelector('.pins [data-key="'+id+'"]')
       window.chosen=()=>document.querySelector('.pins [aria-pressed=true]')?.dataset.key
       window.pick=id=>{const start=performance.now();pin(id).click();return chosen()===id && performance.now()-start<50}
@@ -142,6 +143,40 @@ with sync_playwright() as engine:
         assert probe.evaluate("chosen()==='b1'")
         probe.evaluate("ok=>queue.shift().resolve({ok})",bool(index))
         assert probe.evaluate("chosen()")==('b1' if index else 'b2')
+    for late_success in [False,True]:
+        assert probe.evaluate("pick('b1') && pick('b2')")
+        probe.wait_for_function("queue.length===2")
+        probe.evaluate("queue.pop().resolve({ok:false})")
+        assert probe.evaluate("chosen()==='b2' && pendingOpen===null")
+        probe.evaluate("ok=>queue.shift().resolve({ok})",late_success)
+        assert probe.evaluate("chosen()")==('b1' if late_success else 'b2')
+    assert probe.evaluate("pick('b2')")
+    probe.wait_for_function("queue.length===1")
+    assert probe.evaluate("async()=>{await update();return chosen()==='b2'}")
+    probe.evaluate("queue.shift().reject(Error())")
+    assert probe.evaluate("chosen()==='b1' && pendingOpen===null")
+    probe.evaluate("""()=>{
+      window.raf=requestAnimationFrame
+      window.stubTimer=setTimeout
+      window.setTimeout=nativeTimer
+      window.requestAnimationFrame=fn=>{window.paused=fn;return 0}
+      pick('b2')
+    }""")
+    probe.wait_for_timeout(150)
+    assert probe.evaluate("queue.length===1")
+    probe.evaluate("paused();queue.shift().resolve({ok:true})")
+    probe.wait_for_timeout(80)
+    assert probe.evaluate("!queue.length && chosen()==='b2' && pendingOpen===null")
+    assert probe.evaluate("""()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true})
+      pick('b1')
+      delete document.hidden
+      window.requestAnimationFrame=raf
+      window.setTimeout=stubTimer
+      return queue.length===1
+    }""")
+    probe.evaluate("queue.shift().resolve({ok:true})")
+    assert probe.evaluate("chosen()==='b1' && pendingOpen===null")
     for width in [320,700]:
         probe.set_viewport_size(dict(width=width,height=900))
         for mask in range(16):
@@ -206,10 +241,16 @@ with sync_playwright() as engine:
                         maxima[i]=max(maxima[i],v)
                     if setting: sample.keyboard.press("Escape")
 
-        for width in [320,700]:
+        for width in [320,700,1200]:
             sample.set_viewport_size(dict(width=width,height=800))
             sample.locator('.settingsButton').click()
             assert sample.evaluate('''()=>[...document.querySelectorAll('nav,header,.list,nav button span,.actions button span')].every(n=>n.scrollWidth<=n.clientWidth+1)'''),(lang,width)
+            assert sample.evaluate("""()=>{
+              const button=document.querySelector('footer .mark')
+              const r=button.querySelector('.corner').getBoundingClientRect()
+              const others=[...button.querySelectorAll('span,b'),button.previousElementSibling]
+              return r.right<=innerWidth && others.every(n=>n.getBoundingClientRect().right<=r.left)
+            }"""),(lang,width)
             assert sample.evaluate('''()=>[...document.querySelectorAll('.corner')].every(icon=>{
               const rect=icon.getBoundingClientRect(), button=icon.closest('button')
               const label=button.closest('.chip')?.querySelector('button span:last-child') || button.querySelector('span:last-of-type')
