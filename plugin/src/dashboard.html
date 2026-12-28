@@ -12,6 +12,7 @@
         --fg: var(--orca-card-foreground, var(--orca-foreground, #22252b));
         --line: color-mix(in srgb, var(--fg) 16%, transparent);
         --hover: color-mix(in srgb, var(--fg) 8%, var(--bg));
+        --card-line: color-mix(in srgb, var(--fg) 29%, var(--bg));
         --red: #c12630;
       }
       .dark {
@@ -163,7 +164,7 @@
       .project {
         opacity: 0.7;
       }
-      .project + .task {
+      .project ~ .task {
         padding-left: 50px;
       }
       footer {
@@ -171,7 +172,7 @@
         min-height: 0;
         display: flex;
         flex-direction: column;
-        border-top: 1px solid var(--line);
+        border-top: 1px solid var(--card-line);
       }
       footer nav {
         gap: 3px;
@@ -317,10 +318,10 @@
       .chip, .mark, article {position:relative}
       .chip {max-width:100%}
       .pins .chip button.flat, .mark .corner {
-        position:absolute; right:-3px; top:-4px; z-index:1;
+        position:absolute; right:-12px; top:-9px; z-index:1;
       }
       .pins .chip button.flat {
-        display:grid; place-items:center; padding:0; width:24px; height:24px;
+        display:grid; place-items:start end; padding:0; width:24px; height:24px;
         min-height:24px; border:0; background:transparent;
       }
       .corner {
@@ -331,13 +332,13 @@
       .corner svg {width:11px; height:11px; stroke-width:2.6}
       .mark {overflow:visible}
       .mark::after {
-        content:''; position:absolute; width:24px; height:24px; top:-5px; right:-4px;
+        content:''; position:absolute; width:24px; height:24px; top:-9px; right:-12px;
       }
       .mark[aria-pressed=false] .corner {background:color-mix(in srgb,var(--secondary) 48%,var(--bg))}
       .mark[aria-pressed=false], .dim {opacity:.58}
       .settingsButton.selected {background:var(--hover)}
       .grouped article > .choice {position:absolute;right:10px;top:8px;padding:0;min-height:28px}
-      .grouped .heading {padding-right:44px;height:28px}
+      .grouped :is(.heading, .extraHeading) {padding-right:44px;height:28px}
       header .breadcrumb {color:var(--secondary)}
       .list article {overflow-wrap:anywhere}
       .breadcrumb button { padding: 0 2px; min-height: 28px; }
@@ -578,7 +579,7 @@
         outline-offset: -2px;
       }
       article {
-        border-color: color-mix(in srgb, var(--orca-border, var(--line)) 50%, transparent);
+        border-color: var(--card-line);
         border-radius: calc(var(--radius) + 4px);
         background: var(--orca-card, var(--bg));
         box-shadow: 0 1px 3px #0001;
@@ -646,7 +647,7 @@
       .split:before {
         content: '';
         height: 1px;
-        background: var(--orca-border, var(--line));
+        background: var(--card-line);
       }
       .split:is(:hover, .moving):before {
         height: 3px;
@@ -750,13 +751,38 @@
       }
       .actions, .top {flex-wrap:wrap}
       header .top {flex-wrap:nowrap}
-      .actions button span, .list article button span, form button span, nav button span {
+      .actions button span, .list article button span, form button span {
         white-space:normal; overflow-wrap:anywhere;
       }
-      main > nav button:not(:first-child), footer nav button:last-child {padding-right:17px}
-      nav button {min-height:28px}
-      footer nav button.flat:last-child {padding-right:17px}
-      header .pins button[aria-pressed] {padding-right:19px}
+      .pins {gap:12px; padding-right:2px}
+      nav {flex-wrap:nowrap; padding-right:13px}
+      nav button {min-height:28px; justify-content:center}
+      main > nav + section {border-top:1px solid var(--line); scrollbar-gutter:stable}
+      main > nav {
+        border-bottom:0;
+        display:grid;
+        grid-template-columns:repeat(3, minmax(0, 1fr));
+        width:max-content;
+        max-width:100%;
+        gap:12px;
+      }
+      footer nav {padding:10px 18px 8px 6px}
+      footer .mark .corner, footer .mark::after {right:-17px}
+      footer nav button.flat {min-width:max-content}
+      @media (max-width: 500px) {
+        footer nav {gap:1px; font-size:11px}
+        footer nav button.flat {padding-inline:2px; gap:2px}
+      }
+      @media (max-width: 430px) {
+        footer nav:is(:lang(es),:lang(fr),:lang(pt),:lang(ru),:lang(tr),:lang(de)) {
+          font-family:Arial,sans-serif; font-size:min(11px, 2.7vw);
+        }
+        footer nav:lang(pt) {font-size:min(11px,2.4vw); padding-left:3px}
+        footer nav:is(:lang(es),:lang(fr),:lang(pt),:lang(ru),:lang(tr),:lang(de)) button.flat {padding-inline:1px; gap:1px}
+        main > nav {gap:12px; padding-left:6px}
+        main > nav button {padding-inline:6px}
+        main > nav:is(:lang(es),:lang(pt),:lang(fr),:lang(tr)) {font-size:min(13px,3.25vw); line-height:16px}
+      }
     </style>
   </head>
   <body>

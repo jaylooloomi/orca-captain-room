@@ -88,6 +88,7 @@ with sync_playwright() as engine:
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
+    window.nativeTimer=window.setTimeout
     window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
     window.clearTimeout=id=>delays.delete(id)
     window.data={groupsFresh:true,botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
@@ -116,9 +117,100 @@ with sync_playwright() as engine:
     window.last=v;return {ok:true}
     }}})
     """
+    probe=browser.new_page(locale="zh-TW",viewport=dict(width=700,height=900))
+    probe.add_init_script(fixture)
+    probe.goto((Path(__file__).parent/'plugin/src/dashboard.html').resolve().as_uri()+'#saved')
+    probe.wait_for_selector(".heading")
+    assert probe.evaluate("prefs.showLoose && prefs.showCrew && prefs.pins.length===2")
+    probe.evaluate("""()=>{
+      window.queue=[]
+      const original=orca.plugin.request
+      orca.plugin.request=(key,arg)=>key==='captain.open'?new Promise((resolve,reject)=>queue.push({arg,resolve,reject})):original(key,arg)
+      window.pin=id=>document.querySelector('.pins [data-key="'+id+'"]')
+      window.chosen=()=>document.querySelector('.pins [aria-pressed=true]')?.dataset.key
+      window.pick=id=>{const start=performance.now();pin(id).click();return chosen()===id && performance.now()-start<50}
+    }""")
+    assert probe.evaluate("pick('b2') && !queue.length")
+    probe.wait_for_function("queue.length===1")
+    probe.wait_for_timeout(2000)
+    assert probe.evaluate("chosen()==='b2' && queue[0].arg.view.activeId==='b2'")
+    probe.evaluate("queue.shift().resolve({ok:false})")
+    assert probe.evaluate("chosen()==='b1'")
+    for index in [1,0]:
+        assert probe.evaluate("pick('b2') && pick('b1')")
+        probe.wait_for_function("queue.length===2")
+        probe.evaluate("i=>queue.splice(i,1)[0].resolve({ok:true})",index)
+        assert probe.evaluate("chosen()==='b1'")
+        probe.evaluate("ok=>queue.shift().resolve({ok})",bool(index))
+        assert probe.evaluate("chosen()")==('b1' if index else 'b2')
+    for late_success in [False,True]:
+        assert probe.evaluate("pick('b1') && pick('b2')")
+        probe.wait_for_function("queue.length===2")
+        probe.evaluate("queue.pop().resolve({ok:false})")
+        assert probe.evaluate("chosen()==='b2' && pendingOpen===null")
+        probe.evaluate("ok=>queue.shift().resolve({ok})",late_success)
+        assert probe.evaluate("chosen()")==('b1' if late_success else 'b2')
+    assert probe.evaluate("pick('b2')")
+    probe.wait_for_function("queue.length===1")
+    assert probe.evaluate("async()=>{await update();return chosen()==='b2'}")
+    probe.evaluate("queue.shift().reject(Error())")
+    assert probe.evaluate("chosen()==='b1' && pendingOpen===null")
+    probe.evaluate("""()=>{
+      window.raf=requestAnimationFrame
+      window.stubTimer=setTimeout
+      window.setTimeout=nativeTimer
+      window.requestAnimationFrame=fn=>{window.paused=fn;return 0}
+      pick('b2')
+    }""")
+    probe.wait_for_timeout(150)
+    assert probe.evaluate("queue.length===1")
+    probe.evaluate("paused();queue.shift().resolve({ok:true})")
+    probe.wait_for_timeout(80)
+    assert probe.evaluate("!queue.length && chosen()==='b2' && pendingOpen===null")
+    assert probe.evaluate("""()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true})
+      pick('b1')
+      delete document.hidden
+      window.requestAnimationFrame=raf
+      window.setTimeout=stubTimer
+      return queue.length===1
+    }""")
+    probe.evaluate("queue.shift().resolve({ok:true})")
+    assert probe.evaluate("chosen()==='b1' && pendingOpen===null")
+    for width in [320,700]:
+        probe.set_viewport_size(dict(width=width,height=900))
+        for mask in range(16):
+            delta=probe.evaluate("""async mask=>{
+              if(editing)showSettings()
+              data.groups=[{id:'demo',name:'Demo',members:data.bots.slice(0,mask&1?-1:undefined)}]
+              data.unassigned=mask&2?[{...data.bots[0].workers[0],botName:null}]:[]
+              await update()
+              await save({...prefs,showLoose:!!(mask&4),showCrew:!!(mask&8)})
+              const rects=()=>Object.fromEntries([...document.querySelectorAll('.grouped article')].map(n=>{
+                const {x,y,width,height}=n.getBoundingClientRect()
+                return [n.querySelector('.heading,.extraHeading').textContent,[x,y,width,height]]
+              }))
+              const before=rects()
+              if(Object.keys(before).length!==1+Number((mask&5)===5)+Number((mask&10)===10))throw Error(mask)
+              showSettings()
+              const after=rects()
+              if(Object.keys(after).length!==3 || document.querySelectorAll('.grouped [role=switch]').length!==3)throw Error(mask)
+              return Math.max(...Object.keys(before).flatMap(k=>before[k].map((v,i)=>Math.abs(v-after[k][i]))))
+            }""",mask)
+            assert delta<=1,(width,mask,delta)
+            if mask==12:
+                probe.locator(".ungrouped").scroll_into_view_if_needed()
+                probe.screenshot(path=out/f'empty-{width}.png')
+    for name in ['未分組','自由船員','Demo']:
+        probe.get_by_role("switch",name=name,exact=True).press("Space")
+    probe.keyboard.press("Escape")
+    assert probe.get_by_text("所有卡片都已隱藏，按齒輪即可開啟。").count()==1
+    assert probe.evaluate("!db.preferences.showCrew && !db.preferences.showLoose && db.preferences.pins.length===2")
+    probe.close()
+    maxima=[0,0,0]
     for lang in ['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de']:
         sample=browser.new_page(locale='fr' if lang=='en' else 'en',viewport={'width':320,'height':800})
-        sample.add_init_script(fixture+f";orca.locale='{lang}';Object.assign(db.preferences,{{everyone:true,projects:true}})")
+        sample.add_init_script(fixture+f";orca.locale='{lang}';Object.assign(db.preferences,{{everyone:true,projects:true,done:true}})")
         sample.goto((Path(__file__).parent/'plugin/src/dashboard.html').resolve().as_uri()+'#saved')
         sample.wait_for_selector('.heading')
         assert sample.evaluate('document.documentElement.lang')==lang
@@ -126,17 +218,46 @@ with sync_playwright() as engine:
           /\\p{L}/u.test(s) && JSON.stringify(s.match(/[{][^}]+[}]/g))===JSON.stringify(row[0].match(/[{][^}]+[}]/g)))) &&
           ['zh-TW','zh-Hant','zh-HK','zh-MO','zh-Hans','zh-CN','zz'].map(language).join()==='zh-Hant,zh-Hant,zh-Hant,zh-Hant,zh,zh,en' &&
           Object.values(messages).every(row=>row.every((s,i)=>[1,2,4].includes(i)||!/[一-鿿]/.test(s)))''')
-        for width in [320,700]:
+        for width in [320,596,700,1200]:
+            sample.set_viewport_size(dict(width=width,height=800))
+            for theme in ['light','dark']:
+                sample.evaluate("v=>document.documentElement.className=v",theme)
+                for setting in [False,True]:
+                    if setting: sample.locator('.settingsButton').click()
+                    values=sample.evaluate("""()=>{
+                      const tabs=[...document.querySelectorAll('main>nav button')]
+                      const widths=tabs.map(t=>t.getBoundingClientRect().width)
+                      const offsets=tabs.map(t=>{
+                        const range=document.createRange()
+                        range.selectNodeContents(t.querySelector('span'))
+                        const r=range.getBoundingClientRect(), b=t.getBoundingClientRect()
+                        return [Math.abs(r.left+r.right-b.left-b.right)/2,Math.abs(r.top+r.bottom-b.top-b.bottom)/2]
+                      })
+                      return [Math.max(...widths)-Math.min(...widths),...offsets.flat(),
+                        ...Array.from(document.querySelectorAll('nav,nav button span'),n=>Math.max(0,n.scrollWidth-n.clientWidth))]
+                    }""")
+                    assert max(values)<=.5,(lang,width,setting,values)
+                    for i,v in enumerate([values[0],max(values[1:7:2]),max(values[2:7:2])]):
+                        maxima[i]=max(maxima[i],v)
+                    if setting: sample.keyboard.press("Escape")
+
+        for width in [320,700,1200]:
             sample.set_viewport_size(dict(width=width,height=800))
             sample.locator('.settingsButton').click()
             assert sample.evaluate('''()=>[...document.querySelectorAll('nav,header,.list,nav button span,.actions button span')].every(n=>n.scrollWidth<=n.clientWidth+1)'''),(lang,width)
+            assert sample.evaluate("""()=>{
+              const button=document.querySelector('footer .mark')
+              const r=button.querySelector('.corner').getBoundingClientRect()
+              const others=[...button.querySelectorAll('span,b'),button.previousElementSibling]
+              return r.right<=innerWidth && others.every(n=>n.getBoundingClientRect().right<=r.left)
+            }"""),(lang,width)
             assert sample.evaluate('''()=>[...document.querySelectorAll('.corner')].every(icon=>{
               const rect=icon.getBoundingClientRect(), button=icon.closest('button')
               const label=button.closest('.chip')?.querySelector('button span:last-child') || button.querySelector('span:last-of-type')
               return rect.width===17 && rect.height===17 && button.offsetHeight>=24 && button.offsetWidth>=24 &&
                 (!label || label.getBoundingClientRect().right<=rect.left+1)
             }) && [...document.querySelectorAll('.grouped .choice input')].every(n=>{
-              const r=n.getBoundingClientRect(), card=n.closest('article'), h=card.querySelector('.heading').getBoundingClientRect()
+              const r=n.getBoundingClientRect(), card=n.closest('article'), h=card.querySelector('.heading,.extraHeading').getBoundingClientRect()
               return Math.abs((r.top+r.bottom-h.top-h.bottom)/2)<1 && Math.abs(card.getBoundingClientRect().right-r.right-11)<1
             })'''),(lang,width)
             sample.screenshot(path=out/f'{lang}-{width}.png')
@@ -154,6 +275,7 @@ with sync_playwright() as engine:
         }'''),lang
         sample.close()
     page.add_init_script(fixture)
+    print("tab maxima",maxima)
     for locale,names in [("en-US",["Departments","Everyone","Projects"]),("zh-TW",["部門群組","全員集合","專案總覽"])]:
         narrow=browser.new_page(locale=locale,viewport={"width":320,"height":800})
         narrow.add_init_script(fixture+"""
@@ -254,7 +376,7 @@ with sync_playwright() as engine:
         scroll_shots(".mates","guide-"+theme)
     page.set_viewport_size(dict(width=700,height=800))
     click("下一步")
-    assert page.locator(".departments input").count()==3
+    assert page.locator(".departments input").count()==5
     assert page.locator(".departments .crest").count()==3
     def check_crests(selector):
         page.locator(selector+" .crest").evaluate_all("ns=>Promise.all(ns.map(n=>n.decode()))")
@@ -279,11 +401,11 @@ with sync_playwright() as engine:
     assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
     check_crests(".heading")
     from PIL import Image
-    geometry = '''()=>[...document.querySelectorAll('.pins button[data-order],nav button,section article,.split')].flatMap(n=>{
+    geometry = '''()=>[...document.querySelectorAll('.pins button[data-order],nav button,section article:not(:has(.extraHeading + p.muted)),.split')].flatMap(n=>{
       const {x,y,width,height}=n.getBoundingClientRect()
       return [x,y,width,height]
     })'''
-    for width in [320,700,1200]:
+    for width in [320,596,700,1200]:
         page.set_viewport_size(dict(width=width,height=800))
         before=page.evaluate(geometry)
         shot(f"before-{width}")
@@ -497,7 +619,7 @@ with sync_playwright() as engine:
                     page.evaluate("async()=>{data.mail[1].status='needs-you';data.notice='';await update()}")
                 if state=="error":
                     click("去回覆")
-                    assert page.evaluate("last.kind==='bot' && last.replyId==='demo'")
+                    page.wait_for_function("window.last?.kind==='bot' && last.replyId==='demo'")
                 elif state=="waiting":
                     page.mouse.click(1,1)
                 elif state=="answered": click("關閉")
@@ -541,7 +663,7 @@ with sync_playwright() as engine:
             page.locator("footer .mark").scroll_into_view_if_needed()
             shot(f"settings-inbox-{width}-{theme}")
             switches=page.locator(".grouped input")
-            assert switches.count()==3
+            assert switches.count()==5
             switches.first.click()
             assert page.evaluate("db.preferences.hiddenGroups.join()==='g0'")
             hover(".grouped .choice","switch-"+key)
@@ -574,7 +696,7 @@ with sync_playwright() as engine:
     assert page.locator("time").nth(6).inner_text()=="—"
     page.evaluate("async()=>{data.mail[1].open={kind:'worker',sessionId:'demo'};await update()}")
     page.locator(".row").nth(1).click()
-    assert page.evaluate("last.kind==='worker'&&!document.querySelector('dialog')")
+    page.wait_for_function("window.last?.kind==='worker'&&!document.querySelector('dialog')")
     page.evaluate("async()=>{data.mail[1].open={kind:'bot',botName:'demo'};await update()}")
     assert "3 位 worker" in page.locator(".row").nth(1).get_attribute("data-tip")
     assert page.locator(".row").count()==20
@@ -588,9 +710,9 @@ with sync_playwright() as engine:
                 shot(f"{width}-{theme}-{i}")
             hover(".projectLink.muted",f"project-{width}-{theme}")
             page.locator(".projectLink.muted").first.click()
-            assert page.evaluate("last.workspaceId==='main5'")
+            page.wait_for_function("window.last?.workspaceId==='main5'")
             page.locator(".projectLink.heading").first.click()
-            assert page.evaluate("last.workspaceId==='main0'")
+            page.wait_for_function("window.last?.workspaceId==='main0'")
     click("部門群組")
     page.set_viewport_size(dict(width=320,height=680))
     page.evaluate("window.detail='waiting'")
@@ -710,13 +832,14 @@ with sync_playwright() as engine:
     page.evaluate("async()=>{data.groups.splice(3);await update()}")
     for selector,kind in [(".pins button","bot"),(".heading","group"),(".task","worker")]:
         page.locator(selector).first.click()
-        assert page.evaluate("last.kind")==kind
+        page.wait_for_function("k=>window.last?.kind===k",arg=kind)
     click("等我回覆")
     page.locator(".row").first.click()
     click("專案總覽")
     assert page.locator(".row").count()==2
     click("剛完成")
     page.locator(".row").first.click()
+    page.wait_for_selector(".row.muted")
     assert page.locator(".row.muted").count()==1 and page.locator(".row").count()==3
     click("全部")
     click("部門群組")
@@ -900,7 +1023,7 @@ with sync_playwright() as engine:
     assert page.locator(".pins button").nth(1).get_attribute("aria-pressed")=="true"
     assert page.locator(".row.in-progress").count()==14
     page.locator(".pins button").first.click()
-    assert page.evaluate("last.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
+    page.wait_for_function("window.last?.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
     assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
     browser.close()
     assert not failures,failures

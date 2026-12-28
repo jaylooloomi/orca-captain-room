@@ -304,6 +304,30 @@ function warn(message) {
 }
 const stamp = (m) => JSON.stringify([m.key, m.updatedAt])
 let clickNumber = 0
+let lastSuccess = 0
+let pendingOpen = null
+function selectPin(id) {
+  active = bots.find(b => b.id === id)?.name ?? ''
+  for (const button of root.querySelectorAll('.pins [data-order="pins"]')) {
+    const pressed = String(button.dataset.key === id)
+    if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed)
+  }
+}
+function afterPaint() {
+  return new Promise(resolve => {
+    const channel = new MessageChannel()
+    const frame = requestAnimationFrame(() => channel.port2.postMessage(null))
+    const timer = setTimeout(finish, 50)
+    function finish() {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      channel.port1.close()
+      channel.port2.close()
+      resolve()
+    }
+    channel.port1.onmessage = finish
+  })
+}
 async function openTarget(target, m) {
   if (editing) return
   const token = ++clickNumber
@@ -316,20 +340,38 @@ async function openTarget(target, m) {
     activeId: target.kind === 'bot' ? (bots.find((b) => b.name === target.botName)?.id ?? '') : ''
   }
 
+  pendingOpen ??= { previous: bots.find(b => b.name === active)?.id ?? '' }
+  selectPin(view.activeId)
   try {
+    if (!document.hidden) await afterPaint()
     const r = await orca.plugin.request('captain.open', { ...target, view })
+    // Keep the newest confirmed click even if a later request already failed.
+    if (r.ok && token > lastSuccess) {
+      lastSuccess = token
+      if (pendingOpen) pendingOpen.previous = view.activeId
+      else selectPin(view.activeId)
+    }
     if (token !== clickNumber) return
-    if (!r.ok) return warn(openMessage(r, target))
-    active = target.kind === 'bot' ? target.botName : ''
+    const previous = pendingOpen.previous
+    pendingOpen = null
+    if (!r.ok) {
+      selectPin(previous)
+      return warn(openMessage(r, target))
+    }
     if (m?.status === 'done') {
       const recent = new Set(recentRows().map(stamp))
       seen = Object.fromEntries(Object.entries(seen).filter(([key]) => recent.has(key)))
       seen[stamp(m)] = true
       await orca.storage.set('seen', seen)
     }
+    if (token !== clickNumber) return
     problem = r.fallback || r.code === 'workspace' ? openMessage(r, target) : ''
-    render()
+    if (m?.status === 'done') render()
+    else root.querySelector('aside').textContent = problem || noticeText(snap?.notice)
   } catch {
+    if (token !== clickNumber) return
+    if (pendingOpen) selectPin(pendingOpen.previous)
+    pendingOpen = null
     warn(t('Couldnotopenorsave'))
   }
 }
@@ -534,16 +576,17 @@ function tree(parent) {
   if (mode === 0) {
     columns.classList.add('grouped')
     const departments = el('div', columns)
-    if (!snap.groups.length) el('p', departments, '', create)
+    const allOff = !prefs.showLoose && !prefs.showCrew
+    if (!snap.groups.length && (!allOff || editing)) el('p', departments, '', create)
     const groups = ordered(snap.groups, prefs.groupOrder)
     const visible = editing ? groups : groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
-    if (snap.groups.length && !visible.length) {
+    if (!editing && (snap.groups.length || allOff) && !visible.length) {
       const info = el('article', departments)
       el(
         'p',
         info,
         '',
-        t('AlldepartmentsarehiddenShowt')
+        t(allOff ? 'cardsHidden' : 'AlldepartmentsarehiddenShowt')
       )
       btn(info, t('Gotosettings'), showSettings)
     }
@@ -572,27 +615,37 @@ function tree(parent) {
       }
       memberList(a, g.members, g.id)
     }
-    const side = el('div', columns)
-    if (snap.groupsFresh && snap.botsReady) {
-      const assigned = new Set(groups.flatMap(g => g.members.map(b => b.id)))
-      const loose = bots.filter(b => !assigned.has(b.id))
-      if (loose.length) {
-        const a = card(side, t('Ungrouped'))
+    const assigned = new Set(groups.flatMap(g => g.members.map(b => b.id)))
+    const loose = snap.groupsFresh && snap.botsReady ? bots.filter(b => !assigned.has(b.id)) : []
+    const cards = [
+      { key: 'showLoose', name: t('Ungrouped'), rows: loose },
+      { key: 'showCrew', name: crewName, rows: snap.unassigned }
+    ]
+    // Only cards visible outside settings establish the second column.
+    const shown = ({ key, rows }) => prefs[key] && rows.length
+    const side = cards.some(shown) ? el('div', columns) : departments
+    for (const { key, name, rows } of [...cards.filter(shown), ...cards.filter(c => editing && !shown(c))]) {
+      const a = key === 'showLoose' ? card(side, name) : el('article', side)
+      if (key === 'showLoose') {
         a.classList.add('ungrouped')
         const title = a.querySelector('h3')
+        title.classList.add('extraHeading')
         const hint = t('Botsnotyetassignedtoagroup')
         title.dataset.tip = title.querySelector('span').dataset.tip = hint
         title.setAttribute('aria-description', hint)
         departmentCrest(title, '')
-        memberList(a, loose)
+        if (rows.length) memberList(a, rows)
+      } else {
+        person(a, { freeCrew: true, name }).classList.add('extraHeading')
+        tasks(a, rows)
+      }
+      if (!rows.length) el('p', a, 'muted', t('noneYet'))
+      if (editing) {
+        a.classList.toggle('dim', !prefs[key])
+        const toggle = choice(a, '', prefs[key], on => save({ ...prefs, [key]: on }))
+        toggle.querySelector('input').setAttribute('aria-label', name)
       }
     }
-    if (snap.unassigned.length) {
-      const group = el('article', side)
-      person(group, { freeCrew: true, name: crewName })
-      tasks(group, snap.unassigned)
-    }
-    if (!side.childElementCount) side.remove()
   } else if (mode === 1) {
     for (const b of people.sort((a, b) => Number(!a.workers.length) - Number(!b.workers.length))) {
       const a = el('article', columns, b.workers.length ? '' : 'muted')
@@ -934,7 +987,7 @@ let popup,
   confirming = false,
   saving = false,
   viewKey = ''
-const defaults = () => ({ pins: [], hiddenGroups: [], everyone: false, projects: false, done: true })
+const defaults = () => ({ pins: [], hiddenGroups: [], showLoose: true, showCrew: true, everyone: false, projects: false, done: true })
 const available = (ids) => ids.filter((id) => bots.some((b) => b.id === id))
 const addTitle = t('Pinbots')
 const lastReason = t('Keepatleastonefirstmate')
@@ -1120,6 +1173,9 @@ function departmentChoices(parent, options, change) {
       avatar(chip, member)
       el('span', chip, '', member.reachable === false ? t('Unavailablemember') : member.name)
     }
+  }
+  for (const [key, name] of [['showLoose', t('Ungrouped')], ['showCrew', crewName]]) {
+    choice(el('div', parent, 'department'), name, options[key], on => change({ ...draft, [key]: on }))
   }
 }
 let editing = false, mailScroll = 0
