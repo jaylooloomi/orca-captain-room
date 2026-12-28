@@ -106,6 +106,23 @@ with sync_playwright() as engine:
     window.last=v;return {ok:true}
     }}})
     """
+    for lang in ['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de']:
+        sample=browser.new_page(locale='fr' if lang=='en' else 'en',viewport={'width':320,'height':800})
+        sample.add_init_script(fixture+f";orca.locale='{lang}';Object.assign(db.preferences,{{everyone:true,projects:true}})")
+        sample.goto((Path(__file__).parent/'plugin/src/dashboard.html').resolve().as_uri()+'#saved')
+        sample.wait_for_selector('.heading')
+        assert sample.evaluate('document.documentElement.lang')==lang
+        assert sample.evaluate('''()=>Object.values(messages).every(row=>row.length===11&&row.every(s=>
+          s.trim() && JSON.stringify(s.match(/[{][^}]+[}]/g))===JSON.stringify(row[0].match(/[{][^}]+[}]/g)))) &&
+          ['zh-TW','zh-Hant','zh-HK','zh-CN','zz'].map(language).join()==='zh-Hant,zh-Hant,zh-Hant,zh,en' &&
+          Object.values(messages).every(row=>row.every((s,i)=>[1,2,4].includes(i)||!/[一-鿿]/.test(s)))''')
+        for width in [320,700]:
+            sample.set_viewport_size(dict(width=width,height=800))
+            sample.locator('.settingsButton').click()
+            assert sample.evaluate('''()=>[...document.querySelectorAll('nav,header,.list,nav button span,.actions button span')].every(n=>n.scrollWidth<=n.clientWidth+1)'''),(lang,width)
+            sample.screenshot(path=out/f'{lang}-{width}.png')
+            sample.keyboard.press('Escape')
+        sample.close()
     page.add_init_script(fixture)
     for locale,names in [("en-US",["Departments","Everyone","Projects"]),("zh-TW",["部門群組","全員集合","專案總覽"])]:
         narrow=browser.new_page(locale=locale,viewport={"width":320,"height":800})

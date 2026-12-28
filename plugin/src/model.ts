@@ -115,6 +115,7 @@ export type OpenTarget =
     }
 
 export interface OpenResult {
+  code?: 'workspace'
   fallback?: string
   /** null means switching may still be in progress. */
   ok: boolean | null

@@ -3,7 +3,7 @@
   "id": "captain-room",
   "name": "船長室 CaptainRoom",
   "version": "0.3.6",
-  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。",
+  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。 Department and inbox panel. Runs local Orca commands and reads group, item and avatar data. Opens workspaces, terminals and Orca links. No internet access.",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -14,7 +14,7 @@
     "panels": [
       {
         "id": "captain-room",
-        "title": "船長室",
+        "title": "船長室 CaptainRoom",
         "icon": "layers",
         "entry": "src/dashboard.html",
         "ui": "html"
@@ -27,16 +27,16 @@
     "commands": [
       {
         "id": "captain-room.open",
-        "title": "船長室：打開面板"
+        "title": "船長室：打開面板 / Open CaptainRoom"
       }
     ],
     "statusBarItems": [
       {
         "id": "waiting",
-        "text": "等你 ?",
+        "text": "等你 / Needs you ?",
         "icon": "bell",
         "tone": "neutral",
-        "tooltip": "船長室：等你回覆的數量；按一下打開面板",
+        "tooltip": "船長室：等你回覆的數量；按一下打開面板 / Replies needed. Open CaptainRoom",
         "command": "captain-room.open"
       }
     ]

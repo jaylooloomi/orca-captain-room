@@ -1,3 +1,4 @@
+import { statusLabel } from './status-label'
 // The refresh logic, with every side effect injected so it can be tested without Orca.
 // The worker wires the real CLI, storage and timers into `createRefresher`. Agent state comes from
 // `orca agent list` only; the host API is used only when a worker is clicked (see worker.ts).
@@ -407,10 +408,7 @@ export function createRefresher(deps: RefreshDeps) {
 
   /** The status bar's text: a number only when it can be trusted; unknown or old data is said so. */
   function statusText(snap: Snapshot): string {
-    if (snap.countStatus === 'unknown')
-      return (deps.locale ?? 'zh').startsWith('zh') ? '等你 ?（資料不完整）' : 'Needs you ? (incomplete data)'
-    if (snap.countStatus === 'stale') return `等你 ${snap.waiting}（資料舊）`
-    return `等你 ${snap.waiting}`
+    return statusLabel(deps.locale ?? 'zh-Hant', snap.countStatus, snap.waiting)
   }
 
   function matchesWait(a: WorkerRow, chat: string, expected?: string) {
@@ -597,6 +595,12 @@ export function createRefresher(deps: RefreshDeps) {
   return {
     runCli,
     onAgentEvent,
+    language(locale: string) {
+      if (locale !== deps.locale) {
+        deps.locale = locale
+        void syncStatus()
+      }
+    },
     heartbeat,
     touchPanel,
     isOpen: () => isOpen(deps.now()),

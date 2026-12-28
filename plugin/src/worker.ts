@@ -1,3 +1,4 @@
+import { statusAction } from './status-label'
 import type { PanelView } from './protocol'
 // CaptainRoom worker: wires the real CLI, host API, storage and timers into the refresher
 // (src/refresh.ts), and answers the panel's requests. `activate` takes its I/O as a parameter so
@@ -92,6 +93,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     }
     return scan
   }
+  let panelLanguage = ''
   const refresher = createRefresher({
     cli: (args) => io.cli(args),
     readQuestions: io.readQuestions,
@@ -99,9 +101,9 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     scanFolders,
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value),
-    locale: Intl.DateTimeFormat().resolvedOptions().locale,
+    locale: 'en',
     setStatus: async (text, tone) => {
-      await orca.host.call('statusBar.update', { id: STATUS_ITEM, text, tone })
+      await orca.host.call('statusBar.update', { id: STATUS_ITEM, text, tone, tooltip: text + ' · ' + statusAction(panelLanguage) })
     },
     post: (waiting) => orca.panels.post('captain.changed', { waiting }),
     log: (message) => orca.log(message),
@@ -194,7 +196,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     }
   })
 
-  orca.panels.handle('captain.snapshot', () => {
+  orca.panels.handle('captain.snapshot', (input) => {
+    if (input?.locale) {
+      panelLanguage = input.locale
+      refresher.language(panelLanguage)
+    }
     refresher.touchPanel()
     // Even the first full pass can outlast the bridge deadline. Refreshes post captain.changed.
     void refresher.runCli()
@@ -383,7 +389,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   async function openWorkspaceOnly(workspaceId: string, reason: string): Promise<OpenResult> {
     try {
       await orca.host.call('workspace.open', { workspaceId })
-      return { ok: true, message: `只打開了工作區（${reason}），不是這個 worker 的對話` }
+      return { ok: true, code: 'workspace', message: `只打開了工作區（${reason}），不是這個 worker 的對話` }
     } catch (error) {
       return { ok: false, message: errorText(error, '打開工作區失敗') }
     }
@@ -435,7 +441,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const res = await (token === undefined ? reveal() : bounded(reveal))
     return res.ok ? { ok: true, message: '已打開船長室' } : { ok: false, message: res.message }
   }
-  orca.commands.register(COMMAND_OPEN, async () => (await showPanel()).message)
+  orca.commands.register(COMMAND_OPEN, async () => {
+    const result = await showPanel()
+    if (panelLanguage) return 'CaptainRoom · ' + statusAction(panelLanguage, !!result.ok)
+    return result.message + (result.ok ? ' / CaptainRoom opened' : ' / Cannot open CaptainRoom')
+  })
 
   return () => {
     stopped = true

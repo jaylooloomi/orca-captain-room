@@ -735,12 +735,21 @@
           opacity: 1;
         }
       }
+      .actions, .top {flex-wrap:wrap}
+      header .top {flex-wrap:nowrap}
+      .actions button span, .list article button span, form button span, nav button span {
+        white-space:normal; overflow-wrap:anywhere;
+      }
+      main > nav button {padding-right:10px}
+      footer nav button.flat {padding-right:10px}
+      header .pins button[aria-pressed] {padding-right:13px}
     </style>
   </head>
   <body>
     <main></main>
     <script src="icons.js"></script>
     <script src="glyphs.js"></script>
+    <script src="messages.js"></script>
     <script src="dashboard.js"></script>
   </body>
 </html>

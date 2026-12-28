@@ -19,7 +19,7 @@ declare module 'orca' {
     }
     /** The whole panel state. Also marks the panel as open, so the worker refreshes faster. */
     'captain.fault': { input: { source: string; code: string }; output: { ok: boolean } }
-    'captain.snapshot': { output: Snapshot & { version: number; loading?: boolean; view?: PanelView } }
+    'captain.snapshot': { input: { locale: string }; output: Snapshot & { version: number; loading?: boolean; view?: PanelView } }
     /**
      * Sent by the open panel about once a minute. Moves the idle clock only: it starts no process.
      * Without it, a panel open for five minutes would be treated as closed.
