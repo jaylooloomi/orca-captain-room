@@ -758,7 +758,9 @@
       .pins {gap:12px 4px; padding-right:2px}
       nav {flex-wrap:nowrap; padding-right:13px}
       nav button {min-height:28px; justify-content:center}
-      main > nav + section {border-top:1px solid var(--line); scrollbar-gutter:stable}
+      main > nav + section {border-top:1px solid var(--line)}
+      main > nav + section,
+      .list:has(> article) {padding-inline:10px; scrollbar-gutter:stable}
       main > nav {
         border-bottom:0;
         padding-block:12px 6px;

@@ -117,6 +117,49 @@ with sync_playwright() as engine:
     window.last=v;return {ok:true}
     }}})
     """
+    layout=browser.new_page(locale="zh-TW")
+    layout.add_init_script(fixture)
+    layout.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
+    layout.wait_for_selector('.heading')
+    layout.locator('.settingsButton').click()
+    layout.add_style_tag(content="""
+      .overflow-test::after {content:""; display:block; height:3000px}
+    """)
+    for width in [700,320,400,503,960,1200]:
+        baseline=None
+        for theme in ['light','dark']:
+            layout.evaluate("v=>document.documentElement.className=v",theme)
+            for confirm in [False,True]:
+                if confirm:
+                    layout.locator('.list article .actions button').first.click()
+                for upper,lower in [(True,False),(False,True),(False,False),(True,True)]:
+                    layout.set_viewport_size(dict(width=width,height=2400))
+                    edges,scroll,styles=layout.evaluate("""flags=>{
+                      const panes=['section','.list'].map(s=>document.querySelector(s))
+                      panes.forEach((n,i)=>n.classList.toggle('overflow-test',flags[i]))
+                      const cards=[...document.querySelectorAll('.grouped article')]
+                      const reset=document.querySelector('.list article')
+                      const boxes=cards.map(n=>n.getBoundingClientRect())
+                      const r=reset.getBoundingClientRect()
+                      const style=(n,title)=>{
+                        const c=getComputedStyle(n), h=getComputedStyle(n.querySelector(title))
+                        return [c.padding,c.borderRadius,c.border,h.fontSize,h.fontWeight]
+                      }
+                      return [[Math.min(...boxes.map(b=>b.left)),Math.max(...boxes.map(b=>b.right)),r.left,r.right],
+                        panes.map(n=>n.scrollHeight>n.clientHeight),
+                        [style(cards[0],'.heading'),style(reset,'h3')]]
+                    }""",[upper,lower])
+                    case=(width,theme,confirm,upper,lower,edges,scroll)
+                    if theme=='light' and not confirm and upper and not lower:
+                        print(case)
+                        layout.screenshot(path=out/f'reset-{width}.png')
+                    assert scroll==[upper,lower],case
+                    baseline=baseline or edges[:2]
+                    assert all(abs(a-b)<=1 for a,b in zip(edges,baseline*2)),case
+                    assert styles[0]==styles[1],(case,styles)
+                if confirm:
+                    layout.locator('.list article .actions button').first.click()
+    layout.close()
     probe=browser.new_page(locale="zh-TW",viewport=dict(width=700,height=900))
     probe.add_init_script(fixture)
     probe.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
