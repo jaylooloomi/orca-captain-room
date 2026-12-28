@@ -275,6 +275,8 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 試驗版 `94d89bd` 乾淨匯出後，以 `orca plugin inspect` 取得的 content hash 為 `f1e4470bac4b7a5e5e1da5dd5b0f8cb14ddecd01deb25c012920ffdcaa35a6f4`。不再採用自訂算法。
 
+以下指令保留原型階段的歷史路徑 `<repo>/captain-prototype/plugin`。自 0.3.9 起，外掛位於儲存庫根目錄。
+
 要載入（擁有者自行執行，我沒有執行）：
 
 ```sh
