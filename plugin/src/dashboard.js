@@ -405,6 +405,10 @@ async function showDetail(m, bot) {
   if (data.state === 'answered' || data.state === 'missing') return finish(data.state === 'missing')
   const updated = data.updatedAt || m.updatedAt
   time.textContent = t('更新時間 ', 'Updated ') + (updated ? new Date(updated).toLocaleString() : '—')
+  if (data.state === 'unavailable') {
+    message.textContent = t('無法讀取內容，請到對話中查看', 'Content unavailable. Please check the conversation.')
+    return
+  }
   if (data.state !== 'waiting') {
     message.textContent = t(
       '讀取失敗，仍可前往對話回覆。',
@@ -416,6 +420,7 @@ async function showDetail(m, bot) {
   message.textContent = data.text
   for (const q of data.questions) {
     el('strong', message, '', q.question)
+    if (!q.options.length) continue
     const list = el('ul', message)
     for (const option of q.options) el('li', list, '', option)
   }
@@ -1045,6 +1050,8 @@ async function refresh() {
       if (old) {
         const { lead, recoverSeen, ...options } = old
         prefs = { ...defaults(), ...options, pins: [...new Set([lead, ...(old.pins || [])].filter(Boolean))] }
+        if (!Array.isArray(prefs.hiddenGroups)) prefs.hiddenGroups = []
+        if (!Number.isFinite(prefs.split)) prefs.split = 0.6
         if (lead || recoverSeen) {
           if (recoverSeen) await orca.storage.set('seen', seen)
           await orca.storage.set('preferences', prefs)

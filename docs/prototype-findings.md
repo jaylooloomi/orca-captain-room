@@ -363,7 +363,9 @@ Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一�
 
 ### 0.3.2 唯讀查核與離線驗收
 
-- 以 `bot item list` 的 uid 查 `orca bot item show`。成功回覆為 result.item 和 result.events。項目帶 uid、title、status、updatedAt、closedAt。當前問題在 item.question，含 eventId、text、gist、decisions。各決策的 question 是題目，replies 陣列的 label 是選項，另有 recommended。事件以 id 匹配 eventId，data 可有 text、images 或 ask（context、questions，內含 prompt、options）。只取當前問題，不重播歷史事件。找不到的錯誤碼為 not_found。實際待答樣本未確認其他附件格式，images 計數與額外 attachments 陣列用假資料驗證。
+- 唯讀指令與真實事件：用 `bot item list` 的 uid 查 `orca bot item show`。成功回覆為 result.item 和 result.events。項目帶 uid、title、status、updatedAt、closedAt、lastEventId。真實 commented 事件的 data.text 是完整留言，已含說明、題目和選項。data.ask 另有 context、questions[].prompt 與 options[].label。找不到時錯誤碼為 not_found。
+- 依協調者對 Orca 1.4.322 程式的查核，needs-you 時 item.question 含 eventId、text、gist，可有 decisions、images。一般等待中項目可為 null，不能以手動改狀態的樣本推斷真實待答項目沒有 question。以 eventId 選取事件，結構化提問只顯示 ask.context 和 ask.questions。沒有 ask 時只顯示完整留言，不再附加 decisions。
+- 未實測的情況：選項 detail、多題、無選項、附件計數與 needs-you 但 question 為 null 的異常組合均以假資料測試。後者僅在最後一筆事件的 id 與 item.lastEventId 相同且有可用的 ask 時顯示，否則提示到對話查看。未實測其他附件格式。測試以正式解析器產生面板資料，確認題目和選項各出現一次。
 - 專案沿用 `worktree ps`。hostId 與 repoId 合併為索引，isMainWorktree 為真且未封存才取 worktreeId 交給 workspace.open。唯讀比對 `repo list` 的 hiddenAt，確認隱藏專案仍可能出現在工作樹清單，後者沒有 hiddenAt。沿用此範圍，不額外定時查詢。只有一台主機可供抽查。依 CLI 說明，同一執行環境可包含 SSH 目標，hostScope 未涵蓋的遠端不保證列出。未實測遠端開啟或隱藏專案開啟後的側欄行為。
 - preferences.hiddenGroups 僅記群組識別碼，不依目前名單刪除。split 是上下可用高度中上區的比例，預設 0.6。預留上方 120、下方 144 像素，總空間不足時按兩者比例縮小。拖動期間延後畫面重建。
 - 嚴格 JSON 測試涵蓋詳情、取消、專案與偏好。13 個模擬 Bot 每小時關閉 16、開啟 59、開啟且每分鐘有事件 89 個程序。詳情只在點擊時執行。沒有安裝、操作實機介面或傳送答案。
@@ -396,3 +398,9 @@ Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一�
 - 面板每個 Bot 只保留一張已確認圖片。新圖解碼後再次核對鍵，才替換主畫面、設定、引導、已開啟清單與預覽內的頭像。換圖不重建表單或清單。更新前的圖片不會掛到新鍵，晚到的結果會丟棄。設定頁改名仍重畫並恢復捲動與焦點。
 - 取代先前頭像五分鐘退避。worker 檔案讀取失敗從 3 秒開始退避，面板在 5、10、20、40 秒後重試，兩者上限均為 60 秒。檔案可讀但解碼失敗時重試會要求重新讀檔。切換圖片或隱藏面板時清除對應的重試計時器。
 - 離線測試含同修訂換圖、上傳與內建互換、半寫入的圖片、改名、焦點、捲動、保留引導勾選、選擇清單與過時回覆。未在實機更改任何 Bot。
+
+#### 0.3.2 審查補充
+
+- S1 時序按面板開啟、排程準時、資料可讀計算。worker 每 60 秒掃描一次，剛錯過掃描需等近 60 秒。refresh.test.ts「只換頭像在下一分鐘發布」驗證每次換圖的下一個 tick 都發布一次。publish 先遞增版本，再透過 deps.post 發送 captain.changed。dashboard.js 直接訂閱並呼叫 refresh，不需等下一次心跳。因此正常通知約一分鐘內開始更新。若漏掉通知，下一次 60 秒心跳比對版本後補抓，最壞接近 120 秒。兩者另加掃描、佇列、傳遞、讀檔與解碼時間，主機延遲或持續失敗時沒有固定完成上限。
+- S2 頭像重試限制的是間隔，沒有次數上限。面板的自動重試間隔加倍至 60 秒後，持續失敗時每分鐘一次。面板隱藏或關閉即清除計時器，worker 沒有獨立的圖片重試排程。
+- S3 載入偏好時，hiddenGroups 非陣列視為空陣列，split 不是有限數字則回到 0.6。離線測試以物件和非數字字串重現並驗證設定頁仍可開啟。

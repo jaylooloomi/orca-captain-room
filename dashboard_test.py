@@ -1,6 +1,26 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import tempfile
+import subprocess
+
+# Exercise the production parser on a synthetic item show reply before rendering.
+details = subprocess.check_output(["node", "--input-type=module", "-e", r"""
+import { itemDetail } from './plugin/src/parse.ts'
+const text = '說明\n\n題目？\n   - 選項一\n   - 選項二'
+const ask = {context:'說明',questions:[
+  {prompt:'題目？',options:[{label:'選項一',detail:'包含測試資料'},{label:'選項二'}]},
+  {prompt:'其他建議？'}
+]}
+const event = {id:'current',kind:'commented',data:{text,ask,images:[{},{}]}}
+const item = {uid:'demo',title:'確認下一次更新內容',status:'needs-you',question:{eventId:'current',text,
+  decisions:[{question:'題目？',replies:[{label:'選項一'},{label:'選項二'}]}]}}
+const read = (item,events)=>itemDetail({ok:true,result:{item,events}},'demo')
+console.log(JSON.stringify({
+  waiting:read(item,[event]),
+  plain:read(item,[{id:'current',data:{text}}]),
+  unavailable:read({...item,question:null,lastEventId:'later'},[event])
+}))
+"""], cwd=Path(__file__).parent, encoding="utf8")
 
 out = Path(tempfile.mkdtemp(prefix="captain-"))
 print(out)
@@ -39,6 +59,7 @@ with sync_playwright() as engine:
     window.clearTimeout=id=>delays.delete(id)
     window.data={botsReady:true,countStatus:"live",version:1,projects:projects.map((name,i)=>({id:"p"+i,name,workspaceId:"main"+i})),bots,mail,groups,unassigned:[]}
     window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
+    if(location.hash==="#legacy")Object.assign(db.preferences,{hiddenGroups:{},split:"bad"})
     if(location.hash==="#restore"){
       db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
       data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
@@ -46,6 +67,7 @@ with sync_playwright() as engine:
     window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
     if(k==="captain.detail"){
+      if(window.details[window.detail])return {...window.details[window.detail],updatedAt:Date.now()}
       if(window.detail==="loading")return new Promise(()=>{})
       return {state:window.detail||"waiting",title:"確認下一次更新內容",updatedAt:Date.now(),
         text:"請確認這次的發布範圍。",attachments:2,questions:Array.from({length:window.long?20:1},()=>({
@@ -60,7 +82,7 @@ with sync_playwright() as engine:
     window.last=v;return {ok:true}
     }}})
     """)
-    page.add_init_script("window.coldStart=true")
+    page.add_init_script("window.coldStart=true;window.details="+details)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
     assert "讀取中" in page.locator("main").inner_text()
     assert not page.locator("form").count()
@@ -195,12 +217,19 @@ with sync_playwright() as engine:
             bar.dblclick()
             assert page.evaluate("db.preferences.split")==0.6
             page.evaluate("async()=>{data.notice='';await update()}")
-            for state in ["waiting","long","error","answered","missing","loading"]:
-                page.evaluate("s=>{window.detail=s==='long'?'waiting':s;window.long=s==='long'}",state)
+            for state in ["waiting","plain","unavailable","long","error","answered","missing","loading"]:
+                page.evaluate("s=>{window.detail=s==='long'?null:s;window.long=s==='long'}",state)
                 n=page.evaluate("calls['captain.detail']||0")
                 page.locator(".row").nth(1).click()
                 assert page.locator("dialog").is_visible()
                 assert not page.locator(".detailBody img").count()
+                body=page.locator(".detailBody").inner_text()
+                if state in ["waiting","plain"]:
+                    assert all(body.count(part)==1 for part in ["說明","題目？","選項一","選項二"])
+                if state=="waiting":
+                    assert "包含測試資料" in body and "其他建議？" in body
+                if state=="unavailable":
+                    assert "無法讀取內容，請到對話中查看" in body and "題目？" not in body
                 shot(state+"-"+key)
                 if state=="long":
                     scroll_shots(".detailBody","dialog-"+key)
@@ -398,6 +427,8 @@ with sync_playwright() as engine:
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
     page.goto("about:blank")
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
+    assert page.wait_for_selector(".heading")
+    assert page.evaluate("db.preferences.hiddenGroups.length===0&&db.preferences.split===0.6")
     click("設定")
     assert page.evaluate("db.preferences.pins.join()==='b1,b2'&&!db.preferences.done")
     page.evaluate("""()=>{

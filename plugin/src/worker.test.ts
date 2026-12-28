@@ -549,18 +549,36 @@ for (const [scenario, pause, late] of [
 
 test('只在點擊時唯讀取得目前的問題', async () => {
   const f = fakeOrca()
-  const { io, cliCalls } = fakeIo({ cliAnswer: () => ok({
-    item: { uid: 'demo', status: 'needs-you', question: { eventId: 'e', text: 'context',
-      decisions: [{ question: 'Q', replies: [{ label: 'A' }] }] } },
-    events: [{ id: 'e', data: { images: [{}] } }]
-  }) })
+  const text = '說明\n\n題目？\n   - 選項一\n   - 選項二'
+  const ask = { context: '說明', questions: [
+    { prompt: '題目？', options: [{ label: '選項一', detail: '補充' }, { label: '選項二' }] },
+    { prompt: '還有什麼？' }
+  ] }
+  const event = { id: 'e', kind: 'commented', data: { text, ask, images: [{}] } }
+  const question = { eventId: 'e', text, images: [{}], decisions: [{ question: '題目？', replies: [{ label: '選項一' }] }] }
+  const item = { uid: 'demo', status: 'needs-you', lastEventId: 'e' }
+  let result: unknown = { item: { ...item, question }, events: [event] }
+  const { io, cliCalls } = fakeIo({ cliAnswer: () => ok(result) })
   const dispose = activate(f.orca, io, 0)
   try {
-    assert.deepEqual(await f.call('captain.detail', { id: 'demo', token: 'a' }), {
-      state: 'waiting', title: '', updatedAt: 0, text: 'context', attachments: 1,
-      questions: [{ question: 'Q', options: ['A'] }]
-    })
+    const read = () => f.call('captain.detail', { id: 'demo', token: 'a' })
+    const expected = {
+      state: 'waiting', title: '', updatedAt: 0, text: '說明', attachments: 1,
+      questions: [
+        { question: '題目？', options: ['選項一\n補充', '選項二'] },
+        { question: '還有什麼？', options: [] }
+      ]
+    }
+    assert.deepEqual(await read(), expected)
     assert.deepEqual(cliCalls.filter(args => args.includes('item show')), ['bot item show demo'])
+    result = { item: { ...item, question }, events: [{ id: 'e', data: { text } }] }
+    assert.deepEqual(await read(), { ...expected, text, questions: [] })
+    result = { item: { ...item, question: null }, events: [event] }
+    assert.deepEqual(await read(), expected)
+    result = { item: { ...item, question: null, lastEventId: 'later' }, events: [event] }
+    assert.deepEqual(await read(), { state: 'unavailable' })
+    result = { item: { ...item, question: null }, events: [] }
+    assert.deepEqual(await read(), { state: 'unavailable' })
   } finally { dispose() }
 })
 

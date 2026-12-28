@@ -300,20 +300,35 @@ export function itemDetail(reply: Envelope, id: string) {
   const item = data.item
   if (typeof item.status !== 'string') return { state: 'error' }
   if (mailStatus(item.status) !== 'needs-you' || item.closedAt != null) return { state: 'answered' }
-  const q = isObject(item.question) ? item.question : {}
-  const events = Array.isArray(data.events) ? data.events.filter(isObject) : []
-  const event = events.find(e => e.id === q.eventId)
-  const body = isObject(event?.data) ? event.data : {}
+  const q = isObject(item.question) ? item.question : null
   const list = (v: unknown): unknown[] => Array.isArray(v) ? v : []
+  const events = list(data.events).filter(isObject)
+  const last = events.at(-1)
+  // Without a question pointer, only a verified latest event can still be current.
+  const event = q
+    ? events.find(e => e.id != null && e.id === q.eventId)
+    : last?.id != null && last.id === item.lastEventId ? last : null
+  const body = isObject(event?.data) ? event.data : {}
+  const ask = isObject(body.ask) ? body.ask : null
+  const questions = list(ask?.questions).filter(isObject).flatMap(entry => {
+    const question = str(entry.prompt)
+    if (!question?.trim()) return []
+    const options = list(entry.options).filter(isObject).flatMap(option => {
+      const label = str(option.label)
+      const detail = str(option.detail)
+      return label ? [detail ? label + '\n' + detail : label] : []
+    })
+    return [{ question, options }]
+  })
+  // The full comment already contains the prompts and options.
+  const text = questions.length ? str(ask?.context) ?? '' : str(q?.text) ?? str(body.text) ?? ''
+  if ((!q && !questions.length) || (!questions.length && !text.trim())) return { state: 'unavailable' }
   return {
     state: 'waiting',
     title: str(item.title) ?? '',
     updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
-    text: str(q.text) ?? str(q.gist) ?? str(body.text) ?? '',
-    attachments: list(body.images).length + list(body.attachments).length,
-    questions: list(q.decisions).filter(isObject).map(d => ({
-      question: str(d.question) ?? '',
-      options: list(d.replies).filter(isObject).map(r => str(r.label) ?? '').filter(Boolean)
-    }))
+    text,
+    attachments: list(q?.images ?? body.images).length + list(body.attachments).length,
+    questions
   }
 }
