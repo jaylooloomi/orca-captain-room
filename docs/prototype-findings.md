@@ -236,10 +236,10 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 | 檢查 | 結果 |
 |---|---|
-| `orca plugin validate plugin --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
-| `orca plugin inspect plugin --json` | 通過，列出權限與貢獻（見下方核准清單） |
-| `orca plugin test plugin --json` | 103 項全部通過，11 個測試檔（09122e4） |
-| `orca plugin check plugin --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
+| `orca plugin validate . --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
+| `orca plugin inspect . --json` | 通過，列出權限與貢獻（見下方核准清單） |
+| `orca plugin test . --json` | 103 項全部通過，11 個測試檔（09122e4） |
+| `orca plugin check . --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
 | TypeScript 嚴格型別檢查（`tsc --noEmit`，Orca 的型別，使用另一份已安裝的 TypeScript 編譯器） | 通過 |
 
 測試涵蓋：信封解析、agent 狀態、Bot 歸屬與 Bot 自己的對話、宿主 agent 的終端機 id、工作中工作區的選擇、Home Chat 選擇、項目與 agent 的計數與去重、排序、群組名稱與改名、群組備援、頭像鍵、點擊路由（Bot、群組加前綴、終端機、工作區備援、無法打開的情況）、面板渲染、點擊送出、頭像獨立請求、為 0 時隱藏紅色數字。
@@ -274,6 +274,8 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
 試驗版 `94d89bd` 乾淨匯出後，以 `orca plugin inspect` 取得的 content hash 為 `f1e4470bac4b7a5e5e1da5dd5b0f8cb14ddecd01deb25c012920ffdcaa35a6f4`。不再採用自訂算法。
+
+以下指令保留原型階段的歷史路徑 `<repo>/captain-prototype/plugin`。自 0.3.9 起，外掛位於儲存庫根目錄。
 
 要載入（擁有者自行執行，我沒有執行）：
 
@@ -324,7 +326,7 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - 使用者已確認試驗版能切到指定 Bot、群組與對話型 worker。終端機型仍待實測。
 - 初版調查（下方修正已取代此查詢）。逐 Bot 的預設 item 查詢只找到 20 筆 dispatch 連結，沒有 failed。加上 `--all --limit 1000` 後，已結案的項目也能讀到，觀察到 4 筆 failed。只取 `links[].kind=dispatch` 且 `state=failed`，用 ref 去重，保留 title、agent、settledAt，點開所屬項目的對話。stopped 不算失敗。唯讀資料庫 worker_dispatches 有 6 筆 failed，但缺少直接對應 Bot 項目對話的欄位，兩者涵蓋範圍不同。只使用 CLI 連結，不推測其他失敗。每個 Bot 只讀一頁，沒有連結或超出該頁的紀錄可能遺漏。
 - agent 狀態仍只取 agent list。只有明確 done 且 updatedAt 距現在未滿 24 小時才進剛完成。專案顯示 worktree ps 的 repo，無法連回工作樹的信件不猜專案。
-- 上游根目錄 LICENSE 為 MIT，20 款內建頭像對應 renderer 的 bot-mascots.ts 清單，使用 mobile/assets/bot-mascots 的透明 WebP 縮圖。未找到資產另訂條款。來源版本與原授權見 plugin/MASCOTS.md。
+- 上游根目錄 LICENSE 為 MIT，20 款內建頭像對應 renderer 的 bot-mascots.ts 清單，使用 mobile/assets/bot-mascots 的透明 WebP 縮圖。未找到資產另訂條款。來源版本與原授權見 MASCOTS.md。
 
 ### PR #2 複查後的規則
 

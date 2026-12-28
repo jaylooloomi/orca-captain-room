@@ -2,7 +2,7 @@ from pathlib import Path
 import re
 
 # Translation catalogs and tests contain localized text. Runtime modules send codes.
-for source in [*Path('plugin/src').glob('*.ts'), Path('plugin/src/dashboard.js')]:
+for source in [*Path('src').glob('*.ts'), Path('src/dashboard.js')]:
     if source.name.endswith('.test.ts') or source.name == 'status-label.ts':
         continue
     for line in source.read_text(encoding='utf8').splitlines():
@@ -20,7 +20,7 @@ node = shutil.which("node") or "node"
 if Path(node).parent.name.lower() == "volta":
     node = subprocess.check_output(["volta", "which", "node"], encoding="utf8").strip()
 details = subprocess.check_output([node, "--input-type=module", "-"], input=r"""
-import { itemDetail } from './plugin/src/parse.ts'
+import { itemDetail } from './src/parse.ts'
 const text = '說明\n\n題目？\n   - 選項一\n   - 選項二'
 const ask = {context:'說明',questions:[
   {prompt:'題目？',options:[{label:'選項一',detail:'包含測試資料'},{label:'選項二'}]},
@@ -56,7 +56,7 @@ with sync_playwright() as engine:
     page.on("pageerror",lambda error:print(error))
     errors=[]
     page.on("console",lambda m:errors.append(m.text) if m.type=="error" else None)
-    checker=(Path(__file__).parent/"plugin/src/strict-json.js").read_text(encoding="utf8")
+    checker=(Path(__file__).parent/"src/strict-json.js").read_text(encoding="utf8")
     bridge=checker.replace("export function strictJson","function strictJson")+"""
     const wire=value=>structuredClone(strictJson(value))
     function checked(host){
@@ -119,7 +119,7 @@ with sync_playwright() as engine:
     """
     probe=browser.new_page(locale="zh-TW",viewport=dict(width=700,height=900))
     probe.add_init_script(fixture)
-    probe.goto((Path(__file__).parent/'plugin/src/dashboard.html').resolve().as_uri()+'#saved')
+    probe.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
     probe.wait_for_selector(".heading")
     assert probe.evaluate("prefs.showLoose && prefs.showCrew && prefs.pins.length===2")
     probe.evaluate("""()=>{
@@ -214,7 +214,7 @@ with sync_playwright() as engine:
     for lang in ['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de']:
         sample=browser.new_page(locale='fr' if lang=='en' else 'en',viewport={'width':320,'height':800})
         sample.add_init_script(fixture+f";orca.locale='{lang}';Object.assign(db.preferences,{{everyone:true,projects:true,done:true}})")
-        sample.goto((Path(__file__).parent/'plugin/src/dashboard.html').resolve().as_uri()+'#saved')
+        sample.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
         sample.wait_for_selector('.heading')
         assert sample.evaluate('document.documentElement.lang')==lang
         assert sample.evaluate('''()=>Object.values(messages).every(row=>row.length===11&&row.every(s=>
@@ -356,7 +356,7 @@ with sync_playwright() as engine:
         const types=["gemini","codex","claude","pi"]
         Object.assign(data.mail[4],{agents:types.concat(types),workerCount:8})
         """)
-        narrow.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#saved")
+        narrow.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
         narrow.wait_for_selector(".heading")
         assert [n.splitlines()[0] for n in narrow.locator(".heading").all_inner_texts()][:2]==["Demo Dev","Demo Live"]
         for name in names:
@@ -396,7 +396,7 @@ with sync_playwright() as engine:
         assert narrow.locator('.row.in-progress').count()==1 and narrow.locator('.row').count()==1
         narrow.close()
     page.add_init_script("window.coldStart=true;window.details="+details)
-    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
+    page.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri())
     page.add_style_tag(content=".dark{--orca-background:#0a0a0a;--orca-card:#171717;--orca-foreground:#f0f0f0;--orca-muted-foreground:#acacac}")
     assert "讀取中" in page.locator("main").inner_text()
     assert not page.locator("form").count()
@@ -1009,11 +1009,11 @@ with sync_playwright() as engine:
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
     page.goto("about:blank")
-    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#bad")
+    page.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#bad")
     page.wait_for_selector(".heading")
     assert page.evaluate("db.preferences.pins.join()==='b1' && !db.preferences.done && !Object.keys(db.preferences.memberOrder).length")
     page.goto("about:blank")
-    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
+    page.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#legacy")
     assert page.wait_for_selector(".heading")
     assert page.evaluate("db.preferences.hiddenGroups.length===0&&db.preferences.split===0.6")
     click("設定")
@@ -1110,7 +1110,7 @@ with sync_playwright() as engine:
     assert page.evaluate("Object.keys(db).join()==='other'")
     assert page.locator(".mates input").count()==13
     page.goto("about:blank")
-    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#restore")
+    page.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#restore")
     page.wait_for_selector(".row")
     assert page.locator(".list").evaluate("n=>n.scrollTop")==52
     assert page.locator("section").evaluate("n=>n.scrollTop")==40
