@@ -52,6 +52,8 @@ export interface MailItem {
   updatedAt: number
   /** Session id when the source names one; used to avoid listing the same thing twice. */
   sessionId: string | null
+  /** What a click does. Null means the row has nothing to open, so it is not clickable. */
+  open: OpenTarget | null
 }
 
 export interface Snapshot {
@@ -65,6 +67,10 @@ export interface Snapshot {
   groupsStale: boolean
   /** A short Traditional Chinese notice for the panel, or null. */
   notice: string | null
+  /** When the mail items were last read in full; null if never. */
+  itemsAt: number | null
+  /** When the worker list was last read; null if never. */
+  agentsAt: number | null
   generatedAt: number
 }
 
@@ -82,4 +88,12 @@ export type OpenTarget =
 export interface OpenResult {
   ok: boolean
   message: string
+}
+
+export type AvatarReason = 'mascot' | 'missing' | 'too-large' | 'unavailable'
+
+export interface AvatarResult {
+  dataUrl: string | null
+  /** Why there is no picture, when there is none. */
+  reason?: AvatarReason
 }

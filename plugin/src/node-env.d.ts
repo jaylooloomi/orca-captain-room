@@ -26,3 +26,24 @@ declare module 'node:path' {
 }
 
 declare const process: { env: Record<string, string | undefined>; platform: string; versions: Record<string, string | undefined> }
+
+// Used by the tests only (temporary folders and a small SQLite file).
+declare module 'node:fs' {
+  export function mkdtempSync(prefix: string): string
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): unknown
+  export function writeFileSync(path: string, data: string | Uint8Array): void
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+}
+
+declare module 'node:os' {
+  export function tmpdir(): string
+}
+
+declare module 'node:sqlite' {
+  export class DatabaseSync {
+    constructor(path: string, options?: { readOnly?: boolean })
+    exec(sql: string): void
+    prepare(sql: string): { all(): unknown[]; run(...params: unknown[]): unknown }
+    close(): void
+  }
+}

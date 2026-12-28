@@ -1,6 +1,7 @@
 // Worker-side I/O: the `orca` CLI (capped), the read-only group database, and bot pictures.
-// Nothing here writes to Orca's data. No network.
-import { execFile } from 'node:child_process'
+// Nothing here writes to Orca's data. No network. Every failure comes back as a value with a
+// reason; nothing is swallowed silently.
+import { execFile as realExecFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -26,12 +27,20 @@ function release(): void {
   else running--
 }
 
+/** The part of `execFile` that `runOrca` uses. Tests pass a fake; the worker uses the real one. */
+export type ExecLike = (
+  file: string,
+  args: string[],
+  options: { windowsHide: boolean; timeout: number; maxBuffer: number },
+  callback: (error: unknown, stdout: string | { toString(): string }) => void
+) => unknown
+
 /** Runs `orca <args> --json` and returns its JSON envelope. Never throws. */
-export async function runOrca(args: string[], timeoutMs = 20000): Promise<Envelope> {
+export async function runOrca(args: string[], timeoutMs = 20000, exec: ExecLike = realExecFile as ExecLike): Promise<Envelope> {
   await acquire()
   try {
     return await new Promise<Envelope>((resolve) => {
-      execFile(
+      exec(
         'orca',
         [...args, '--json'],
         { windowsHide: true, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
@@ -59,12 +68,16 @@ interface SqliteStatement {
 }
 interface SqliteDatabase {
   prepare(sql: string): SqliteStatement
+  exec(sql: string): unknown
   close(): void
 }
 
 export type GroupRead =
   | { ok: true; rows: { id: string; record: string }[]; driver: 'bun:sqlite' | 'node:sqlite' }
   | { ok: false; reason: string }
+
+/** How long a read waits for Orca's own writer before giving up. */
+export const BUSY_TIMEOUT_MS = 2000
 
 /** Opens the database read-only with whichever SQLite the worker runtime has. */
 async function openReadOnly(dbPath: string): Promise<{ db: SqliteDatabase; driver: 'bun:sqlite' | 'node:sqlite' }> {
@@ -83,28 +96,47 @@ async function openReadOnly(dbPath: string): Promise<{ db: SqliteDatabase; drive
   return { db: new node.DatabaseSync(dbPath, { readOnly: true }), driver: 'node:sqlite' }
 }
 
-/**
- * Reads `bot_groups` from Orca's own database, read-only. The file is never copied, written or
- * locked by this code. Failures return a reason, never a thrown error, so the panel can fall back
- * to the last good list.
- */
-export async function readGroupRows(): Promise<GroupRead> {
+/** Where Orca keeps its database on Windows, or a reason it cannot be found. */
+export function orchestrationDbPath(): { ok: true; path: string } | { ok: false; reason: string } {
   const appData = process.env.APPDATA
   if (process.platform !== 'win32' || !appData) {
     return { ok: false, reason: '目前只支援 Windows 上的群組讀取' }
   }
-  const dbPath = join(appData, 'orca', 'orchestration.db')
+  return { ok: true, path: join(appData, 'orca', 'orchestration.db') }
+}
+
+/**
+ * Reads `bot_groups` from an Orca database file, read-only. The file is never copied, written or
+ * locked by this code. A failure returns a reason that includes the error code (never the path),
+ * so the panel can show it and fall back to the last good list.
+ */
+export async function readGroupRowsFrom(dbPath: string): Promise<GroupRead> {
   if (!existsSync(dbPath)) return { ok: false, reason: '找不到 Orca 的群組資料' }
+  let opened: { db: SqliteDatabase; driver: 'bun:sqlite' | 'node:sqlite' } | null = null
   try {
-    const { db, driver } = await openReadOnly(dbPath)
-    try {
-      return { ok: true, rows: db.prepare('select id, record from bot_groups').all(), driver }
-    } finally {
-      db.close()
-    }
-  } catch {
-    return { ok: false, reason: '群組資料暫時讀不到（Orca 可能正在使用，或此執行環境沒有 SQLite）' }
+    opened = await openReadOnly(dbPath)
+    opened.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    // Plain objects: the SQLite drivers return null-prototype rows.
+    const rows = opened.db.prepare('select id, record from bot_groups').all().map((r) => ({ id: r.id, record: r.record }))
+    return { ok: true, rows, driver: opened.driver }
+  } catch (error) {
+    const code = errorCode(error)
+    return { ok: false, reason: `群組資料暫時讀不到（${code}）；Orca 可能正在使用，或此執行環境沒有 SQLite` }
+  } finally {
+    opened?.db.close()
   }
+}
+
+export async function readGroupRows(): Promise<GroupRead> {
+  const located = orchestrationDbPath()
+  if (!located.ok) return { ok: false, reason: located.reason }
+  return readGroupRowsFrom(located.path)
+}
+
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === 'string' && code) return code
+  return error instanceof Error ? error.name : 'unknown error'
 }
 
 // ---- bot folders and pictures -------------------------------------------------------------------
@@ -115,6 +147,8 @@ export interface BotFolder {
   avatarRevision: string
 }
 
+export type FolderScan = { ok: true; folders: BotFolder[] } | { ok: false; reason: string }
+
 const MAX_BOT_JSON = 64 * 1024
 /** Orca accepts pictures up to 2 MB; this is the same ceiling. */
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024
@@ -124,12 +158,25 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024
  */
 export const MAX_AVATAR_DATA_URL_CHARS = 1024 * 1024 - 4096
 
-/** Scans each folder under ~/.orca/bots for its bot.json; reads only the fields the panel needs. */
-export function scanBotFolders(): BotFolder[] {
-  const root = join(homedir(), '.orca', 'bots')
-  if (!existsSync(root)) return []
+export function botsRoot(): string {
+  return join(homedir(), '.orca', 'bots')
+}
+
+/**
+ * Scans each folder under the bots root for its bot.json; reads only the fields the panel needs.
+ * A failure to list the root is returned as a reason, not thrown. A single unreadable bot.json
+ * skips that bot only.
+ */
+export function scanBotFolders(root: string = botsRoot()): FolderScan {
+  if (!existsSync(root)) return { ok: true, folders: [] }
+  let entries: { name: string; isDirectory(): boolean }[]
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch (error) {
+    return { ok: false, reason: `讀不到 Bot 資料夾（${errorCode(error)}）` }
+  }
   const folders: BotFolder[] = []
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dir = join(root, entry.name)
     const file = join(dir, 'bot.json')
@@ -144,10 +191,10 @@ export function scanBotFolders(): BotFolder[] {
         avatarRevision: String(data.avatarRevision ?? '')
       })
     } catch {
-      // A bot folder without a readable bot.json is skipped.
+      // A bot folder without a readable bot.json is skipped. Only that folder is affected.
     }
   }
-  return folders
+  return { ok: true, folders }
 }
 
 /** `<botId>:<avatarRevision>` for an uploaded picture; null for a mascot or no picture. */
@@ -158,7 +205,7 @@ export function avatarKeyOf(folder: BotFolder): string | null {
 
 export type AvatarRead =
   | { ok: true; dataUrl: string }
-  | { ok: false; reason: 'mascot' | 'missing' | 'too-large' }
+  | { ok: false; reason: 'mascot' | 'missing' | 'too-large' | 'unavailable' }
 
 /**
  * Reads an uploaded picture (`upload:` with `avatar.png`) as a data URL. Mascot pictures need
@@ -175,6 +222,6 @@ export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
     if (dataUrl.length > MAX_AVATAR_DATA_URL_CHARS) return { ok: false, reason: 'too-large' }
     return { ok: true, dataUrl }
   } catch {
-    return { ok: false, reason: 'missing' }
+    return { ok: false, reason: 'unavailable' }
   }
 }

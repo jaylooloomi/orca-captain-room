@@ -1,6 +1,7 @@
 // Click routing: decides what a click does. Pure: the worker runs the plan it returns.
 import { folderWorkspaceKey } from './keys'
 import type { OpenTarget } from './model'
+import { UNASSIGNED_LABEL } from './snapshot'
 
 export type Plan =
   /** Bot: the worker first looks up its Home Chat id, then runs `botChatOpenArgs`. */
@@ -12,8 +13,14 @@ export type Plan =
   | { type: 'terminal'; terminalId: string; note: string }
   | { type: 'none'; reason: string }
 
-/** Bot → its Home Chat. The worker looks the chat id up first, then runs `botChatOpenArgs`. */
+/**
+ * Bot → its Home Chat. The worker looks the chat id up first, then runs `botChatOpenArgs`.
+ * The unassigned label is display text, not a bot, so it is refused here.
+ */
 export function planBot(botName: string): Plan {
+  if (!botName.trim() || botName === UNASSIGNED_LABEL) {
+    return { type: 'none', reason: '這一列沒有對應的 Bot，無法打開' }
+  }
   return { type: 'bot-home', botName }
 }
 

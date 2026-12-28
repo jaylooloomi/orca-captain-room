@@ -35,12 +35,14 @@ export function fixtureSnapshot(waiting = 1): Snapshot {
     ],
     unassigned: [],
     mail: [
-      { key: 'm1', botName: 'bot-alpha', text: 'Pick a version', status: 'needs-you', updatedAt: 2, sessionId: null },
-      { key: 'm2', botName: 'bot-alpha', text: 'Draft review', status: 'in-progress', updatedAt: 1, sessionId: null }
+      { key: 'm1', botName: 'bot-alpha', text: 'Pick a version', status: 'needs-you', updatedAt: 2, sessionId: null, open: { kind: 'bot', botName: 'bot-alpha' } },
+      { key: 'm2', botName: 'bot-alpha', text: 'Draft review', status: 'in-progress', updatedAt: 1, sessionId: null, open: { kind: 'bot', botName: 'bot-alpha' } }
     ],
     waiting,
     groupsStale: false,
     notice: null,
+    itemsAt: null,
+    agentsAt: null,
     generatedAt: 0
   }
 }

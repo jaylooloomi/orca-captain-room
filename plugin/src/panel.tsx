@@ -20,14 +20,24 @@ import {
   type PanelContext
 } from 'orca'
 import type { BotCard, GroupCard, MailItem, MailStatus, OpenTarget, Snapshot, WorkerRow } from './model'
+import { singleFlight } from './single-flight'
+
+/** The open panel sends a heartbeat this often. The worker treats five minutes of silence as closed. */
+const HEARTBEAT_MS = 60_000
 
 const snapshot = atom<Snapshot | null>(null)
 const filter = atom<MailStatus>('needs-you')
 const feedback = atom<string | null>(null)
-/** avatarKey → data URL (or null when the picture cannot be shown). Fetched once per key. */
+/** avatarKey → data URL (or null when there is no picture to show). */
 const avatars = atom<Record<string, string | null>>({})
+/** Keys with a request in flight or done. A failed request is removed so the next refresh retries it. */
+const requestedAvatars = new Set<string>()
 
-async function refreshSnapshot(): Promise<void> {
+/**
+ * One refresh at a time. Requests made while one runs (for example, two opens in a row) share one
+ * more run after it, so the panel never fires the same fetch twice at once.
+ */
+const refreshSnapshot = singleFlight(async () => {
   try {
     const data = await plugin.request('captain.snapshot')
     set(snapshot, data)
@@ -35,25 +45,32 @@ async function refreshSnapshot(): Promise<void> {
   } catch (error) {
     set(feedback, error instanceof Error ? error.message : '讀取失敗')
   }
-}
+})
 
-/** Asks for pictures the panel does not have yet; each one is its own small request. */
+/**
+ * Asks for each picture once, even when the same bot sits in several groups. A picture that is too
+ * big to send gets a notice; a failed request is retried on the next refresh instead of being cached
+ * as "no picture".
+ */
 async function loadAvatars(data: Snapshot): Promise<void> {
   const known = read(avatars)
   const wanted: { key: string; botId: string }[] = []
   for (const group of data.groups) {
     for (const member of group.members) {
-      if (member.avatarKey && !(member.avatarKey in known)) {
-        wanted.push({ key: member.avatarKey, botId: member.id })
-      }
+      const key = member.avatarKey
+      if (!key || key in known || requestedAvatars.has(key)) continue
+      requestedAvatars.add(key)
+      wanted.push({ key, botId: member.id })
     }
   }
   for (const { key, botId } of wanted) {
     try {
       const res = await plugin.request('captain.avatar', { botId })
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
-    } catch {
-      update(avatars, (m) => ({ ...m, [key]: null }))
+      if (res.reason === 'too-large') set(feedback, '有一張頭像超過 1 MB，無法顯示')
+    } catch (error) {
+      requestedAvatars.delete(key)
+      set(feedback, error instanceof Error ? `頭像讀取失敗：${error.message}` : '頭像讀取失敗')
     }
   }
 }
@@ -68,9 +85,15 @@ async function openTarget(target: OpenTarget): Promise<void> {
 }
 
 /** Runs once before the first render. The worker pushes `captain.changed` after each refresh. */
-export function setup(ctx: PanelContext): void {
+export function setup(ctx: PanelContext): () => void {
   ctx.subscriptions.push(plugin.on('captain.changed', () => void refreshSnapshot()))
+  const beat = setInterval(() => {
+    plugin.request('captain.heartbeat').catch((error: unknown) => {
+      set(feedback, error instanceof Error ? `心跳失敗：${error.message}` : '心跳失敗')
+    })
+  }, HEARTBEAT_MS)
   void refreshSnapshot()
+  return () => clearInterval(beat)
 }
 
 const stateLabel = (state: WorkerRow['state']): string =>
@@ -160,7 +183,9 @@ function MailRow({ item }: { item: MailItem }) {
     <ListItem
       title={item.text}
       description={`${item.botName} · ${item.status === 'needs-you' ? '等你回覆' : '進行中'}`}
-      onPress={() => openTarget({ kind: 'bot', botName: item.botName })}
+      onPress={() =>
+        item.open ? void openTarget(item.open) : set(feedback, '這一列沒有可打開的目標')
+      }
     />
   )
 }

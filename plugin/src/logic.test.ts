@@ -44,6 +44,7 @@ const item = (over: Partial<MailItem>): MailItem => ({
   status: 'needs-you',
   updatedAt: 0,
   sessionId: null,
+  open: null,
   ...over
 })
 

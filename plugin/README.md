@@ -28,6 +28,8 @@ worker 每分鐘檢查一次時間戳，只有到期時才會啟動程序。
 | 面板打開 | 每 30 分鐘：`agent list`、每個 Bot 一次 `bot item list`；每 60 分鐘另加 `bot list`、`worktree ps` | 約 31 |
 | 面板打開時的 agent 事件 | `workspace.list` 與 `agents.list`（有工作中的工作區才讀，最多 8 個）；事件之間至少間隔 60 秒 | 0（宿主 API，不啟動程序） |
 
+面板打開時，面板每分鐘送一次心跳給背景程式（只更新「面板仍開著」的時間，不啟動 `orca` 程序）。超過 5 分鐘沒有心跳，才視為關閉。
+
 面板關閉時，事件不觸發任何讀取。Bot 有 13 個時，上表的數字就是實際數字；Bot 增加時會按比例增加。
 
 ## 權限（需要使用者核准）
@@ -37,7 +39,7 @@ worker 每分鐘檢查一次時間戳，只有到期時才會啟動程序。
 - `workspace:write`：點群組時打開它的工作區，點 worker 時打開它的工作區或終端機。
 
 worker 還會執行 `orca` 指令讀取資料，並以唯讀方式開啟 Orca 的群組資料庫。沒有網路連線。
-狀態列按下時會執行 `orca plugin open local.captain-room --panel captain-room`（路徑未實測）。
+狀態列按下時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
 
 ## 指令
 

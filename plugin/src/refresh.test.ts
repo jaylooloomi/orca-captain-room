@@ -32,7 +32,7 @@ function harness(overrides: { cliFails?: (key: string) => boolean; storageSetFai
       return answer(key)
     },
     readGroups: async () => ({ ok: true, rows: [], driver: 'node:sqlite' }),
-    scanFolders: () => [],
+    scanFolders: () => ({ ok: true, folders: [] }),
     hostCall: async (method) => {
       hostCalls.push(method)
       if (method === 'workspace.list') return { workspaces: [] }

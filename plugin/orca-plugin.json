@@ -3,7 +3,7 @@
   "id": "captain-room",
   "name": "船長室 CaptainRoom（試驗版）",
   "version": "0.1.0",
-  "description": "試驗版：右側欄的部門與信箱面板。只讀取本機資料，不連外網。",
+  "description": "試驗版：右側欄的部門與信箱面板。背景程式會定時執行 orca 指令讀取本機資料（面板開著時較頻繁），並需要 workspace:write 來打開工作區或終端機。不連外網。",
   "engines": {
     "orca": ">=1.4.259"
   },

@@ -190,10 +190,26 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
       text,
       status,
       updatedAt: typeof updated === 'number' ? updated : 0,
-      sessionId: str(raw.sessionId) ?? str(raw.orcaSessionId) ?? str(raw.chatId)
+      sessionId: str(raw.sessionId) ?? str(raw.orcaSessionId) ?? str(raw.chatId),
+      open: { kind: 'bot', botName }
     })
   })
   return items
+}
+
+/**
+ * `orca plugin list --json` → the key of the installed plugin that declares `commandId`, or null.
+ * Used instead of a hardcoded key, so the status-bar command works under whatever key Orca gave.
+ */
+export function findPluginKey(result: unknown, commandId: string): string | null {
+  const list = isObject(result) && Array.isArray(result.plugins) ? result.plugins : []
+  for (const entry of list) {
+    if (!isObject(entry) || !Array.isArray(entry.commands)) continue
+    const declares = entry.commands.some((c) => c === commandId || (isObject(c) && c.id === commandId))
+    const key = str(entry.pluginKey)
+    if (declares && key) return key
+  }
+  return null
 }
 
 /** Needs-you first, then in progress; newest first inside each group. Does not mutate input. */

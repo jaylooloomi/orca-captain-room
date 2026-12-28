@@ -15,6 +15,8 @@ export interface SnapshotInput {
   /** Bot items from `bot item list` (open items only). */
   items: MailItem[]
   notices: string[]
+  itemsAt?: number | null
+  agentsAt?: number | null
   now: number
 }
 
@@ -35,11 +37,13 @@ export function agentMail(rows: WorkerRow[]): MailItem[] {
     if (!status) continue
     out.push({
       key: `agent:${row.key}`,
+      // The label is display text only: a click goes to the worker itself, never to a bot named by it.
       botName: row.botName ?? UNASSIGNED_LABEL,
       text: row.title,
       status,
       updatedAt: 0,
-      sessionId: row.sessionId
+      sessionId: row.sessionId,
+      open: { kind: 'worker', sessionId: row.sessionId, terminalId: row.terminalId, worktreeId: row.worktreeId, botName: row.botName }
     })
   }
   return out
@@ -100,6 +104,8 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     waiting: mail.filter((m) => m.status === 'needs-you').length,
     groupsStale: !groupsFresh && source !== null,
     notice: notices.length ? notices.join('；') : null,
+    itemsAt: input.itemsAt ?? null,
+    agentsAt: input.agentsAt ?? null,
     generatedAt: input.now
   }
 }
