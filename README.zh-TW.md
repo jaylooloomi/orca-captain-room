@@ -12,13 +12,8 @@
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="lang English"></a>
 </p>
 
-<!-- 宣傳影片預留位置。之後換成動圖時，把下方圖片改為 docs/images/hero-zh.gif，
-     並把連結指向 docs/media/demo-zh.mp4（英文版對應 hero-en.gif 與 demo-en.mp4）。 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-departments-dark.png">
-    <img src="docs/images/zh-departments-light.png" width="900" alt="船長室在 Orca 右側欄的部門群組檢視。最上面是固定的 Bot，中間的部門卡片列出每位 Bot 目前的工作，右側是未分組卡片。底部信箱有全部、等我回覆（2）、失敗、進行中與剛完成等篩選，列出等你回覆、失敗與進行中的項目。">
-  </picture>
+  <a href="docs/media/captain-zh-TW.mp4"><img src="docs/images/captain-zh-TW.webp" width="900" alt="船長室在 Orca 右側欄的動態預覽，使用假資料，深色與淺色主題都有。內容包含部門群組、全員集合、專案總覽三種檢視與信箱篩選。點擊可觀看完整影片。"></a>
 </p>
 
 ## 解決什麼問題
@@ -38,16 +33,20 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-everyone-dark.png">
-    <img src="docs/images/zh-everyone-light.png" width="440" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-departments-dark.png">
+    <img src="docs/images/zh-departments-light.png" width="440" alt="部門群組檢視：Bot 依部門分成卡片，每張卡片列出目前的工作，旁邊是未分組卡片。">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-projects-dark.png">
-    <img src="docs/images/zh-projects-light.png" width="440" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-everyone-dark.png">
+    <img src="docs/images/zh-everyone-light.png" width="440" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
   </picture>
 </p>
 
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-projects-dark.png">
+    <img src="docs/images/zh-projects-light.png" width="440" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
+  </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-settings-dark.png">
     <img src="docs/images/zh-settings-light.png" width="440" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">

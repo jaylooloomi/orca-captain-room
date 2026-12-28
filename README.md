@@ -12,14 +12,8 @@
   <a href="README.zh-TW.md"><img src="https://img.shields.io/badge/lang-%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-green" alt="lang 繁體中文"></a>
 </p>
 
-<!-- Promo video placeholder. Later, replace the picture below with an animated image
-     at docs/images/hero-en.gif and link it to docs/media/demo-en.mp4 (the Chinese
-     README uses docs/images/hero-zh.gif and docs/media/demo-zh.mp4). -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-departments-dark.png">
-    <img src="docs/images/en-departments-light.png" width="900" alt="CaptainRoom in Orca's right sidebar, Departments view. Pinned bots sit at the top. Department cards list each bot with its current task, and an Ungrouped card sits beside them. The inbox at the bottom has All, Needs me (2), Failed, Working and Recent filters, followed by rows for items that need a reply, failed, or are in progress.">
-  </picture>
+  <a href="docs/media/captain-en.mp4"><img src="docs/images/captain-en.webp" width="900" alt="Animated preview of CaptainRoom in Orca's right sidebar, using fake data in dark and light themes. It shows the Departments, Everyone and Projects views and the inbox filters. Click to watch the full video."></a>
 </p>
 
 ## What it solves
@@ -39,16 +33,20 @@ When several bots work in parallel, the hard part is knowing which one needs you
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-everyone-dark.png">
-    <img src="docs/images/en-everyone-light.png" width="440" alt="Everyone view: all bots in one list, busy bots first, each with its project and current task.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-departments-dark.png">
+    <img src="docs/images/en-departments-light.png" width="440" alt="Departments view: bots grouped into department cards, each with its current task, and an Ungrouped card beside them.">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-projects-dark.png">
-    <img src="docs/images/en-projects-light.png" width="440" alt="Projects view: bots grouped under their project names, with projects without active work listed below.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-everyone-dark.png">
+    <img src="docs/images/en-everyone-light.png" width="440" alt="Everyone view: all bots in one list, busy bots first, each with its project and current task.">
   </picture>
 </p>
 
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-projects-dark.png">
+    <img src="docs/images/en-projects-light.png" width="440" alt="Projects view: bots grouped under their project names, with projects without active work listed below.">
+  </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-settings-dark.png">
     <img src="docs/images/en-settings-light.png" width="440" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
