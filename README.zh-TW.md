@@ -33,7 +33,7 @@
 - **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
 - **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
-- **Duet 通道（預覽）。** 大副旁邊的小燈按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄信給老闆 Bot。還沒在真的 Orca 上實測。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
+- **Duet 通道（預覽）。** 大副頭像右下角的 Claude 徽章按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄信給老闆 Bot。還沒在真的 Orca 上實測。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
 
 <table>
   <tr>

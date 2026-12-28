@@ -4,7 +4,7 @@
   "name": "船長室 CaptainRoom",
   "version": "0.3.10",
   "license": "MIT",
-  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按 Duet 通道燈時，會在 Orca 終端機裡啟動 claude remote-control（需要 terminal:send、terminal:read），讓 Claude Duet 能透過它讀 Orca、跟老闆 Bot 溝通；外掛本身不連外網，連線的是 Claude Code。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。 Department and inbox panel. Runs local Orca commands and reads group, item and avatar data. Opens workspaces, terminals and Orca links. The Duet light starts claude remote-control in an Orca terminal so Claude Duet can reach Orca and your boss bot; the plugin itself makes no network connection, Claude Code does.",
+  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按大副頭像上的 Duet 徽章時，會在 Orca 終端機裡啟動 claude remote-control（需要 terminal:send、terminal:read），讓 Claude Duet 能透過它讀 Orca、跟老闆 Bot 溝通；外掛本身不連外網，連線的是 Claude Code。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。 Department and inbox panel. Runs local Orca commands and reads group, item and avatar data. Opens workspaces, terminals and Orca links. The Duet badge on the first mate starts claude remote-control in an Orca terminal so Claude Duet can reach Orca and your boss bot; the plugin itself makes no network connection, Claude Code does.",
   "engines": {
     "orca": ">=1.4.259"
   },

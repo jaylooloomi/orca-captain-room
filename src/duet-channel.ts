@@ -1,5 +1,5 @@
 // Duet channel: an Orca terminal running `claude remote-control`, so Claude Duet can reach Orca and
-// the boss bot through that Claude Code session. The panel shows its light beside the first mate.
+// the boss bot through that Claude Code session. The panel shows it as a badge on the first mate's avatar.
 //
 // Why terminal.create and not agent.launch: agent.launch takes only an agent name, with no room for
 // the `remote-control` subcommand or `--settings`. Why not terminal.sendText with /remote-control:

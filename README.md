@@ -32,7 +32,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **Edit in place.** Use the gear to change departments, pins and filters. Drag bots and departments to reorder them.
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
-- **Duet channel (preview).** A light beside your first mate starts `claude remote-control` in an Orca terminal, so Claude Duet can read Orca and message your boss bot. Untested in a real Orca so far. See [docs/duet-channel](docs/duet-channel/README.md).
+- **Duet channel (preview).** A Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal, so Claude Duet can read Orca and message your boss bot. Untested in a real Orca so far. See [docs/duet-channel](docs/duet-channel/README.md).
 
 <table>
   <tr>
