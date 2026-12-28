@@ -47,11 +47,16 @@ with sync_playwright() as engine:
     if(k==="captain.fault"){faults.push(v);if(window.failFault)throw Error();return {ok:true}}
     if(k==="captain.heartbeat")return {version:window.version||1}
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
+    if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     window.last=v;return {ok:true}
     }}})
     """)
+    page.add_init_script("window.coldStart=true")
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
+    assert "讀取中" in page.locator("main").inner_text()
+    assert not page.locator("form").count()
+    page.evaluate("async()=>{coldStart=false;await update()}")
     def click(name):
         page.get_by_role("button",name=name,exact=True).first.click()
     def shot(name):

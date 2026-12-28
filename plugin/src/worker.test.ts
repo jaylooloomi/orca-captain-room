@@ -319,3 +319,50 @@ test('切換成功才重開船長室，快取 key、保留檢視，顯示失敗�
   assert.equal(lines.filter((l) => l.includes('panel.open')).length, 1)
   dispose()
 })
+
+for (const cold of [true, false]) {
+  test(cold ? '首次 CLI 卡住時立即回讀取中快照，完成後通知' : '改名重讀卡住時立即回舊快照，完成後通知新名', async () => {
+    const f = fakeOrca()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let name = cold ? 'After' : 'Before'
+    let blocked = false
+    const { io } = fakeIo({
+      scanFolders: () => ({ ok: true, folders: [{ id: 'b1', name, dir: 'demo', avatar: '', avatarRevision: '' }] }),
+      cli: async (args) => {
+        if (args[1] === 'list' && args[0] === 'bot') return ok({ bots: [{ id: 'b1', name }] })
+        if (args[1] === 'item' && name === 'After') {
+          blocked = true
+          await gate
+        }
+        return ok({ items: [], agents: [], worktrees: [] })
+      }
+    })
+    const dispose = activate(f.orca, io, 0)
+    try {
+      await settle()
+      const before = f.posts.length
+      name = 'After'
+      type Reply = { loading?: boolean; bots: { name: string }[]; countStatus: string; notice: string; version: number }
+      const request = () => f.call('captain.snapshot') as Promise<Reply>
+      const first = await Promise.race([request(), settle().then(() => null)])
+      assert.equal(blocked, true)
+      if (!first) throw new Error('快照仍在等待 CLI')
+      if (cold) {
+        assert.equal(first.loading, true)
+        assert.equal(first.countStatus, 'unknown')
+        assert.ok(first.notice.includes('尚未讀到'))
+        assert.deepEqual(first.bots, [])
+      } else assert.equal(first.bots[0].name, 'Before')
+      release()
+      await settle()
+      assert.deepEqual(f.posts.slice(before), [{ name: 'captain.changed', payload: { waiting: 0 } }])
+      const next = await request()
+      assert.ok(next.version > first.version)
+      assert.equal(next.bots[0].name, 'After')
+    } finally {
+      release()
+      dispose()
+    }
+  })
+}

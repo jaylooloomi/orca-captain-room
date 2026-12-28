@@ -738,8 +738,15 @@ async function refresh() {
       } else draft = defaults()
     }
     const previous = snap
-    snap = await orca.plugin.request('captain.snapshot')
+    const reply = await orca.plugin.request('captain.snapshot')
     recovered('refresh')
+    if (reply.loading) {
+      problem = ''
+      retry = 0
+      if (!previous) render()
+      return
+    }
+    snap = reply
     const key = JSON.stringify(
       [
         snap.bots,

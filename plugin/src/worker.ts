@@ -55,7 +55,7 @@ const EMPTY_SNAPSHOT = (now: number): Snapshot =>
   buildSnapshot({
     bots: [],
     avatarKeys: new Map(),
-    groups: null,
+    groups: [],
     cachedGroups: null,
     agents: [],
     items: [],
@@ -152,10 +152,12 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return { ok: true }
   })
   let view: PanelView | undefined
-  orca.panels.handle('captain.snapshot', async () => {
+  orca.panels.handle('captain.snapshot', () => {
     refresher.touchPanel()
-    await refresher.runCli()
-    const snap = refresher.snapshot() ?? EMPTY_SNAPSHOT(Date.now())
+    // Even the first full pass can outlast the bridge deadline. Refreshes post captain.changed.
+    void refresher.runCli()
+    const snap = refresher.snapshot()
+    if (!snap) return { ...EMPTY_SNAPSHOT(Date.now()), loading: true, version: refresher.version() }
     return { ...snap, version: refresher.version(), ...(view ? { view } : {}) }
   })
 
