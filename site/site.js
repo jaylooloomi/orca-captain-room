@@ -37,6 +37,19 @@ picker.value = [url.searchParams.get('lang'), read('lang'), preferred, 'en'].fin
 )
 let light = read('theme') === 'light',
   copyTimer
+// Wait until a crop approaches the viewport, including on a language change.
+const crops = [...document.querySelectorAll('.features img')]
+const nearby = new IntersectionObserver(
+  (entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      target.src = target.dataset.url
+      nearby.unobserve(target)
+    }
+  },
+  { rootMargin: '140px' },
+)
+
 function render() {
   const lang = picker.value,
     theme = light ? 'light' : 'dark',
@@ -48,6 +61,12 @@ function render() {
   $('#theme').setAttribute('aria-pressed', light)
   document.querySelectorAll('[data-i]').forEach((el) => (el.textContent = text[el.dataset.i]))
   $('#demo').src = 'demo/index.html?lang=' + lang + '&theme=' + theme
+  crops.forEach((img, i) => {
+    img.dataset.url = 'details/' + lang + '-' + theme + '-' + (i + 1) + '.webp'
+    img.removeAttribute('src')
+    nearby.unobserve(img)
+    nearby.observe(img)
+  })
   const video = $('video'),
     source = videos[lang === 'zh' ? 'zh-Hant' : lang]
   video.hidden = !source
@@ -77,3 +96,37 @@ $('#theme').onclick = () => {
   render()
 }
 render()
+
+// Measure the translated blocks with their actual font and wrapping width.
+// The temporary copies never participate in normal flow or accessibility.
+const blocks = [...document.querySelectorAll('.content :is(h2,p,dd)[data-i]')]
+const catalog = Object.entries(translations).map(([lang, words]) => [lang, words.split('|')])
+function fitLanguages() {
+  const widths = blocks.map((el) => el.getBoundingClientRect().width)
+  const probes = blocks.map((el, i) =>
+    catalog.map(([lang, text]) => {
+      const probe = el.cloneNode(false)
+      probe.lang = lang
+      probe.textContent = text[el.dataset.i]
+      probe.style.cssText =
+        'position:fixed;visibility:hidden;top:0;left:0;min-height:0;width:' + widths[i] + 'px'
+      el.after(probe)
+      return probe
+    }),
+  )
+  const heights = probes.map((group) =>
+    Math.ceil(Math.max(...group.map((el) => el.getBoundingClientRect().height))),
+  )
+  probes.flat().forEach((el) => el.remove())
+  blocks.forEach((el, i) => (el.style.minHeight = heights[i] + 'px'))
+}
+document.fonts.ready.then(() => {
+  fitLanguages()
+  let width = document.documentElement.clientWidth
+  new ResizeObserver(() => {
+    if (width !== document.documentElement.clientWidth) {
+      width = document.documentElement.clientWidth
+      fitLanguages()
+    }
+  }).observe(document.documentElement)
+})

@@ -120,7 +120,8 @@ select {
 .intro {
   margin-left: 43vw;
   display: grid;
-  grid-template-columns: 1fr 178px;
+  grid-template-columns: min(35vw, 575px) 178px;
+  column-gap: 12px;
   align-items: center;
   grid-template-rows: max(80px, 5vw) 52px 52px;
   margin-bottom: 32px;
@@ -135,6 +136,8 @@ h1 {
   letter-spacing: -0.045em;
   line-height: 1.32;
   grid-column: 1/-1;
+  width: max-content;
+  max-width: 51vw;
 }
 .intro h2,
 .intro p {
@@ -169,23 +172,68 @@ iframe {
   padding: 0 40px;
   margin: auto;
 }
-.features {
+/* A chart vignette behind each real dashboard crop. */
+.features article {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 36px;
-}
-article {
-  padding: 22px 0;
+  grid-template-columns: minmax(0, 1fr) 51%;
+  align-items: center;
+  gap: clamp(32px, 6vw, 104px);
+  padding: 44px 0;
   border-top: 1px solid var(--line);
-  min-height: 258px;
 }
-small {
-  letter-spacing: 3px;
-  font-weight: bold;
+.features article:nth-child(2) {
+  grid-template-columns: 51% minmax(0, 1fr);
 }
-article h2 {
+.features article:nth-child(2) img {
+  order: -1;
+}
+.features article::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 75% 50%, #e8a24377, transparent 53%),
+    var(--pic) center 66% / cover;
+  opacity: 0.46;
+}
+.features article:nth-child(2)::before {
+  transform: scaleX(-1);
+}
+.features article img {
+  width: 100%;
+  height: auto;
+  border-radius: 13px;
+  box-shadow:
+    0 0 0 1px #dca55577,
+    0 16px 36px #0004;
+  background: var(--box);
+}
+.features small {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font:
+    600 16px/1.5 Geist,
+    sans-serif;
+  letter-spacing: 0.15em;
+}
+.features small::after {
+  content: '';
+  width: 100px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold), transparent);
+}
+.features h2 {
   margin: 10px 0;
-  font-size: 23px;
+  font-size: clamp(24px, 2.4vw, 36px);
+  line-height: 1.3;
+}
+.features p {
+  font-size: 18px;
+  line-height: 1.65;
 }
 p,
 dd {
@@ -205,14 +253,11 @@ dd {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    linear-gradient(90deg, var(--bg) 45%, transparent),
-    var(--pic) right bottom/70% auto no-repeat;
-  opacity: 0.16;
+  background: var(--pic) right bottom/75% auto no-repeat;
+  opacity: 0.38;
 }
 .content section > p {
   margin-top: 14px;
-  min-height: 50px;
 }
 .cmd {
   border-radius: 12px;
@@ -239,7 +284,6 @@ dl {
 dt,
 dd {
   margin: 0;
-  min-height: 30px;
 }
 dt {
   font-family: monospace;
@@ -260,6 +304,10 @@ video {
   outline-offset: 3px;
 }
 @media (max-width: 1199px) {
+  h1 {
+    width: auto;
+    max-width: none;
+  }
   .intro {
     grid-template-columns: 1fr;
     margin-left: 42vw;
@@ -278,12 +326,7 @@ video {
     background-repeat: no-repeat;
     mask-image: linear-gradient(90deg, black 52%, transparent), linear-gradient(black 45%, transparent 78%);
   }
-  .features {
-    gap: 22px;
-  }
-  article {
-    min-height: 322px;
-  }
+
   nav a {
     width: 110px;
   }
@@ -318,19 +361,6 @@ video {
   }
   footer a:last-child {
     grid-column: 1/-1;
-  }
-  .features {
-    display: block;
-  }
-  article {
-    min-height: 180px;
-  }
-  .content section > p {
-    min-height: 76px;
-  }
-  dd,
-  dt {
-    min-height: 52px;
   }
 }
 @media (max-width: 700px) {
@@ -381,29 +411,13 @@ video {
   .content {
     padding: 0 20px;
   }
-  article {
-    min-height: 248px;
-  }
-  .content section > p {
-    min-height: 124px;
-  }
-  .content section > h2 {
-    min-height: 76px;
-  }
+
   dl {
     display: block;
   }
-  dt {
-    min-height: 30px;
-  }
-  dd {
-    min-height: 86px;
-  }
+
   .cmd {
     flex-direction: column;
-  }
-  code {
-    min-height: 62px;
   }
 }
 @media (max-width: 360px) {
@@ -415,24 +429,6 @@ video {
   }
   nav a {
     font-size: 13px;
-  }
-}
-article p {
-  min-height: 150px;
-}
-@media (min-width: 951px) and (max-width: 1199px) {
-  article p {
-    min-height: 210px;
-  }
-}
-@media (min-width: 701px) and (max-width: 950px) {
-  article p {
-    min-height: 98px;
-  }
-}
-@media (max-width: 700px) {
-  article p {
-    min-height: 162px;
   }
 }
 @media (min-width: 1200px) {
@@ -473,5 +469,54 @@ code {
   * {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+@media (max-width: 950px) {
+  .features article,
+  .features article:nth-child(2) {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 30px 0;
+  }
+  .features article:nth-child(2) img {
+    order: 0;
+  }
+  .features img {
+    max-width: 560px;
+    justify-self: center;
+  }
+  .features p {
+    font-size: 16px;
+  }
+  .features article::before {
+  }
+}
+@media (max-width: 700px) {
+  #install,
+  #permissions {
+    padding: 28px 0;
+  }
+  dd {
+    margin: 4px 0 16px;
+  }
+  #install::before {
+    background-size: 125% auto;
+    opacity: 0.2;
+  }
+}
+
+/* Fade the chart within its own section, including the lantern on the right. */
+.features article::before,
+#install::before {
+  mask-image:
+    linear-gradient(90deg, transparent, black 10%, black 91%, transparent),
+    linear-gradient(transparent, black 18%, black 80%, transparent),
+    radial-gradient(ellipse 53% 74% at 73% 50%, black 10%, transparent);
+  mask-composite: intersect;
+}
+@media (max-width: 950px) {
+  .features article::before {
+    mask-image: radial-gradient(ellipse 50% 43% at 50% 57%, black, transparent);
   }
 }
