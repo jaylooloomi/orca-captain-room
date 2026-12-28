@@ -126,6 +126,7 @@ test('scans bot folders, skipping one whose bot.json is unreadable', () => {
   if (scan.ok) {
     assert.equal(scan.folders.length, 1)
     assert.equal(scan.folders[0].id, 'b1')
+    assert.equal(scan.folders[0].name, 'Bot A')
   }
   rmSync(root, { recursive: true, force: true })
 })

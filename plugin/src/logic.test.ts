@@ -162,7 +162,7 @@ test('a blocked or waiting agent needs a reply; a working agent is in progress; 
     mail.map((m) => [m.text, m.status, m.botName]),
     [
       ['A', 'needs-you', 'bot-alpha'],
-      ['B', 'needs-you', '未標示 Bot'],
+      ['B', 'needs-you', ''],
       ['C', 'in-progress', 'bot-alpha']
     ]
   )

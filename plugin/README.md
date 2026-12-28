@@ -48,7 +48,9 @@ agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機�
 - `workspace:write`：點群組時打開它的工作區，點 worker 時打開它的工作區或終端機。
 
 背景程式以使用者帳號執行。它會執行 `orca` 指令讀取資料，並直接以唯讀方式讀取 Orca 的群組資料庫（群組及派工對話識別碼）和 Bot 頭像。沒有網路連線。
-狀態列按下時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
+面板開啟期間每分鐘及重開時會比對 bot.json 的識別碼與名稱。偵測變動後查詢 Bot 清單，再更新受影響的信件。沒有變動時不增加程序。
+
+點擊切換成功後會嘗試重新顯示船長室。模式、信箱篩選、捲動位置與選取的 Bot 只暫存在 worker 記憶體。首次開啟指令或點擊切換時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰並快取，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
 
 ## 指令
 

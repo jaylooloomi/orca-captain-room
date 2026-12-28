@@ -165,13 +165,14 @@ function errorCode(error: unknown): string {
 
 // ---- bot folders and pictures -------------------------------------------------------------------
 export interface BotFolder {
+  name?: string
   id: string
   dir: string
   avatar: string
   avatarRevision: string
 }
 
-export type FolderScan = { ok: true; folders: BotFolder[] } | { ok: false; reason: string }
+export type FolderScan = { ok: true; folders: BotFolder[]; unreadable?: string[] } | { ok: false; reason: string }
 
 const MAX_BOT_JSON = 64 * 1024
 /** Orca accepts pictures up to 2 MB; this is the same ceiling. */
@@ -200,25 +201,33 @@ export function scanBotFolders(root: string = botsRoot()): FolderScan {
     return { ok: false, reason: `讀不到 Bot 資料夾（${errorCode(error)}）` }
   }
   const folders: BotFolder[] = []
+  const unreadable: string[] = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dir = join(root, entry.name)
     const file = join(dir, 'bot.json')
     try {
-      if (statSync(file).size > MAX_BOT_JSON) continue
+      if (statSync(file).size > MAX_BOT_JSON) {
+        unreadable.push(dir)
+        continue
+      }
       const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-      if (typeof data.id !== 'string') continue
+      if (typeof data.id !== 'string') {
+        unreadable.push(dir)
+        continue
+      }
       folders.push({
         id: data.id,
+        ...(typeof data.name === 'string' && data.name ? { name: data.name } : {}),
         dir,
         avatar: typeof data.avatar === 'string' ? data.avatar : '',
         avatarRevision: String(data.avatarRevision ?? '')
       })
     } catch {
-      // A bot folder without a readable bot.json is skipped. Only that folder is affected.
+      unreadable.push(dir)
     }
   }
-  return { ok: true, folders }
+  return { ok: true, folders, ...(unreadable.length ? { unreadable } : {}) }
 }
 
 /** `<botId>:<avatarRevision>` for an uploaded picture; null for a mascot or no picture. */

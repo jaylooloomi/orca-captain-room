@@ -19,7 +19,11 @@ function fakeHost(opts: HostOpts = {}) {
   const calls: { method: string; params: unknown }[] = []
   const handlers = new Map<string, (arg?: unknown) => unknown>()
   const orca = {
-    panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))), post: (_name: string, payload: unknown) => strictJson(payload) },
+    panels: {
+      handle: (name: string, fn: (arg?: unknown) => unknown) =>
+        handlers.set(name, async (arg) => strictJson(await fn(arg))),
+      post: (_name: string, payload: unknown) => strictJson(payload)
+    },
     events: { on: () => undefined },
     host: {
       call: async (method: string, params: unknown) => {
@@ -65,7 +69,11 @@ test('a worker whose terminal is in its workspace is focused by that terminal', 
   assert.equal(res.message, '已切到這個 worker 的終端機')
   assert.deepEqual(h.calls.find((c) => c.method === 'agents.list')?.params, { workspaceId: 'wt-1' })
   assert.deepEqual(h.calls.find((c) => c.method === 'terminal.focus')?.params, { terminalId: 't-9' })
-  assert.equal(methods(h.calls).includes('workspace.open'), false, 'no workspace is opened when the terminal was focused')
+  assert.equal(
+    methods(h.calls).includes('workspace.open'),
+    false,
+    'no workspace is opened when the terminal was focused'
+  )
   dispose()
 })
 
@@ -114,5 +122,27 @@ test('a worker without a session id opens its workspace without looking for a te
   assert.equal(res.ok, true)
   assert.ok(res.message.includes('沒有對話 id'), res.message)
   assert.equal(methods(h.calls).includes('agents.list'), false)
+  dispose()
+})
+
+test('切換群組、終端機及備援工作區後都重開船長室', async () => {
+  const h = fakeHost({ agents: { agents: [{ sessionId: worker.sessionId, terminalId: 't-9' }] } })
+  const commands: string[] = []
+  const dispose = activate(
+    h.orca,
+    {
+      ...io,
+      cli: async (args) => {
+        if (args[0] === 'plugin') commands.push(args.join(' '))
+        return ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: 'captain-room.open' }] }] })
+      }
+    },
+    0
+  )
+  await h.click({ kind: 'group', folderWorkspaceId: 'group', name: 'Team' })
+  await h.click(worker)
+  await h.click({ ...worker, sessionId: null })
+  assert.equal(commands.filter((c) => c === 'plugin list').length, 1)
+  assert.equal(commands.filter((c) => c === 'plugin open demo --panel captain-room').length, 3)
   dispose()
 })

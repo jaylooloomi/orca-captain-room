@@ -18,7 +18,8 @@ function fakeOrca() {
   const storage = new Map<string, unknown>()
   const orca = {
     panels: {
-      handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))),
+      handle: (name: string, fn: (arg?: unknown) => unknown) =>
+        handlers.set(name, async (arg) => strictJson(await fn(arg))),
       post: (name: string, payload: unknown) => posts.push({ name, payload: strictJson(payload) })
     },
     events: { on: () => undefined },
@@ -74,11 +75,11 @@ test('the panel heartbeat keeps the worker in open mode and starts no process', 
   const dispose = activate(f.orca, io, 0)
   await settle()
   const before = cliCalls.length
-  const snapshot = await f.call('captain.snapshot') as {version:number}
+  const snapshot = (await f.call('captain.snapshot')) as { version: number }
   for (let i = 0; i < 5; i++) {
-    const pulse = await f.call('captain.heartbeat') as {version:number}
-    assert.equal(typeof pulse.version,'number')
-    assert.equal(pulse.version,snapshot.version)
+    const pulse = (await f.call('captain.heartbeat')) as { version: number }
+    assert.equal(typeof pulse.version, 'number')
+    assert.equal(pulse.version, snapshot.version)
   }
   await settle()
   assert.equal(cliCalls.length, before, 'a heartbeat must not start any orca process')
@@ -104,7 +105,7 @@ test('a mail row with no bot name is refused and starts no bot lookup', async ()
   const dispose = activate(f.orca, io, 0)
   await settle()
   const before = cliCalls.length
-  const res = (await f.call('captain.open', { kind: 'bot', botName: '未標示 Bot' })) as { ok: boolean }
+  const res = (await f.call('captain.open', { kind: 'bot', botName: '' })) as { ok: boolean }
   assert.equal(res.ok, false)
   assert.equal(cliCalls.length, before, 'no `bot chats` call may be made for the label')
   dispose()
@@ -146,7 +147,10 @@ test('the status-bar command finds this plugin key from `plugin list`, not from 
   const dispose = activate(f.orca, io, 0)
   await f.commands.get(COMMAND_OPEN)?.()
   assert.equal(cliCalls.includes('plugin open vendor.captain-room-2 --panel captain-room'), true)
-  assert.equal(cliCalls.some((c) => c.includes('local.captain-room')), false)
+  assert.equal(
+    cliCalls.some((c) => c.includes('local.captain-room')),
+    false
+  )
   dispose()
 })
 
@@ -158,7 +162,10 @@ test('when the plugin is not in `plugin list`, the command says so and opens not
   const dispose = activate(f.orca, io, 0)
   const message = await f.commands.get(COMMAND_OPEN)?.()
   assert.equal(typeof message === 'string' && message.includes('查不到'), true)
-  assert.equal(cliCalls.some((c) => c.startsWith('plugin open')), false)
+  assert.equal(
+    cliCalls.some((c) => c.startsWith('plugin open')),
+    false
+  )
   dispose()
 })
 
@@ -196,7 +203,11 @@ test('an oversized picture is reported with its reason, so the panel can say why
 test('嚴格 JSON 檢查拒絕巢狀非 JSON 值', () => {
   for (const value of [undefined, NaN, Infinity, -Infinity, new Map(), new Set(), new Date(), () => 1]) {
     let rejected = false
-    try { strictJson({ rows: [{ value }] }) } catch { rejected = true }
+    try {
+      strictJson({ rows: [{ value }] })
+    } catch {
+      rejected = true
+    }
     assert.equal(rejected, true)
   }
 })
@@ -206,15 +217,25 @@ test('面板橋接接受合併、未合併、失敗及完成列，缺少專案�
   const { io } = fakeIo({
     readGroups: async () => ({ ok: true, rows: [], driver: 'node:sqlite', dispatches: new Map([['d', 'w']]) }),
     cliAnswer(args) {
-      if (args[0] === 'agent') return ok({ agents: [
-        { orcaSessionId: 'w', state: 'waiting' },
-        { orcaSessionId: 'complete', state: 'done', updatedAt: Date.now() }
-      ] })
-      if (args[1] === 'item') return ok({ items: [
-        { uid: 'merged', status: 'in_progress', links: [{ kind: 'dispatch', ref: 'd' }] },
-        { uid: 'plain', status: 'in_progress' },
-        { uid: 'failure', status: 'planned', links: [{ kind: 'dispatch', ref: 'f', state: 'failed', settledAt: Date.now() }] }
-      ] })
+      if (args[0] === 'agent')
+        return ok({
+          agents: [
+            { orcaSessionId: 'w', state: 'waiting' },
+            { orcaSessionId: 'complete', state: 'done', updatedAt: Date.now() }
+          ]
+        })
+      if (args[1] === 'item')
+        return ok({
+          items: [
+            { uid: 'merged', status: 'in_progress', links: [{ kind: 'dispatch', ref: 'd' }] },
+            { uid: 'plain', status: 'in_progress' },
+            {
+              uid: 'failure',
+              status: 'planned',
+              links: [{ kind: 'dispatch', ref: 'f', state: 'failed', settledAt: Date.now() }]
+            }
+          ]
+        })
       if (args[0] === 'bot') return ok({ bots: [{ id: 'b1', name: 'Demo' }] })
       return ok({ worktrees: [] })
     }
@@ -222,10 +243,79 @@ test('面板橋接接受合併、未合併、失敗及完成列，缺少專案�
   const dispose = activate(f.orca, io, 0)
   try {
     await settle()
-    const snap = await f.call('captain.snapshot') as { mail: { status: string }[] }
-    assert.deepEqual(snap.mail.map(m => m.status), ['needs-you', 'failed', 'in-progress', 'done'])
+    const snap = (await f.call('captain.snapshot')) as { mail: { status: string }[] }
+    assert.deepEqual(
+      snap.mail.map((m) => m.status),
+      ['needs-you', 'failed', 'in-progress', 'done']
+    )
     assert.equal(f.posts.length > 0, true)
   } finally {
     dispose()
   }
+})
+
+test('面板錯誤只記白名單，重載重送 60 次只記一行，恢復後可再記', async () => {
+  const f = fakeOrca()
+  const lines: string[] = []
+  const dispose = activate({ ...f.orca, log: (line: string) => lines.push(line) }, fakeIo().io, 0)
+  try {
+    const fault = (code: string, source = 'refresh') => f.call('captain.fault', { source, code })
+    await settle()
+    const start = lines.length
+    await fault('private')
+    await fault('timeout', 'private')
+    assert.equal(lines.length, start)
+    for (let i = 0; i < 60; i++) await fault('timeout')
+    assert.equal(lines.length, start + 1)
+    await fault('recovered')
+    await fault('timeout')
+    assert.equal(lines.length, start + 2)
+    assert.equal(lines.at(-1)?.includes('timeout'), true)
+    for (let i = 0; i < 30; i++) {
+      await fault('recovered')
+      await fault('timeout')
+    }
+    assert.equal(lines.length, start + 12)
+  } finally {
+    dispose()
+  }
+})
+
+test('切換成功才重開船長室，快取 key、保留檢視，顯示失敗不影響對話', async () => {
+  const f = fakeOrca()
+  let fail = ''
+  const lines: string[] = []
+  const { io, cliCalls } = fakeIo({
+    cliAnswer(args) {
+      if (fail && args.join(' ').startsWith(fail)) return { ok: false, code: 'action_failed', message: 'private' }
+      if (args.join(' ') === 'plugin list')
+        return ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: COMMAND_OPEN }] }] })
+      return ok({})
+    }
+  })
+  const dispose = activate({ ...f.orca, log: (line: string) => lines.push(line) }, io, 0)
+  await settle()
+  const view = { mode: 2, filter: 'needs-you', header: 6, tree: 17, list: 19, activeId: 'b' }
+  const open = (chatId: string) =>
+    f.call('captain.open', { kind: 'bot', botName: 'Demo', chatId, view }) as Promise<{ ok: boolean }>
+  fail = 'bot chats open'
+  assert.equal((await open('bad')).ok, false)
+  assert.equal(cliCalls.includes('plugin list'), false)
+  fail = ''
+  await open('first')
+  assert.deepEqual(cliCalls.slice(-3), [
+    'bot chats open first --bot Demo --focus',
+    'plugin list',
+    'plugin open demo --panel captain-room'
+  ])
+  assert.deepEqual(((await f.call('captain.snapshot')) as { view: unknown }).view, view)
+  const before = cliCalls.length
+  await Promise.all([open('second'), open('last')])
+  assert.equal(cliCalls.slice(before).filter((c) => c.startsWith('plugin open')).length, 1)
+  assert.equal(cliCalls.at(-2), 'bot chats open last --bot Demo --focus')
+  assert.equal(cliCalls.filter((c) => c === 'plugin list').length, 1)
+  fail = 'plugin open'
+  assert.equal((await open('failure')).ok, true)
+  assert.equal(lines.filter((l) => l.includes('panel.open')).length, 1)
+  dispose()
 })

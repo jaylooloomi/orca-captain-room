@@ -348,3 +348,9 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一個巢狀欄位是 undefined，也會拒絕整份快照並回報 answered with a non-JSON value。合併列原本直接指定缺值的 settledAt、doneAt、project 與 agent，造成狀態列能更新但面板讀取失敗。現在只附上有值的選用欄位。
 
 原本的測試直接傳遞 JavaScript 物件，沒有模擬這道檢查。JSON.stringify 也會默默略過 undefined 或改寫非有限數字，不能用來驗證。worker 與無頭面板測試共用 strict-json.js，先檢查再傳遞。面板 API 無專用紀錄方法，讀取失敗時以 console.error 記錄來源、已知代碼和安全摘要，不輸出原始錯誤或資料。
+
+### 0.3.1 更新與切換
+
+- 唯讀查到 30 個 bot.json，bot list 回傳的 13 個 Bot 都能依 id 與 name 對到。比較前後兩次資料夾名單可避免封存資料夾與 CLI 結果不同而反覆重查。讀不到單一檔案時沿用該目錄前值，實際可用名單仍以 bot list 為準。信件快取依 id 保存，改名時同步改寫開啟目標。無 Bot 的列使用空名稱，顯示文字不參與路由。
+- 依 Orca 外掛作者文件 references/manifest.md 的 whenHidden，HTML 面板預設 close，隱藏時頁面關閉，重新顯示時重新載入。未查到工作區切換必然保留頁面的保證，故點擊時先在 worker 暫存檢視狀態，再切換目標，成功後以快取金鑰執行一次 plugin open。worker 重啟會遺失這份暫存。尚未在實機切換驗證。
+- 面板 console.error 不會出現在 plugin logs。改用 captain.fault 傳白名單來源與代碼，由 worker 呼叫 orca.log。兩端各自去重，成功後才重設，worker 每分鐘最多 12 行，診斷傳送失敗不重試。

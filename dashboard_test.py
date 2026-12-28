@@ -31,15 +31,20 @@ with sync_playwright() as engine:
     const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,worktreeId:null,botName:"bot",title:"測試工作 "+i,project:projects[i%5]}]}))
     const groups=["創意部","製作部","開發部"].map((name,i)=>({name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
     const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",workerCount:i===1?3:1,updatedAt:i===6?0:Date.now()-([0,5,120,1440,4320,12000][i]??10)*60000,open:{kind:"bot",botName:bots[i%13].name}}))
-    window.calls={};window.intervals=new Map();window.delays=new Map()
+    window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
     window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
     window.clearTimeout=id=>delays.delete(id)
     window.data={botsReady:true,countStatus:"live",version:1,projects,bots,mail,groups,unassigned:[]}
     window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
+    if(location.hash==="#restore"){
+      db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
+      data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
+    }
     window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
+    if(k==="captain.fault"){faults.push(v);if(window.failFault)throw Error();return {ok:true}}
     if(k==="captain.heartbeat")return {version:window.version||1}
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
@@ -80,6 +85,7 @@ with sync_playwright() as engine:
     page.locator(".picker button").nth(0).click()
     page.locator(".picker button").nth(1).click()
     assert page.evaluate("db.preferences.pins.join()==='b2,b0,b1'")
+    check("加人清單改名","async()=>{data.bots[2].name='NewName';await update();return document.querySelector('.picker').innerText.includes('NewName')}")
     check("保留清單","async()=>{const p=document.querySelector('.picker');p.scrollTop=70;data.notice='demo';await update();return p.isConnected&&p.scrollTop===70}")
     page.keyboard.press("Escape")
     assert page.locator(".plus").evaluate("n=>document.activeElement===n")
@@ -159,14 +165,25 @@ with sync_playwright() as engine:
     check("未知","document.querySelector('footer nav').innerText.includes('?')&&document.querySelector('.list').innerText.includes('資料不完整')")
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
+    check("無 Bot 標示","async()=>{data.mail=[{key:'test',status:'needs-you',botName:'',text:'Demo'}];await update();return document.querySelector('.row').textContent.includes('沒有 Bot 的工作')}")
     page.evaluate("async()=>{data={countStatus:'live',groups:[],bots:[],unassigned:[],mail:[]};await update()}")
     shot("empty")
     check("空清單內距","document.querySelector('.list p').getBoundingClientRect().left>0")
     page.evaluate("async()=>{data.invalid={field:undefined};await update()}")
-    assert any("invalid_result" in e and "non-JSON" in e for e in errors),errors
+    check("紀錄送至 worker","faults.some(f=>f.source==='refresh'&&f.code==='invalid_result')")
     assert not any("private-fixture" in e for e in errors)
     shot("error")
     check("退避","async()=>{for(const ms of [5000,10000,20000,40000,60000,60000]){const [fn,d]=[...delays][0]||[];if(d!==ms)return false;delays.delete(fn);await fn()}return true}")
+    check("持續失敗只記一次","""async()=>{
+        const retry=async()=>{const [fn]=delays.keys();delays.delete(fn);await fn()}
+        for(let i=0;i<60;i++)await retry()
+        const count=()=>faults.filter(f=>f.source==='refresh'&&f.code==='invalid_result').length
+        if(count()!==1)return false
+        delete data.invalid;await retry()
+        window.failFault=true;data.invalid={field:undefined};await update()
+        await retry()
+        return count()===2&&!JSON.stringify(faults).includes("private-fixture")
+    }""")
     check("隱藏","()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));return !intervals.size&&!delays.size}")
     page.evaluate("async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await Promise.resolve()}")
     check("卸載","()=>{dispatchEvent(new Event('pagehide'));return !intervals.size&&!delays.size}")
@@ -191,5 +208,15 @@ with sync_playwright() as engine:
     click("確認重新設定")
     assert page.evaluate("Object.keys(db).join()==='other'")
     assert page.locator(".mates input").count()==13
+    page.goto("about:blank")
+    page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#restore")
+    page.wait_for_selector(".row")
+    assert page.locator(".list").evaluate("n=>n.scrollTop")==52
+    assert page.locator("section").evaluate("n=>n.scrollTop")==40
+    assert page.locator(".pins button").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.locator(".row.in-progress").count()==14
+    page.locator(".pins button").first.click()
+    assert page.evaluate("last.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
+    assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
     browser.close()
     assert not failures,failures

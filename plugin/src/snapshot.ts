@@ -29,7 +29,7 @@ export interface SnapshotInput {
 
 export const NOTICE_GROUPS_UNAVAILABLE = '群組資料讀取失敗，目前沒有可用的部門名單'
 export const NOTICE_GROUPS_STALE = '群組資料讀取失敗，顯示上次成功讀到的名單'
-export const UNASSIGNED_LABEL = '未標示 Bot'
+
 
 /**
  * Where a click on an agent row goes. A bot's own chat opens that bot's chat by its session id; anything
@@ -56,7 +56,7 @@ export function agentMail(rows: WorkerRow[], now = Date.now()): MailItem[] {
     out.push({
       key: `agent:${row.key}`,
       // The label is display text only: a click goes to the worker itself, never to a bot named by it.
-      botName: row.botName ?? UNASSIGNED_LABEL,
+      botName: row.botName ?? '',
       text: row.title,
       status,
       updatedAt: row.updatedAt ?? row.completedAt ?? 0,

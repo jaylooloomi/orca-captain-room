@@ -10,7 +10,7 @@ const labels = {
   'in-progress': t('進行中', 'Working'),
   done: t('剛完成', 'Recent')
 }
-const unknown = t('未標示 Bot', 'Unassigned bot'),
+const unknown = t('沒有 Bot 的工作', 'Work without a bot'),
   noProject = t('未標示專案', 'No project'),
   empty = t('目前沒有項目', 'Nothing here yet'),
   create = t('請先在 Orca 建立第一個群組', 'Create your first group in Orca'),
@@ -71,9 +71,12 @@ function avatar(parent, b) {
   return icon
 }
 async function photos() {
+  let attempted = false,
+    failed = false
   for (const b of bots) {
     const k = b.avatarKey
     if (!k || k.startsWith('mascot:') || pending.has(k) || pictures.has(k)) continue
+    attempted = true
     pending.add(k)
     try {
       const r = await orca.plugin.request('captain.avatar', { botId: b.id })
@@ -84,11 +87,13 @@ async function photos() {
         })
       }
     } catch (error) {
+      failed = true
       logReadFailure('captain.avatar', error)
     } finally {
       pending.delete(k)
     }
   }
+  if (attempted && !failed && !pending.size) recovered('captain.avatar')
 }
 function warn(message) {
   problem = message
@@ -96,9 +101,21 @@ function warn(message) {
   if (a) a.textContent = message
 }
 const stamp = (m) => JSON.stringify([m.key, m.updatedAt])
+let clickNumber = 0
 async function openTarget(target, m) {
+  const token = ++clickNumber
+  const view = {
+    mode,
+    filter,
+    header: root.querySelector('header')?.scrollTop ?? 0,
+    tree: root.querySelector('section')?.scrollTop ?? 0,
+    list: root.querySelector('.list')?.scrollTop ?? 0,
+    activeId: target.kind === 'bot' ? (bots.find((b) => b.name === target.botName)?.id ?? '') : ''
+  }
+
   try {
-    const r = await orca.plugin.request('captain.open', target)
+    const r = await orca.plugin.request('captain.open', { ...target, view })
+    if (token !== clickNumber) return
     if (!r.ok) return warn(t(r.message, 'Could not open conversation'))
     active = target.kind === 'bot' ? target.botName : ''
     if (m?.status === 'done') {
@@ -233,7 +250,7 @@ function inbox() {
   for (const m of mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
-      name = m.botName === '未標示 Bot' ? unknown : m.botName
+      name = m.botName || unknown
     const agent = m.workerCount > 1 ? t(m.workerCount + ' 位 worker', m.workerCount + ' workers') : m.agent
     const title = [labels[m.status], name, m.text, m.project, agent, m.workerCount > 1 ? m.agent : null]
       .filter(Boolean)
@@ -290,6 +307,24 @@ function positionPicker() {
 function syncPicker() {
   if (!popup) return
   if (!prefs) return closePicker()
+  const key = JSON.stringify(bots.map((b) => [b.id, b.name]))
+  if (popup.dataset.roster !== key) {
+    const scroll = popup.scrollTop,
+      focused = document.activeElement?.dataset.id
+    popup.dataset.roster = key
+    popup.querySelectorAll('button').forEach((n) => n.remove())
+    for (const b of bots) {
+      const n = btn(popup, b.name, () => toggleBot(b.id), 'flat')
+      n.dataset.id = b.id
+      n.setAttribute('role', 'checkbox')
+      n.prepend(avatar(n, b))
+      el('i', n)
+    }
+
+    if (focused)
+      [...popup.querySelectorAll('button')].find((n) => n.dataset.id === focused)?.focus({ preventScroll: true })
+    popup.scrollTop = scroll
+  }
   const valid = available(prefs.pins)
   for (const n of popup.querySelectorAll('button')) {
     const on = prefs.pins.includes(n.dataset.id)
@@ -338,13 +373,6 @@ function addButton(parent) {
       popup.setAttribute('aria-label', addTitle)
       plus.setAttribute('aria-expanded', 'true')
       el('small', popup)
-      for (const b of bots) {
-        const n = btn(popup, b.name, () => toggleBot(b.id), 'flat')
-        n.dataset.id = b.id
-        n.setAttribute('role', 'checkbox')
-        n.prepend(avatar(n, b))
-        el('i', n)
-      }
       syncPicker()
       popup.querySelector('button')?.focus({ preventScroll: true })
     },
@@ -650,26 +678,44 @@ function backgroundRender() {
   if (step === 1 && !form.querySelector('.reload') && form.querySelectorAll('.mates input').length !== bots.length)
     btn(form, t('更新名單', 'Update list'), render, 'reload')
 }
-// The frame has no logger API. Never print raw errors, payloads, paths or stack traces.
+// No raw errors cross the bridge. Logging failures must not trigger another report.
+const reported = new Map()
+function sendFault(source, code) {
+  try {
+    void orca.plugin.request('captain.fault', { source, code }).catch(() => {})
+  } catch {
+    /* Diagnostics must never interrupt the panel. */
+  }
+}
+function recovered(source) {
+  if (reported.get(source)?.size === 0) return
+  reported.set(source, new Set())
+  sendFault(source, 'recovered')
+}
 function logReadFailure(source, error) {
-  const messages = new Map([
-    ['unknown_method', 'Unknown request method'],
-    ['timeout', 'Request timed out'],
-    ['unavailable', 'Service unavailable'],
-    ['invalid_result', 'Invalid request result'],
-    ['invalid_response', 'Invalid response'],
-    ['invalid_params', 'Invalid parameters'],
-    ['internal_error', 'Internal error'],
-    ['request_failed', 'Request failed'],
-    ['handler_error', 'Handler failed'],
-    ['host_error', 'Host error'],
-    ['permission_denied', 'Permission denied']
-  ])
-  const code = messages.has(error?.code) ? error.code : 'unknown'
-  const message = /non-JSON value/i.test(error?.message ?? '')
-    ? 'Handler answered with a non-JSON value'
-    : messages.get(code) ?? 'Read failed'
-  console.error('[CaptainRoom]', source, code, message)
+  const known = [
+    'unknown_method',
+    'timeout',
+    'unavailable',
+    'invalid_result',
+    'invalid_response',
+    'invalid_params',
+    'internal_error',
+    'request_failed',
+    'handler_error',
+    'host_error',
+    'permission_denied'
+  ]
+  const code = known.includes(error?.code)
+    ? error.code
+    : /non-JSON value/i.test(error?.message ?? '')
+      ? 'non_json'
+      : 'unknown'
+  const codes = reported.get(source) ?? new Set()
+  if (codes.has(code)) return
+  codes.add(code)
+  reported.set(source, codes)
+  sendFault(source, code)
 }
 async function refresh() {
   if (hidden || timer != null) return
@@ -693,6 +739,7 @@ async function refresh() {
     }
     const previous = snap
     snap = await orca.plugin.request('captain.snapshot')
+    recovered('refresh')
     const key = JSON.stringify(
       [
         snap.bots,
@@ -713,12 +760,29 @@ async function refresh() {
       return
     }
     viewKey = key
-    bots = snap.bots || []
+    const previousId = bots.find((b) => b.name === active)?.id
+    const nextBots = snap.bots || []
+    const rosterChanged =
+      JSON.stringify(bots.map((b) => [b.id, b.name])) !== JSON.stringify(nextBots.map((b) => [b.id, b.name]))
+    bots = nextBots
+    if (previousId) active = bots.find((b) => b.id === previousId)?.name ?? ''
+    const restore = !previous && prefs && !draft && snap.view
     if (!active && prefs && retry === 0 && !root.querySelector('header'))
       active = bots.find((b) => b.id === available(prefs.pins)[0])?.name || ''
     problem = ''
     retry = 0
-    backgroundRender()
+    if (restore) {
+      mode = [true, prefs.everyone, prefs.projects][restore.mode] ? restore.mode : 0
+      filter = restore.filter === 'done' && !prefs.done ? 'all' : restore.filter
+      active = bots.find((b) => b.id === restore.activeId)?.name ?? ''
+    }
+    if (rosterChanged && draft && !step) render()
+    else backgroundRender()
+    if (restore) {
+      root.querySelector('header').scrollTop = restore.header
+      root.querySelector('section').scrollTop = restore.tree
+      root.querySelector('.list').scrollTop = restore.list
+    }
     void photos()
   } catch (error) {
     logReadFailure('refresh', error)
@@ -760,6 +824,7 @@ async function heartbeat() {
   }
   try {
     const r = await orca.plugin.request('captain.heartbeat')
+    recovered('captain.heartbeat')
     if (problem || !snap || snap.version !== r.version) return refresh()
     else {
       void photos()

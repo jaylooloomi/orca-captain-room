@@ -72,7 +72,7 @@ export interface Snapshot {
   bots?: BotCard[]
   projects?: string[]
   groups: GroupCard[]
-  /** Workers whose worktree has no bot. Shown as 「未標示 Bot」; never guessed. */
+  /** Workers whose worktree has no bot. The panel supplies the localized label. */
   unassigned: WorkerRow[]
   mail: MailItem[]
   /** The 「等你 N」 count: distinct needs-you entries (items plus blocked or waiting agents). */

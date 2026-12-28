@@ -8,6 +8,9 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  names?: string[]
+  scan?: RefreshDeps['scanFolders']
+  worktrees?: unknown[]
   agents?: unknown[]
   dispatches?: Map<string, string>
   nextCursor?: string
@@ -28,8 +31,9 @@ function harness(overrides: Overrides = {}) {
   const ok = (result: unknown): Envelope => ({ ok: true, result })
   const answer = (key: string): Envelope => {
     if (overrides.cliFails?.(key)) return { ok: false, code: 'action_failed', message: 'failed' }
-    if (key === 'bot list') return ok({ bots: BOT_NAMES.map((name, i) => ({ id: `id-${i}`, name })) })
-    if (key === 'worktree ps') return ok({ worktrees: [] })
+    if (key === 'bot list')
+      return ok({ bots: (overrides.names ?? BOT_NAMES).map((name, i) => ({ id: `id-${i}`, name })) })
+    if (key === 'worktree ps') return ok({ worktrees: overrides.worktrees ?? [] })
     if (key === 'agent list') return ok({ agents: overrides.agents ?? [] })
     if (key.startsWith('bot item list')) {
       const bot = key.split(' ').pop() ?? ''
@@ -47,7 +51,7 @@ function harness(overrides: Overrides = {}) {
       groupReads++
       return { ok: true, dispatches: overrides.dispatches, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
     },
-    scanFolders: () => ({ ok: true, folders: [] }),
+    scanFolders: overrides.scan ?? (() => ({ ok: true, folders: [] })),
     storageGet: async () => null,
     storageSet: async () => {
       if (overrides.storageSetFails) throw new Error('storage down')
@@ -149,9 +153,13 @@ test('an open panel re-reads the group list every minute, so a rename shows with
   h.refresher.touchPanel()
   await h.minutes(2, () => h.refresher.heartbeat())
   assert.equal(h.refresher.snapshot()?.groups[0]?.name, '甲組')
-  rows = [group('g1', '乙組', ['id-0'])]
+  rows = [group('g1', '乙組', ['id-1', 'id-2'])]
   await h.minutes(1, () => h.refresher.heartbeat())
   assert.equal(h.refresher.snapshot()?.groups[0]?.name, '乙組')
+  assert.deepEqual(
+    h.refresher.snapshot()?.groups[0].members.map((b) => b.id),
+    ['id-1', 'id-2']
+  )
 })
 
 test('an open panel reads the group database every minute with no extra process', async () => {
@@ -241,7 +249,9 @@ test('a failing storage write does not stop the snapshot from being published', 
 // ---- unassigned and worker rows -------------------------------------------------------------------
 test('a row with no bot name never becomes a bot click target', async () => {
   const { planBot } = await import('./route')
-  assert.equal(planBot('未標示 Bot').type, 'none')
+  assert.equal(planBot('').type, 'none')
+  assert.equal(planBot('未標示 Bot').type, 'bot-home')
+  assert.equal(planBot('沒有 Bot 的工作').type, 'bot-home')
 })
 test('未結案單頁上限與不完整提示', async () => {
   const h = harness({ nextCursor: 'more' })
@@ -323,4 +333,94 @@ test('項目與 worker 都等回覆時開項目對話，狀態列與信箱同時
   assert.equal(snap.mail.filter((m) => m.status === 'needs-you').length, 2)
   assert.equal(snap.waiting, 2)
   assert.equal(statusText, '等你 2')
+})
+
+function renameFixture() {
+  const names = ['Before', 'Other']
+  let broken = false
+  let fail = ''
+  const item = { uid: 'letter', status: 'needs_you', title: 'Question' }
+  const h = harness({
+    names,
+    scan: () =>
+      broken
+        ? { ok: false, reason: 'read failed' }
+        : {
+            ok: true,
+            folders: [...names, 'Archived'].map((name, i) => ({
+              name,
+              id: name === 'Archived' ? 'archive' : 'id-' + i,
+              dir: name === 'Archived' ? 'archive' : String(i),
+              avatar: '',
+              avatarRevision: ''
+            }))
+          },
+    cliFails: (k) => !!fail && k.startsWith(fail),
+    groupRows: () => [group('g', 'Team', ['id-0'])],
+    worktrees: [{ worktreeId: 'wt', bot: 'Before', repo: 'Project' }],
+    agents: [{ orcaSessionId: 's', worktreeId: 'wt', state: 'working' }],
+    items: { Before: [item], After: [item] }
+  })
+  h.refresher.touchPanel()
+  return { ...h, names, breakScan: (v: boolean) => (broken = v), fail: (v: string) => (fail = v) }
+}
+
+test('重開即偵測改名，封存資料夾不重複觸發，所有名稱與點擊同步', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  h.names[0] = 'After'
+  h.breakScan(true)
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.bots?.[0].name, 'Before')
+  h.breakScan(false)
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  const s = h.refresher.snapshot()!
+  assert.equal(s.groups[0].members[0].name, 'After')
+  assert.equal(s.bots?.[0].workers[0].botName, 'After')
+  assert.equal(s.mail.length, 2)
+  assert.equal(JSON.stringify(s).includes('Before'), false)
+  assert.deepEqual(s.mail.find((m) => m.key === 'letter')?.open, { kind: 'bot', botName: 'After', chatId: null })
+  await h.refresher.tick()
+  assert.deepEqual(h.cliCalls.slice(start), ['bot list', 'bot item list --limit 100 --bot After'])
+})
+
+for (const command of ['bot list', 'bot item list'])
+  test('改名重讀失敗退避 ' + command, async () => {
+    const h = renameFixture()
+    await h.refresher.runCli()
+    h.names[0] = 'After'
+    h.fail(command)
+    await h.minutes(1)
+    const count = () => h.cliCalls.filter((k) => k.startsWith(command)).length
+    assert.equal(count(), command === 'bot list' ? 2 : 3)
+    assert.equal(h.refresher.snapshot()?.waiting, 1)
+    h.fail('')
+    await h.minutes(4, () => h.refresher.heartbeat())
+    assert.equal(count(), command === 'bot list' ? 2 : 3)
+    await h.minutes(1)
+    assert.equal(h.refresher.snapshot()?.bots?.[0].name, 'After')
+    assert.equal(count(), command === 'bot list' ? 3 : 4)
+  })
+
+test('改名後定期重讀仍能識別工作樹回傳的舊名', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  h.names[0] = 'After'
+  await h.minutes(61, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.bots?.[0].workers[0]?.botName, 'After')
+})
+
+test('新增只查新 Bot 的項目，移除後不查已移除的 Bot', async () => {
+  const h = renameFixture()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  h.names.push('Added')
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.bots?.length, 3)
+  h.names.pop()
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.bots?.length, 2)
+  assert.deepEqual(h.cliCalls.slice(start), ['bot list', 'bot item list --limit 100 --bot Added', 'bot list'])
 })

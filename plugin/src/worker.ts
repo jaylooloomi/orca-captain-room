@@ -1,3 +1,4 @@
+import type { PanelView } from './protocol'
 // CaptainRoom worker: wires the real CLI, host API, storage and timers into the refresher
 // (src/refresh.ts), and answers the panel's requests. `activate` takes its I/O as a parameter so
 // tests can run it with fakes; the defaults are the real CLI, database and folders.
@@ -51,7 +52,16 @@ export const defaultIo: WorkerIo = {
 }
 
 const EMPTY_SNAPSHOT = (now: number): Snapshot =>
-  buildSnapshot({ bots: [], avatarKeys: new Map(), groups: null, cachedGroups: null, agents: [], items: [], notices: ['尚未讀到資料'], now })
+  buildSnapshot({
+    bots: [],
+    avatarKeys: new Map(),
+    groups: null,
+    cachedGroups: null,
+    agents: [],
+    items: [],
+    notices: ['尚未讀到資料'],
+    now
+  })
 
 interface AvatarEntry {
   read: AvatarRead
@@ -89,12 +99,64 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   orca.events.on('workspace.changed', () => refresher.onAgentEvent())
   void refresher.tick()
 
+  const faults = new Map<string, Set<string>>()
+  let windowStart = clock(),
+    logged = 0
+  function fault(source: string, code: string) {
+    if (code === 'recovered') {
+      faults.delete(source)
+      return
+    }
+    const codes = faults.get(source) ?? new Set<string>()
+    if (codes.has(code)) return
+    codes.add(code)
+    faults.set(source, codes)
+    if (clock() - windowStart >= 60000) {
+      windowStart = clock()
+      logged = 0
+    }
+    if (logged++ < 12)
+      orca.log(
+        'CaptainRoom ' +
+          source +
+          ' ' +
+          code +
+          (code === 'invalid_result' || code === 'non_json' ? ' — invalid or non-JSON reply' : '')
+      )
+  }
+  const allowedCodes = new Set([
+    'unknown_method',
+    'timeout',
+    'unavailable',
+    'invalid_result',
+    'invalid_response',
+    'invalid_params',
+    'internal_error',
+    'request_failed',
+    'handler_error',
+    'host_error',
+    'permission_denied',
+    'unknown',
+    'non_json',
+    'recovered'
+  ])
+  orca.panels.handle('captain.fault', (input) => {
+    if (
+      !input ||
+      !['refresh', 'captain.avatar', 'captain.heartbeat'].includes(input.source) ||
+      !allowedCodes.has(input.code) ||
+      Object.keys(input).length !== 2
+    )
+      return { ok: false }
+    fault(input.source, input.code)
+    return { ok: true }
+  })
+  let view: PanelView | undefined
   orca.panels.handle('captain.snapshot', async () => {
     refresher.touchPanel()
-    if (!refresher.snapshot()) await refresher.runCli()
-    else void refresher.runCli()
+    await refresher.runCli()
     const snap = refresher.snapshot() ?? EMPTY_SNAPSHOT(Date.now())
-    return { ...snap, version: refresher.version() }
+    return { ...snap, version: refresher.version(), ...(view ? { view } : {}) }
   })
 
   // The heartbeat starts no process. Its answer carries the snapshot version: a panel whose copy is older
@@ -132,7 +194,34 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return read.ok ? { dataUrl: read.dataUrl } : { dataUrl: null, reason: read.reason }
   })
 
-  orca.panels.handle('captain.open', async (target: OpenTarget): Promise<OpenResult> => {
+  let latest = 0
+  let navigation = Promise.resolve()
+  orca.panels.handle('captain.open', (target) => {
+    const token = ++latest
+    const task = navigation.then(async (): Promise<OpenResult> => {
+      if (token !== latest) return { ok: false, message: '已改選其他目標' }
+      const prior = view
+      if (target.view) view = target.view
+      const result = await switchTarget(target)
+      if (!result.ok) view = prior
+      if (result.ok && token === latest) {
+        try {
+          const shown = await showPanel(token)
+          if (token === latest) fault('panel.open', shown.ok ? 'recovered' : 'request_failed')
+        } catch {
+          fault('panel.open', 'request_failed')
+        }
+      }
+      return result
+    })
+    navigation = task.then(
+      () => {},
+      () => {}
+    )
+    return task
+  })
+
+  async function switchTarget(target: OpenTarget): Promise<OpenResult> {
     refresher.touchPanel()
     const plan = planOpen(target)
     if (plan.type === 'none') return { ok: false, message: plan.reason }
@@ -155,7 +244,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     } catch (error) {
       return { ok: false, message: errorText(error, '打開失敗') }
     }
-  })
+  }
 
   /** Opens the workspace of a worker and says so: it is not the conversation. */
   async function openWorkspaceOnly(workspaceId: string, reason: string): Promise<OpenResult> {
@@ -191,15 +280,19 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     }
   }
 
-  // The plugin key is looked up from `plugin list`, not hardcoded: Orca assigns it.
-  orca.commands.register(COMMAND_OPEN, async () => {
-    const list = await io.cli(['plugin', 'list'])
-    if (!list.ok) return `查不到外掛清單：${list.message}`
-    const key = findPluginKey(list.result, COMMAND_OPEN)
-    if (!key) return '查不到船長室外掛，請確認外掛已安裝並啟用'
-    const res = await io.cli(['plugin', 'open', key, '--panel', PANEL_ID])
-    return res.ok ? '已打開船長室' : res.message
-  })
+  let pluginKey: string | null = null
+  async function showPanel(token?: number): Promise<OpenResult> {
+    if (!pluginKey) {
+      const list = await io.cli(['plugin', 'list'])
+      if (!list.ok) return { ok: false, message: '查不到外掛清單' }
+      pluginKey = findPluginKey(list.result, COMMAND_OPEN)
+      if (!pluginKey) return { ok: false, message: '查不到船長室外掛，請確認外掛已安裝並啟用' }
+    }
+    if (token !== undefined && token !== latest) return { ok: false, message: '已改選其他目標' }
+    const res = await io.cli(['plugin', 'open', pluginKey, '--panel', PANEL_ID])
+    return res.ok ? { ok: true, message: '已打開船長室' } : { ok: false, message: res.message }
+  }
+  orca.commands.register(COMMAND_OPEN, async () => (await showPanel()).message)
 
   return () => {
     if (timer !== null) clearInterval(timer)
