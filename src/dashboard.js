@@ -45,6 +45,40 @@ function el(tag, parent, cls = '', text = '') {
   parent.append(n)
   return n
 }
+// Duet channel light beside the first mate: off (grey), starting (accent), ready (green),
+// waiting for an answer in the terminal (amber), failed (red). A click opens the channel or shows its terminal.
+let duetState = 'off'
+const duetLook = (s) =>
+  s === 'ready' ? ['ready', 'DuetReady']
+    : s === 'starting' ? ['starting', 'DuetStarting']
+      : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
+        : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
+          : ['off', 'DuetOff']
+function paintDuet(n) {
+  const [look, key] = duetLook(duetState)
+  n.dataset.duet = look
+  n.dataset.tip = t(key)
+  n.setAttribute('aria-label', n.dataset.tip)
+}
+function setDuet(state) {
+  if (typeof state !== 'string') return
+  duetState = state
+  for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
+}
+function duetButton(parent, firstMate) {
+  const n = btn(parent, '', async () => {
+    try {
+      const r = await orca.plugin.request('captain.duet.open', { firstMate })
+      setDuet(r?.state)
+    } catch {
+      setDuet('missing')
+    }
+  }, 'iconButton duetButton')
+  n.append(glyph('claude'))
+  el('i', n, 'duetDot')
+  paintDuet(n)
+  return n
+}
 // 只解析隨外掛附帶的靜態 SVG，名稱與提示文字不插入標記。
 const templates = new Map()
 let gradientId = 0
@@ -1371,12 +1405,17 @@ function render() {
         showSettings()
       })
     }
+    let duetPlaced = editing
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
       if (!b && !editing) continue
       const chip = el('div', pins, 'chip')
       if (b) sortable(person(chip, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
       else label(chip, t('Missingbot'))
+      if (b && !duetPlaced) {
+        duetPlaced = true
+        duetButton(pins, b.name)
+      }
       if (editing) {
       const remove = btn(chip, '', () => toggleBot(id), 'flat')
       el('i', remove, 'corner').append(glyph('x'))
@@ -1586,6 +1625,8 @@ async function refresh() {
   }
 }
 orca.plugin.on('captain.changed', refresh)
+orca.plugin.on('captain.duet', (e) => setDuet(e?.state))
+void orca.plugin.request('captain.duet.state').then((r) => setDuet(r?.state), () => {})
 async function heartbeat() {
   if (locale !== hostLanguage()) return location.reload()
   if (hidden) return

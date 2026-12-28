@@ -270,6 +270,17 @@
       .pins button {
         flex-shrink: 0;
       }
+      .duetButton { position: relative; }
+      .duetDot {
+        position: absolute; right: 2px; bottom: 2px;
+        width: 8px; height: 8px; border-radius: 50%;
+        border: 1.5px solid var(--bg);
+        background: color-mix(in srgb, var(--fg) 40%, var(--bg));
+      }
+      [data-duet="starting"] .duetDot { background: var(--orca-accent, #6e7bff); }
+      [data-duet="ready"] .duetDot { background: #2e9e5b; }
+      [data-duet="waiting"] .duetDot { background: #d89614; }
+      [data-duet="failed"] .duetDot { background: var(--red); }
 
       time {
         font-size: 11px;

@@ -6,7 +6,7 @@
 
 - 讀 Orca：`orca bot list`、`orca bot chats --bot <名字>`、`orca bot item list --bot <名字>`、`orca bot item show <id>`、`orca worktree ps`、`orca status`
 - 讀 Bot 的檔案：`~/.orca/bots/` 底下的 SOUL.md、MEMORY.md 等
-- 問老闆 Bot 或交代工作給它（下面的 `00-老闆` 換成外掛設定裡的老闆 Bot 名稱）：
+- 問老闆 Bot 或交代工作給它（下面的 `00-老闆` 換成你的老闆 Bot 名稱，也就是船長室固定列第一位大副，或外掛設定裡填的老闆 Bot）：
 
   ```
   orca orchestration send --to bot:00-老闆 --type question --subject "<一句話標題>" --body "<內容>"

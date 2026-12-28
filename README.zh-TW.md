@@ -33,6 +33,7 @@
 - **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
 - **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
+- **Duet 通道（預覽）。** 大副旁邊的小燈按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄信給老闆 Bot。還沒在真的 Orca 上實測。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
 
 <table>
   <tr>
@@ -92,7 +93,7 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 
 ## 權限與隱私
 
-外掛要求四項權限：
+外掛要求八項權限：
 
 | 權限 | 用途 |
 |---|---|
@@ -100,8 +101,12 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 | `agent:read` | 接收 agent 狀態變更的事件。 |
 | `workspace:read` | 讀取專案與工作區名稱，並在點擊工作者時找到它的終端機。 |
 | `workspace:write` | 點群組、專案或工作者時，打開對應的工作區或終端機。 |
+| `terminal:send` | 開啟和關閉 Duet 通道的終端機。 |
+| `terminal:read` | 讀 Duet 通道終端機的輸出，決定燈號。 |
+| `settings:own` | 讀 Duet 通道的設定。 |
+| `notifications:show` | Duet 通道終端機在等你回答時通知你。 |
 
-背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。
+背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。Duet 通道裡連網的是 Claude Code，不是外掛本身。
 
 ## 限制
 

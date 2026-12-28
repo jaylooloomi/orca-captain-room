@@ -1,5 +1,6 @@
 // The panel <-> worker contract, declared once: src/dashboard.js and src/worker.ts both read it.
 import type { AvatarResult, OpenResult, OpenTarget, Snapshot } from './model'
+import type { DuetState } from './duet-channel'
 export {}
 
 export interface PanelView {
@@ -29,9 +30,16 @@ declare module 'orca' {
     'captain.open': { input: OpenTarget & { view?: PanelView }; output: OpenResult }
     /** One bot's picture as a data URL, or null with the reason it cannot be shown. */
     'captain.avatar': { input: { botId: string; key?: string; reload?: boolean }; output: AvatarResult }
+    /** The Duet channel's state, after checking that its terminal is still there. */
+    'captain.duet.state': { output: { state: DuetState } }
+    /** Opens the Duet channel, or shows its terminal. `firstMate` is the default boss bot. */
+    'captain.duet.open': { input: { firstMate?: string }; output: { ok: boolean; message: string; state: DuetState } }
+    'captain.duet.close': { output: { ok: boolean; message: string; state: DuetState } }
   }
   interface PluginPanelEvents {
     /** Posted after each refresh; the panel asks for a new snapshot. */
     'captain.changed': { waiting: number }
+    /** Posted when the Duet channel's light changes. */
+    'captain.duet': { state: DuetState }
   }
 }

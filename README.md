@@ -32,6 +32,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **Edit in place.** Use the gear to change departments, pins and filters. Drag bots and departments to reorder them.
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
+- **Duet channel (preview).** A light beside your first mate starts `claude remote-control` in an Orca terminal, so Claude Duet can read Orca and message your boss bot. Untested in a real Orca so far. See [docs/duet-channel](docs/duet-channel/README.md).
 
 <table>
   <tr>
@@ -91,7 +92,7 @@ Reset clears only CaptainRoom's own settings and read marks. Orca's bots, groups
 
 ## Permissions and privacy
 
-The plugin asks for four permissions:
+The plugin asks for eight permissions:
 
 | Permission | What it is used for |
 |---|---|
@@ -99,8 +100,12 @@ The plugin asks for four permissions:
 | `agent:read` | Receives agent status change events. |
 | `workspace:read` | Reads project and workspace names, and finds a worker's terminal when you click it. |
 | `workspace:write` | Opens a workspace or terminal when you click a group, project or worker. |
+| `terminal:send` | Opens and closes the Duet channel terminal. |
+| `terminal:read` | Reads the Duet channel terminal's output to set its light. |
+| `settings:own` | Reads the Duet channel settings. |
+| `notifications:show` | Tells you when the Duet channel terminal is waiting for your answer. |
 
-The background program runs under your user account. It runs `orca` commands to read data. It reads Orca's group and item databases read-only, and it reads bot avatars. It has no network access.
+The background program runs under your user account. It runs `orca` commands to read data. It reads Orca's group and item databases read-only, and it reads bot avatars. It has no network access. The Duet channel's Claude Code connects to Claude; the plugin itself does not.
 
 ## Limitations
 

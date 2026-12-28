@@ -4,7 +4,7 @@
   "name": "船長室 CaptainRoom",
   "version": "0.3.10",
   "license": "MIT",
-  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。 Department and inbox panel. Runs local Orca commands and reads group, item and avatar data. Opens workspaces, terminals and Orca links. No internet access.",
+  "description": "右側欄的部門與信箱面板。背景程式以使用者帳號執行，定時執行 orca 指令（面板開著時較頻繁），並直接唯讀讀取 Orca 的群組與項目資料庫和 Bot 頭像。需要 workspace:write 來打開工作區或終端機。按 Duet 通道燈時，會在 Orca 終端機裡啟動 claude remote-control（需要 terminal:send、terminal:read），讓 Claude Duet 能透過它讀 Orca、跟老闆 Bot 溝通；外掛本身不連外網，連線的是 Claude Code。按「去回覆」會透過作業系統打開 orca:// 連結。不連外網。 Department and inbox panel. Runs local Orca commands and reads group, item and avatar data. Opens workspaces, terminals and Orca links. The Duet light starts claude remote-control in an Orca terminal so Claude Duet can reach Orca and your boss bot; the plugin itself makes no network connection, Claude Code does.",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -22,13 +22,25 @@
       }
     ],
     "events": [
-      { "on": "agent.status.changed" },
-      { "on": "workspace.changed" }
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      }
     ],
     "commands": [
       {
         "id": "captain-room.open",
         "title": "船長室：打開面板 / Open CaptainRoom"
+      },
+      {
+        "id": "captain-room.duet.open",
+        "title": "船長室：開啟 Duet 通道 / Open Duet channel"
+      },
+      {
+        "id": "captain-room.duet.close",
+        "title": "船長室：關閉 Duet 通道 / Close Duet channel"
       }
     ],
     "statusBarItems": [
@@ -40,12 +52,69 @@
         "tooltip": "船長室：等你回覆的數量；按一下打開面板 / Replies needed. Open CaptainRoom",
         "command": "captain-room.open"
       }
+    ],
+    "settings": [
+      {
+        "key": "duetWorkspace",
+        "title": "Duet 工作區 / Duet workspace",
+        "description": "Duet 通道的終端機開在哪個工作區（照側欄顯示的名稱）。留空就用目前聚焦的工作區。Workspace for the Duet channel terminal; empty uses the focused one.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "duetBossBot",
+        "title": "老闆 Bot / Boss bot",
+        "description": "通道只准寄信給這個 Bot，跟 orca bot list 顯示的名稱一樣。留空就用固定列的第一位大副。The only bot the channel may mail; empty uses your first pinned first mate.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "duetSessionName",
+        "title": "Duet 裡看到的名稱 / Session name",
+        "type": "string",
+        "default": "Orca Boss Channel"
+      },
+      {
+        "key": "duetPermissions",
+        "title": "Duet 通道權限 / Duet channel permissions",
+        "description": "boss-only：只讀＋只跟老闆 Bot 收發訊息。claude-default：照這台電腦 Claude Code 自己的設定。",
+        "type": "string",
+        "enum": [
+          "boss-only",
+          "claude-default"
+        ],
+        "enumLabels": [
+          "只讀＋老闆 Bot / Read-only + boss bot",
+          "Claude Code 預設 / Claude Code default"
+        ],
+        "default": "boss-only"
+      }
     ]
   },
   "capabilities": [
-    { "kind": "storage:own" },
-    { "kind": "agent:read" },
-    { "kind": "workspace:read" },
-    { "kind": "workspace:write" }
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
   ]
 }
