@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
-  <img src="https://img.shields.io/badge/version-0.3.9-informational" alt="version 0.3.9">
+  <img src="https://img.shields.io/badge/version-0.3.10-informational" alt="version 0.3.10">
   <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="lang English"></a>
 </p>
