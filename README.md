@@ -1,8 +1,10 @@
 <h1 align="center">CaptainRoom 船長室</h1>
 
 <p align="center">
-  <b>Let the crew work. You only make the decisions.</b><br>
-  An Orca plugin that puts your bots, their work, and the replies they are waiting on in one right-side panel. Less is more.
+  <b>One person. One company.</b><br>
+  Let the crew work. You only make the decisions.<br>
+  An Orca plugin that puts your bots, their work, and the replies they are waiting on in one right-side panel.<br>
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=en">Product page</a>
 </p>
 
 <p align="center">

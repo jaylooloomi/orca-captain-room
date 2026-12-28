@@ -1,8 +1,11 @@
 <h1 align="center">CaptainRoom 船長室</h1>
 
 <p align="center">
-  <b>船員去忙，你只做決定。</b><br>
-  Orca 的外掛，把 Bot、它們的工作，以及正在等你回覆的事項，集中在右側面板。少就是好。
+  <b>One person. One company.</b><br>
+  一個人，就是一間公司。<br>
+  船員去忙，你只做決定。<br>
+  Orca 的外掛，把 Bot、它們的工作，以及正在等你回覆的事項，集中在右側面板。<br>
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=zh-Hant">介紹網頁</a>
 </p>
 
 <p align="center">
