@@ -1,0 +1,23 @@
+CaptainRoom · Midnight fleet
+
+The interactive preview uses CaptainRoom 0.3.9, MIT.
+https://github.com/jaylooloomi/orca-captain-room/tree/bd5fddac44c89e3f4f929027bac19f6d7d941c02
+The dashboard scripts, messages, glyphs, mascots and crests are from src/.
+The preview HTML adds a local mock host, theme, Geist, a two-column department grid and accessibility overrides. Settings and replies exist only in this preview. No Orca installation or connection is involved.
+Icon and mascot notices: demo/ICON-LICENSES.md and demo/MASCOTS.md.
+
+Orca shell reference and CSS values, MIT, Copyright (c) 2026 Lovecast Inc.
+https://github.com/stablyai/orca/tree/c9ad22ad544335a6e18ff2b71163c0b0b595ffd3/src/renderer/src
+See demo/Orca-LICENSE.txt.
+References: assets/main.css, components/app-rail/AppRail.tsx, bots/sidebar/rows/BotRow.tsx, native-chat/composer/NativeChatComposer.tsx, right-sidebar/RightSidebar.tsx, tab-bar/TabBar.tsx, status-bar/StatusBarSurface.tsx and StatusBarUsageArea.tsx.
+The shell is a simplified single-conversation reconstruction. Navigation chrome and usage indicators illustrate the host and are not connected to real services.
+
+Geist Variable from Orca assets/fonts/Geist-Variable.woff2 at the revision above.
+https://github.com/vercel/geist-font · SIL OFL 1.1, see demo/Geist-OFL.txt.
+Lucide SVG icons from lucide-static 0.577.0, ISC and MIT, see demo/Lucide-LICENSE.txt.
+https://www.npmjs.com/package/lucide-static/v/0.577.0
+
+Original hero art generated with GPT Image via image_gen.imagegen, text only, no source images.
+WebP exports from the same generated image at 1122 and 700 pixels wide.
+Prompt:
+Portrait 4:5 composition, dramatic steep overhead view inside midnight naval bridge. Single uniformed captain standing upper center leaning over and directing an enormous physical sculpted three dimensional relief sea chart table with dozens of miniature brass sailing ships arranged in squadrons, rippled sapphire water and topographic islands, cold cobalt moonlight against pools of warm amber lamplight. Photoreal tactile macro detail. Original AAA key art. No text, no letters, no UI, no screens, no logos, no other people.
