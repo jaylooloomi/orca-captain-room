@@ -29,7 +29,14 @@ const AVATAR_TOO_LARGE_NOTICE = '有一張頭像檔案太大（上限約 760 KB�
 const AVATAR_UNAVAILABLE_NOTICE = '頭像暫時讀不到，稍後會再試'
 const AVATAR_MISSING_NOTICE = '頭像檔案找不到，稍後會再試'
 
+/** A failed snapshot read is tried again after 5, 10, 20, 40, then 60 seconds, until one works. */
+const SNAPSHOT_RETRY_SECONDS = [5, 10, 20, 40, 60]
+
 const snapshot = atom<Snapshot | null>(null)
+/** The worker's snapshot version for the copy shown; a heartbeat that reports another one means a fresh read. */
+const snapshotVersion = atom<number | null>(null)
+/** The last failed snapshot read, with the wait before the next try. Cleared by the first success. */
+const loadError = atom<{ message: string; seconds: number } | null>(null)
 const filter = atom<MailStatus>('needs-you')
 const feedback = atom<string | null>(null)
 /** Pictures that are missing or cannot be read right now, by avatar key: each clears only when its own picture comes back. */
@@ -46,12 +53,53 @@ const requestedAvatars = new Set<string>()
 const refreshSnapshot = singleFlight(async () => {
   try {
     const data = await plugin.request('captain.snapshot')
+    clearSnapshotRetry()
     set(snapshot, data)
+    set(snapshotVersion, versionOf(data))
+    set(loadError, null)
+    prunePictureProblems(data)
     await loadAvatars(data)
   } catch (error) {
-    set(feedback, error instanceof Error ? error.message : '讀取失敗')
+    const seconds = SNAPSHOT_RETRY_SECONDS[Math.min(retryStep, SNAPSHOT_RETRY_SECONDS.length - 1)]
+    retryStep++
+    set(loadError, { message: error instanceof Error ? error.message : '讀取失敗', seconds })
+    scheduleSnapshotRetry(seconds)
   }
 })
+
+/** Index into SNAPSHOT_RETRY_SECONDS for the next failure; reset by a success. */
+let retryStep = 0
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearSnapshotRetry(): void {
+  retryStep = 0
+  if (retryTimer !== null) clearTimeout(retryTimer)
+  retryTimer = null
+}
+
+/** Whether the panel is mounted; a request that fails after unmount must not leave a retry timer behind. */
+let mounted = false
+
+function scheduleSnapshotRetry(seconds: number): void {
+  if (!mounted) return
+  if (retryTimer !== null) clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    void refreshSnapshot()
+  }, seconds * 1000)
+}
+
+function versionOf(data: Snapshot): number | null {
+  const version = (data as Snapshot & { version?: unknown }).version
+  return typeof version === 'number' ? version : null
+}
+
+/** A picture notice is dropped when its avatar key is no longer in the snapshot (the bot or its picture changed). */
+function prunePictureProblems(data: Snapshot): void {
+  const keys = new Set<string>()
+  for (const group of data.groups) for (const member of group.members) if (member.avatarKey) keys.add(member.avatarKey)
+  update(pictureProblems, (m) => Object.fromEntries(Object.entries(m).filter(([key]) => keys.has(key))))
+}
 
 /**
  * Asks for each picture once, even when the same bot sits in several groups. A picture that is too
@@ -115,14 +163,34 @@ async function openTarget(target: OpenTarget): Promise<void> {
 
 /** Runs once before the first render. The worker pushes `captain.changed` after each refresh. */
 export function setup(ctx: PanelContext): () => void {
+  mounted = true
+  retryStep = 0
   ctx.subscriptions.push(plugin.on('captain.changed', () => void refreshSnapshot()))
   const beat = setInterval(() => {
-    plugin.request('captain.heartbeat').catch((error: unknown) => {
-      set(feedback, error instanceof Error ? `心跳失敗：${error.message}` : '心跳失敗')
-    })
+    plugin
+      .request('captain.heartbeat')
+      .then((reply) => {
+        // A different version means a change notification was missed: read the snapshot again.
+        const version = (reply as { version?: unknown } | null)?.version
+        if (typeof version === 'number' && version !== read(snapshotVersion)) {
+          void refreshSnapshot()
+          return
+        }
+        // Otherwise a picture that is still missing or unreadable is asked for again (the worker answers
+        // from its own backoff until the retry time, so this costs no process).
+        const current = read(snapshot)
+        if (current && Object.keys(read(pictureProblems)).length > 0) void loadAvatars(current)
+      })
+      .catch((error: unknown) => {
+        set(feedback, error instanceof Error ? `心跳失敗：${error.message}` : '心跳失敗')
+      })
   }, HEARTBEAT_MS)
   void refreshSnapshot()
-  return () => clearInterval(beat)
+  return () => {
+    mounted = false
+    clearInterval(beat)
+    clearSnapshotRetry()
+  }
 }
 
 const stateLabel = (state: WorkerRow['state']): string =>
@@ -221,14 +289,18 @@ function MailRow({ item }: { item: MailItem }) {
 export default function Panel() {
   const data = read(snapshot)
   const current = read(filter)
-  const note = read(feedback) ?? pictureNotice(read(pictureProblems))
+  const failed = read(loadError)
+  const note = failed
+    ? `讀取失敗：${failed.message}（${failed.seconds} 秒後再試）`
+    : (read(feedback) ?? pictureNotice(read(pictureProblems)))
   const pictures = read(avatars)
 
   if (!data) {
     return (
       <Stack gap="sm">
         <Heading level={2}>船長室</Heading>
-        <Text muted>讀取中…</Text>
+        {/* With no data, a failure is the only thing to say: the panel must not stay on "loading". */}
+        {failed ? <Text>{note}</Text> : <Text muted>讀取中…</Text>}
       </Stack>
     )
   }

@@ -2,7 +2,7 @@
 // pass is scheduled from when its own read started. Fake clock; the fake CLI takes time: 250 ms per call,
 // and 12 s for the very first call (startup). Every number here is simulated, not measured on Orca.
 import { assert, test } from 'orca/testing'
-import { createRefresher, type RefreshDeps } from './refresh'
+import { createRefresher, statusRetryDelay, type RefreshDeps } from './refresh'
 import type { Envelope } from './parse'
 
 const SECOND = 1000
@@ -106,21 +106,30 @@ test('a failed status-bar update is sent again on a later tick, even though noth
   await h.tick()
   assert.equal(h.statusTries.length, 1, 'the first publish tries the status bar once')
   assert.equal(h.statusTries[0].ok, false)
-  await h.runUntil(h.now() + MINUTE)
-  assert.equal(h.statusTries.length, 2, 'the next tick sends the same value again after a one-minute wait')
+  await h.runUntil(h.now() + 3 * MINUTE)
+  assert.equal(h.statusTries.length, 2, 'a later tick sends the same value again')
   assert.equal(h.statusTries[1].ok, true)
   assert.equal(h.statusTries[1].text, h.statusTries[0].text)
 })
 
-test('status-bar retries wait 1, 2, 4 and then 5 minutes, and start no process', async () => {
+test('status-bar retries wait 1, 2, 4 and then 5 minutes from each failure, and start no process', async () => {
   const h = harness({ statusFailures: 3 })
   await h.tick()
   const callsAfterFirstPass = h.cli.length
-  await h.runUntil(h.now() + 8 * MINUTE)
-  const minutes = h.statusTries.map((s) => Math.round((s.at - h.statusTries[0].at) / MINUTE))
-  // Attempts at 0 (fails), 1 (fails, wait 2), 3 (fails, wait 4), 7 (succeeds).
-  assert.deepEqual(minutes, [0, 1, 3, 7], 'the retry waits grow 1, 2, 4 minutes')
-  assert.equal(h.statusTries[3].ok, true)
+  await h.runUntil(h.now() + 10 * MINUTE)
+  const tries = h.statusTries
+  assert.equal(tries.length, 4, 'three failures, then a success')
+  assert.deepEqual(
+    tries.map((s) => s.ok),
+    [false, false, false, true]
+  )
+  // Each wait is measured from the failure, and runs to the first tick after it (ticks are a minute apart).
+  const waits = [1, 2, 4]
+  for (let i = 0; i < waits.length; i++) {
+    const gap = tries[i + 1].at - tries[i].at
+    assert.ok(gap >= waits[i] * MINUTE, `wait ${i + 1} is at least ${waits[i]} minute(s), got ${gap / SECOND} s`)
+    assert.ok(gap < (waits[i] + 1) * MINUTE, `wait ${i + 1} ends at the first tick after it`)
+  }
   assert.equal(h.cli.length, callsAfterFirstPass, 'a status retry starts no orca process while the panel is closed')
 })
 
@@ -150,4 +159,9 @@ test('with an agent event every minute, any two agent-list reads start at least 
   for (let i = 1; i < starts.length; i++) {
     assert.ok(starts[i] - starts[i - 1] >= MINUTE, `reads at ${starts[i - 1]} and ${starts[i]} are too close`)
   }
+})
+
+test('the status-bar retry delays are 1, 2, 4, then 5 minutes, and stay at 5', () => {
+  const minutesFor = [1, 2, 3, 4, 5, 6].map((n) => statusRetryDelay(n) / MINUTE)
+  assert.deepEqual(minutesFor, [1, 2, 4, 5, 5, 5])
 })

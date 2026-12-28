@@ -92,12 +92,15 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     refresher.touchPanel()
     if (!refresher.snapshot()) await refresher.runCli()
     else void refresher.runCli()
-    return refresher.snapshot() ?? EMPTY_SNAPSHOT(Date.now())
+    const snap = refresher.snapshot() ?? EMPTY_SNAPSHOT(Date.now())
+    return { ...snap, version: refresher.version() }
   })
 
+  // The heartbeat starts no process. Its answer carries the snapshot version: a panel whose copy is older
+  // reads the snapshot again, which recovers a change notification that was missed.
   orca.panels.handle('captain.heartbeat', () => {
     refresher.heartbeat()
-    return { ok: true as const }
+    return { ok: true as const, version: refresher.version() }
   })
 
   // A picture is read again after its retry time when it failed (missing or unavailable), and kept for
@@ -143,10 +146,6 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       if (!chatId) return { ok: false, message: '查不到這個 Bot 的 Home Chat' }
       const res = await io.cli(botChatOpenArgs(chatId, plan.botName))
       return res.ok ? { ok: true, message: '已打開 Bot 對話' } : { ok: false, message: res.message }
-    }
-    if (plan.type === 'cli') {
-      const res = await io.cli(plan.args)
-      return res.ok ? { ok: true, message: `已打開${plan.note}` } : { ok: false, message: res.message }
     }
     if (plan.type === 'worker') return openWorker(plan)
     try {
@@ -203,6 +202,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
 
   return () => {
     if (timer !== null) clearInterval(timer)
+    refresher.dispose()
   }
 }
 

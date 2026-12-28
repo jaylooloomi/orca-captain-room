@@ -8,8 +8,6 @@ export type Plan =
   | { type: 'bot-home'; botName: string }
   /** A specific chat of a bot (an item's own chat): no lookup, straight to `botChatOpenArgs`. */
   | { type: 'bot-chat'; botName: string; chatId: string }
-  /** Run `orca <args>`; the worker adds `--json`. */
-  | { type: 'cli'; args: string[]; note: string }
   /** Show a workspace in Orca: `workspace.open`. `workspaceId` is the key it expects. */
   | { type: 'workspace'; workspaceId: string; note: string }
   /** A worker: its terminal is looked up by session id when it is clicked; the workspace is the fallback. */

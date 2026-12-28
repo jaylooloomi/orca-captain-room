@@ -31,6 +31,13 @@ export const RETRY_MAX_MS = 30 * MINUTE
 export const EVENT_DEBOUNCE_MS = 5_000
 /** Two agent-list reads start at least this far apart, whatever brought them forward. */
 export const EVENT_MIN_GAP_MS = 60_000
+/**
+ * A normal (cadence) pass may start up to half a tick early, so a timer that fires a little early or late
+ * does not skip a round. Retries and the minimum gap between agent reads take no such allowance.
+ */
+export const DUE_TOLERANCE_MS = 30_000
+/** A failed status-bar update is tried again after 1, 2, 4, then 5 minutes. */
+export const STATUS_RETRY_MAX_MS = 5 * MINUTE
 export const GROUP_CACHE_KEY = 'groups.cache'
 
 export const NOTICE_STRUCTURE_STALE = 'Bot 或工作區資料讀取失敗，顯示上次成功的內容'
@@ -66,9 +73,21 @@ export function retryDelay(failures: number): number {
   return Math.min(RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS)
 }
 
+/** Delay before the status bar is tried again after the n-th failure in a row: 1, 2, 4, then 5 minutes. */
+export function statusRetryDelay(failures: number): number {
+  return Math.min(MINUTE * 2 ** Math.max(0, failures - 1), STATUS_RETRY_MAX_MS)
+}
+
 export function createRefresher(deps: RefreshDeps) {
   let snapshot: Snapshot | null = null
   let lastSignature = ''
+  /** Bumped each time the panel's content changes; the panel compares it with its own copy (see `heartbeat`). */
+  let version = 0
+  /** The status-bar value last delivered, and the value being tried with its failure count and retry time. */
+  let deliveredStatus: string | null = null
+  let attemptedStatus: string | null = null
+  let statusFails = 0
+  let statusRetryAt = NEVER
   let bots: BotInfo[] = []
   let botByWorktree = new Map<string, string>()
   let folders: BotFolder[] = []
@@ -88,12 +107,15 @@ export function createRefresher(deps: RefreshDeps) {
   let storageRetryAt = NEVER
   let itemsAt: number | null = null
   let agentsAt: number | null = null
-  /** When each pass last succeeded. A pending retry (`retryAt`) replaces the normal cadence until it runs. */
+  /**
+   * When each pass last succeeded, as the time its own read started (so a slow read does not push the next
+   * one back). A pending retry (`retryAt`) replaces the normal cadence until it runs.
+   */
   const lastOk: Record<PassKey, number> = { structure: NEVER, agents: NEVER, items: NEVER }
   const retryAt: Record<PassKey, number> = { structure: NEVER, agents: NEVER, items: NEVER }
   const fails: Record<PassKey, number> = { structure: 0, agents: 0, items: 0 }
   const stale: Record<PassKey, boolean> = { structure: false, agents: false, items: false }
-  /** When the last agent-list read started; two reads start at least EVENT_MIN_GAP_MS apart. */
+  /** When the last agent-list read started (recorded just before the command); two reads start at least EVENT_MIN_GAP_MS apart. */
   let agentStartedAt = NEVER
   let agentEventPending = false
   let openRequested = false
@@ -105,14 +127,18 @@ export function createRefresher(deps: RefreshDeps) {
   const isOpen = (now: number): boolean => now - lastPanelSeen < PANEL_IDLE_MS
 
   /**
-   * When a pass is next due: its pending retry if it failed, else one normal cadence after its last
-   * success. The cadence is read at each tick, so opening or closing the panel changes the normal
-   * schedule at once, but never shortens a retry that was scheduled.
+   * Whether a pass is due. A pending retry is due at its retry time, exactly (no tolerance). Otherwise the
+   * pass is due one normal cadence after its last read started, up to DUE_TOLERANCE_MS early. The cadence
+   * is read at each tick, so opening or closing the panel changes the normal schedule at once.
    */
-  const dueAt = (key: PassKey, cadence: number): number => (retryAt[key] !== NEVER ? retryAt[key] : lastOk[key] + cadence)
+  function cadenceDue(key: PassKey, cadence: number, now: number): boolean {
+    if (retryAt[key] !== NEVER) return now >= retryAt[key]
+    return now + DUE_TOLERANCE_MS >= lastOk[key] + cadence
+  }
 
-  function markOk(key: PassKey, now: number): void {
-    lastOk[key] = now
+  /** A successful pass; `startedAt` is when its read started, the time the next cadence is measured from. */
+  function markOk(key: PassKey, startedAt: number): void {
+    lastOk[key] = startedAt
     retryAt[key] = NEVER
     fails[key] = 0
     stale[key] = false
@@ -126,12 +152,12 @@ export function createRefresher(deps: RefreshDeps) {
 
   /**
    * The agent list is due at its retry time when a read failed (every entry waits for it). Otherwise it is
-   * due one cadence after the last success, or early: when the panel was just opened or an event came, and
-   * the previous read started at least EVENT_MIN_GAP_MS ago.
+   * due one cadence after the last read started (see `cadenceDue`), or early: when the panel was just opened
+   * or an event came, and the previous read started at least EVENT_MIN_GAP_MS ago (no tolerance here).
    */
   function agentListDue(now: number, open: boolean): boolean {
     if (retryAt.agents !== NEVER) return now >= retryAt.agents
-    if (now >= lastOk.agents + (open ? OPEN_AGENTS_MS : CLOSED_AGENTS_MS)) return true
+    if (cadenceDue('agents', open ? OPEN_AGENTS_MS : CLOSED_AGENTS_MS, now)) return true
     return open && (agentEventPending || openRequested) && now - agentStartedAt >= EVENT_MIN_GAP_MS
   }
 
@@ -197,14 +223,16 @@ export function createRefresher(deps: RefreshDeps) {
   async function cliPass(): Promise<boolean> {
     const now = deps.now()
     const open = isOpen(now)
-    const structureDue = now >= dueAt('structure', STRUCTURE_MS)
-    const itemsDue = now >= dueAt('items', open ? OPEN_CLI_MS : CLOSED_CLI_MS)
+    const structureDue = cadenceDue('structure', STRUCTURE_MS, now)
+    const itemsDue = cadenceDue('items', open ? OPEN_CLI_MS : CLOSED_CLI_MS, now)
     const agentsDue = agentListDue(now, open)
     openRequested = false
     const anyDue = structureDue || agentsDue || itemsDue
     if (!anyDue && !open) return false
 
     let botsOk = true
+    // The structure pass starts with the bot list; its cadence is measured from that start.
+    const structureStart = deps.now()
     if (structureDue || itemsDue) {
       const res = await deps.cli(['bot', 'list'])
       if (res.ok) {
@@ -221,23 +249,26 @@ export function createRefresher(deps: RefreshDeps) {
       const scan = deps.scanFolders()
       if (scan.ok) folders = scan.folders
       const ok = botsOk && wt.ok && scan.ok
-      if (ok) markOk('structure', deps.now())
+      if (ok) markOk('structure', structureStart)
       else markFailed('structure', deps.now())
     }
     if (agentsDue) {
-      agentStartedAt = now
       agentEventPending = false
+      // Recorded immediately before the command, so the minimum gap between two reads is measured from the read itself.
+      const startedAt = deps.now()
+      agentStartedAt = startedAt
       const res = await deps.cli(['agent', 'list'])
       if (res.ok) {
         agents = parseAgents(res.result, botByWorktree)
         agentsAt = deps.now()
-        markOk('agents', agentsAt)
+        markOk('agents', startedAt)
       } else {
         markFailed('agents', deps.now())
       }
     }
     if (itemsDue) {
       // Without a bot list the items cannot be read, so the pass counts as failed (not as an empty success).
+      const itemsStart = deps.now()
       let allOk = botsOk
       for (const bot of bots) {
         const res = await deps.cli(['bot', 'item', 'list', '--bot', bot.name])
@@ -246,7 +277,7 @@ export function createRefresher(deps: RefreshDeps) {
       }
       if (allOk) {
         itemsAt = deps.now()
-        markOk('items', itemsAt)
+        markOk('items', itemsStart)
       } else {
         markFailed('items', deps.now())
       }
@@ -304,14 +335,39 @@ export function createRefresher(deps: RefreshDeps) {
     const signature = JSON.stringify(content)
     if (signature === lastSignature) return
     lastSignature = signature
-    const waiting = next.waiting
+    version++
+    deps.post(next.waiting)
+  }
+
+  /**
+   * Makes the status bar show what the snapshot says. The delivered value is tracked on its own, so a failed
+   * update is tried again on a later pass even though the panel's content did not change. A new value is
+   * sent at once; the same value that failed waits 1, 2, 4, then 5 minutes. Starts no process; runs with the panel open or closed.
+   */
+  async function syncStatus(): Promise<void> {
+    if (!snapshot) return
+    const text = statusText(snapshot)
+    const tone = snapshot.countStatus === 'live' && snapshot.waiting > 0 ? 'accent' : 'neutral'
+    const wanted = `${tone}\n${text}`
+    if (wanted === deliveredStatus) return
+    const now = deps.now()
+    if (wanted === attemptedStatus) {
+      if (now < statusRetryAt) return
+    } else {
+      attemptedStatus = wanted
+      statusFails = 0
+    }
     try {
-      await deps.setStatus(statusText(next), next.countStatus === 'live' && waiting > 0 ? 'accent' : 'neutral')
+      await deps.setStatus(text, tone)
+      deliveredStatus = wanted
+      statusFails = 0
+      statusRetryAt = NEVER
     } catch (error) {
+      statusFails = Math.min(statusFails + 1, 10)
+      statusRetryAt = now + statusRetryDelay(statusFails)
       // Desktop only; the panel still shows the count. Logged, not silent.
       deps.log(`status bar update failed: ${errorText(error)}`)
     }
-    deps.post(waiting)
   }
 
   /** Runs one pass at a time. A request that arrives meanwhile causes at most one more pass, and that pass reads nothing that is not due. */
@@ -324,6 +380,7 @@ export function createRefresher(deps: RefreshDeps) {
       try {
         const changed = await cliPass()
         if (changed || !snapshot) await publish()
+        await syncStatus()
       } catch (error) {
         deps.log(`cli pass failed: ${errorText(error)}`)
       } finally {
@@ -370,6 +427,13 @@ export function createRefresher(deps: RefreshDeps) {
     touchPanel,
     isOpen: () => isOpen(deps.now()),
     snapshot: () => snapshot,
+    /** The content version: changes whenever the snapshot the panel shows changes. */
+    version: () => version,
+    /** Clears a pending event timer, so a stopped worker starts no read afterwards. */
+    dispose: () => {
+      if (eventTimer !== null) deps.clearTimeout(eventTimer)
+      eventTimer = null
+    },
     /** Refreshes what is due and retries what failed; starts a process only for due passes. */
     tick: () => runCli()
   }

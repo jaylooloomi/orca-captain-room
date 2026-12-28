@@ -200,7 +200,10 @@ test('a picture notice clears when its avatar key leaves the snapshot', async ()
     })
     const view = await mount(panel, { host })
     assert.ok(view.find({ text: '頭像暫時讀不到，稍後會再試' }))
-    current = { ...fixtureSnapshot(1), version: 2 }
+    // The bot's picture key is gone from the new snapshot (no member has a key any more).
+    const without = fixtureSnapshot(1)
+    for (const g of without.groups) for (const m of g.members) m.avatarKey = null
+    current = { ...without, version: 2 }
     timers.minutes[0].fn()
     await view.settled()
     assert.equal(view.find({ text: '頭像暫時讀不到，稍後會再試' }), null, 'a notice for a key that is gone must clear')
