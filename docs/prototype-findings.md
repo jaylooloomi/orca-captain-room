@@ -143,13 +143,46 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 注意：logic.test.ts 中「資料夾工作區打開的是 worker 自己」的舊斷言（回傳 `none`）是第二項刻意改變的行為，已更新。
 
+## 第六輪審查處理（09122e4）
+
+先在 `6f5433d` 上加入新測試並執行（測試 commit `ee0e663`）：失敗 5 項（另有 merge-agents 測試檔因模組不存在而無法載入）。失敗輸出：
+
+| 測試 | 失敗訊息（6f5433d） |
+|---|---|
+| a stuck or empty workspace does not make an old host row newer than a CLI row | `'等你 0' !== '等你 1'` |
+| a host terminal survives when the CLI row for the same session is newer | `null !== 'term-t'` |
+| a workspace whose read fails makes only its own rows old | `'等你 1（資料舊）'`，應為「等你 2（資料舊）」 |
+| a picture that comes back clears the earlier missing-picture notice | 提示未清除 |
+| merge-agents.test.ts | 模組不存在（無法載入） |
+
+「a picture that succeeds does not clear a different notice」在修正前就通過（作為回歸測試保留）。
+
+| # | 問題 | 修正 | 測試 |
+|---|---|---|---|
+| 1 | 所有 host 列共用 `hostOkAt`（最後一個工作區完成的時間），舊列被當成較新 | 每個工作區各自保存列、讀取序號與是否過期；逐列比較，不再用工作區完成時間 | refresh-backoff「a stuck or empty workspace…」 |
+| 2 | CLI 較新時整列丟掉 host 列，連 terminalId 遺失 | 逐欄位合併（`src/merge-agents.ts`）：狀態、時間、標題取較新的一列；session 與 worktreeId 都相符時保留 host 的 terminalId，不論採用哪一邊的狀態 | refresh-backoff「a host terminal survives…」；merge-agents「every combination…」 |
+| 3 | 工作區讀取失敗影響其他工作區的列 | 只有失敗工作區的列標示過期；採用過期 host 列時計數為「資料舊」 | refresh-backoff「a workspace whose read fails…」 |
+| 4 | 頭像恢復後舊的缺檔／讀不到提示仍在 | 只清除這兩種提示，其他訊息保留 | panel-review「a picture that comes back clears…」；「a picture that succeeds does not clear a different notice」 |
+
+### 新的合併規則
+
+- 狀態新舊：兩邊都有時間且不同時，取時間較大的一列。CLI 的時間是 `orca agent list --json` 每列的 `updatedAt`（毫秒，已用唯讀指令確認數量級與目前時間相同）。host 的時間是 `agents.list` 每列的 `stateStartedAt`（毫秒，宿主 API 參考寫為 `number`，單位未明寫；與 `RelativeTime` 的 `at` 一致推定為毫秒，未在實機 host 上驗證）。
+- 時間缺少或相同：以讀取開始的序號比較（每次讀取遞增）。
+- 仍分不出時：採用需要回覆的狀態（blocked、waiting）。
+- 定位資訊：session 相符且 worktreeId 相符時保留 host 的 terminalId。
+- **未能驗證的假設**：(a) CLI `updatedAt` 是否只在狀態改變時更新。CLI 說明沒有定義此欄位；若它也會因標題或訊息更新而變動，它會高估 CLI 列的新舊。(b) host 列的 `worktreeId` 是工作區 id（`workspace.list` 給的），與 CLI 的 `worktreeId` 是否同一格式未在實機確認；若不同，terminalId 不會被保留（即第二項的問題仍在）。兩者都需要實機確認。
+
+### 窮舉測試
+
+`merge-agents.test.ts` 對 4×4 狀態、3×3 時間（含缺少與相同）、2×2 讀取序號、過期與否、terminalId 有無、工作區相符與否（2304 組）檢查三個不變條件：採用較新的狀態；較新的狀態是等待或阻塞時一定計入；session 與工作區相符時 terminalId 不遺失。另有 session 不相符時不配對的測試。
+
 ## 離線檢查（已完成，最後一次）
 
 | 檢查 | 結果 |
 |---|---|
 | `orca plugin validate plugin --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
 | `orca plugin inspect plugin --json` | 通過，列出權限與貢獻（見下方核准清單） |
-| `orca plugin test plugin --json` | 96 項全部通過，10 個測試檔（98366c7，約 4.5 秒） |
+| `orca plugin test plugin --json` | 103 項全部通過，11 個測試檔（09122e4） |
 | `orca plugin check plugin --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
 | TypeScript 嚴格型別檢查（`tsc --noEmit`，Orca 的型別，使用另一份已安裝的 TypeScript 編譯器） | 通過 |
 
@@ -182,7 +215,7 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
-內容雜湊（clean checkout：`git archive HEAD plugin` 解到暫存目錄後執行 `orca plugin inspect`，plugin/ 內容與 3b1fa4a 相同）：`ad896f1ce3e298cd80f25c210f61650fa29d3757f3a4dd1eff36ac21ebd7c107`，29 個檔案，147268 bytes。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
+內容雜湊（clean checkout：`git archive HEAD plugin` 解到暫存目錄後執行 `orca plugin inspect`，plugin/ 內容與 09122e4 相同）：`063b6ebd5bcdc9632c5d6b4a239a74c2f7f1143a2a2f05f22c6884d15d85f8f6`，31 個檔案，160660 bytes。前一版（3b1fa4a）為 `ad896f1c…`。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
 
 要載入（擁有者自行執行，我沒有執行）：
 
@@ -210,6 +243,7 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - 第 8 節全部 7 項。
 - 狀態列按下打開面板（指令路徑與外掛金鑰）。
 - 執行環境的 SQLite：Bun 下的 `bun:sqlite` 與 Electron 下的 `node:sqlite`。
+- 第六輪的兩個假設：CLI `updatedAt` 的語意，以及 host 與 CLI 的 `worktreeId` 格式是否相同（見上節）。
 - 項目欄位名稱與「等我回覆」的實際數量。
 - 對話型 agent 點擊：已知不符合（只打開工作區，見第 3 項）。
 - 吉祥物圖的讀取途徑（未找到）。
