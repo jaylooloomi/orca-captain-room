@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  readQuestions,
   avatarKeyOf,
   readAvatarDataUrl,
   readGroupRowsFrom,
@@ -166,4 +167,25 @@ test('an uploaded picture with no file is missing, not an error', () => {
     reason: 'missing'
   })
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('即時待答只讀未結案項目，欄位改變時退回 CLI', async () => {
+  const dir = scratch()
+  const path = join(dir, 'items.sqlite')
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(
+      "CREATE TABLE items(uid, owner_bot_id, chat_id, title, status, updated_at, closed_at); INSERT INTO items VALUES ('i','b','c','問題','needs_you',123,NULL)"
+    )
+    assert.deepEqual(await readQuestions(path), [
+      { uid: 'i', owner: 'b', chat: 'c', title: '問題', updatedAt: 123 }
+    ])
+    db.exec("UPDATE items SET status='waiting'")
+    assert.deepEqual(await readQuestions(path), [])
+    db.exec('DROP TABLE items')
+    assert.equal(await readQuestions(path), null)
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

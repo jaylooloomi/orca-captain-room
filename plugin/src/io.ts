@@ -259,3 +259,50 @@ export function readAvatarDataUrl(folder: BotFolder): AvatarRead {
     return { ok: false, reason: 'unavailable' }
   }
 }
+
+export type QuestionRow = { uid: string; owner: string; chat: string; title: string; updatedAt: number }
+
+export async function readQuestions(path?: string): Promise<QuestionRow[] | null> {
+  if (!path) {
+    if (process.platform !== 'win32' || !process.env.APPDATA) return null
+    path = join(process.env.APPDATA, 'orca', 'bot-items.sqlite')
+  }
+  try {
+    const { db } = await openReadOnly(path)
+    try {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+      const rows = db
+        .prepare(
+          `SELECT uid, owner_bot_id AS owner, chat_id AS chat, title,
+        updated_at AS updatedAt, status FROM items WHERE closed_at IS NULL`
+        )
+        .all()
+      const result: QuestionRow[] = []
+      for (const raw of rows) {
+        const { uid, owner, chat, title, updatedAt, status } = raw as unknown as Record<string, unknown>
+        if (typeof status !== 'string' || !['planned', 'waiting', 'working', 'needs_you'].includes(status))
+          return null
+        if (status !== 'needs_you') continue
+        if (
+          typeof uid !== 'string' ||
+          !uid ||
+          typeof owner !== 'string' ||
+          !owner ||
+          typeof chat !== 'string' ||
+          !chat ||
+          typeof title !== 'string' ||
+          !title ||
+          typeof updatedAt !== 'number' ||
+          !Number.isSafeInteger(updatedAt)
+        )
+          return null
+        result.push({ uid, owner, chat, title, updatedAt })
+      }
+      return result
+    } finally {
+      db.close()
+    }
+  } catch {
+    return null
+  }
+}

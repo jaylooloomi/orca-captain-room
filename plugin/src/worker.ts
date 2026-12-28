@@ -6,6 +6,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import {
   avatarKeyOf,
   readAvatarDataUrl,
+  readQuestions,
   readGroupRows,
   runOrca,
   scanBotFolders,
@@ -37,6 +38,7 @@ export const AVATAR_RETRY_MAX_MS = MINUTE
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
   cli(args: string[], signal?: AbortSignal): Promise<Envelope>
+  readQuestions?: typeof readQuestions
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
   readAvatar(folder: BotFolder): AvatarRead
@@ -46,6 +48,7 @@ export interface WorkerIo {
 
 export const defaultIo: WorkerIo = {
   cli: (args, signal) => runOrca(args, 20000, undefined, signal),
+  readQuestions,
   readGroups: () => readGroupRows(),
   scanFolders: () => scanBotFolders(),
   readAvatar: (folder) => readAvatarDataUrl(folder)
@@ -87,6 +90,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   }
   const refresher = createRefresher({
     cli: (args) => io.cli(args),
+    readQuestions: io.readQuestions,
     readGroups: () => io.readGroups(),
     scanFolders,
     storageGet: (key) => orca.storage.get(key),
@@ -172,7 +176,9 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const controller = new AbortController()
     reads.set(token, controller)
     try {
-      return itemDetail(await io.cli(['bot', 'item', 'show', id], controller.signal), id)
+      const detail = itemDetail(await io.cli(['bot', 'item', 'show', id], controller.signal), id)
+      if (detail.state === 'answered' || detail.state === 'missing') await refresher.dismiss(id)
+      return detail
     } catch {
       return { state: 'error' }
     } finally {

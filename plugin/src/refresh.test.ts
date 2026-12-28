@@ -8,6 +8,7 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  readQuestions?: RefreshDeps['readQuestions']
   names?: string[]
   scan?: RefreshDeps['scanFolders']
   worktrees?: unknown[]
@@ -42,6 +43,7 @@ function harness(overrides: Overrides = {}) {
     return ok({})
   }
   const deps: RefreshDeps = {
+    readQuestions: overrides.readQuestions,
     cli: async (args) => {
       const key = args.join(' ')
       cliCalls.push(key)
@@ -251,7 +253,7 @@ test('a row with no bot name never becomes a bot click target', async () => {
   const { planBot } = await import('./route')
   assert.equal(planBot('').type, 'none')
   assert.equal(planBot('未標示 Bot').type, 'bot-home')
-  assert.equal(planBot('沒有 Bot 的工作').type, 'bot-home')
+  assert.equal(planBot('自由船員').type, 'bot-home')
 })
 test('未結案單頁上限與不完整提示', async () => {
   const h = harness({ nextCursor: 'more' })
@@ -457,4 +459,27 @@ test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
     assert.equal(h.refresher.snapshot()?.groups[0].members[0].avatarKey, key)
   }
   assert.deepEqual(h.cliCalls.slice(start), ['agent list'])
+})
+
+test('關閉面板每分鐘更新待答，失敗退回舊清單且不增開程序', async () => {
+  const q = { uid: 'i', owner: 'id-0', chat: 'c', title: '確認', updatedAt: 123 }
+  let rows: (typeof q)[] | null = []
+  const h = harness({
+    readQuestions: async () => rows,
+    items: { 'bot-01': [{ uid: 'i', title: '舊問題', status: 'needs_you', chat: { id: 'c' } }] }
+  })
+  await h.refresher.tick()
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = [q]
+  await h.minutes(1)
+  assert.equal(h.statuses.at(-1), '等你 1')
+  assert.equal(h.refresher.snapshot()?.mail[0].text, '確認')
+  await h.refresher.dismiss('i')
+  assert.equal(h.refresher.snapshot()?.waiting, 0)
+  rows = []
+  await h.minutes(1)
+  rows = null
+  await h.minutes(1)
+  assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
+  assert.equal(h.cliCalls.length, 16)
 })

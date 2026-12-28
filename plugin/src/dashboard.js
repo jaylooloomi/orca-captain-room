@@ -10,7 +10,8 @@ const labels = {
   'in-progress': t('進行中', 'Working'),
   done: t('剛完成', 'Recent')
 }
-const unknown = t('沒有 Bot 的工作', 'Work without a bot'),
+const crewName = t('自由船員', 'Free crew'),
+  crewHint = t('沒有 Bot 負責的 Agent', 'Agent without a responsible Bot'),
   noProject = t('未標示專案', 'No project'),
   empty = t('目前沒有項目', 'Nothing here yet'),
   create = t('請先在 Orca 建立第一個群組', 'Create your first group in Orca'),
@@ -50,7 +51,7 @@ function hideTip() {
 document.addEventListener('pointerover', (event) => {
   hideTip()
   const target =
-    event.target.closest('button[data-tip], time[data-tip]') || event.target.closest('[data-tip]')
+    event.target.closest('.crewIcon') || event.target.closest('button[data-tip], time[data-tip]') || event.target.closest('[data-tip]')
   if (!target?.dataset.tip || target.closest('dialog') || dragging) return
   const clipped = [...target.querySelectorAll('span'), target].some((n) => n.scrollWidth > n.clientWidth)
   if (
@@ -102,7 +103,7 @@ function avatar(parent, b) {
   return node
 }
 function syncPortraits() {
-  const current = new Map(bots.map(b => [b.id, b]))
+  const current = new Map(bots.map((b) => [b.id, b]))
   for (const id of pictures.keys()) if (!current.get(id)?.avatarKey) pictures.delete(id)
   for (const b of bots) {
     const key = b.avatarKey
@@ -136,7 +137,7 @@ async function photos() {
     failed = false
   for (const b of bots) {
     const key = b.avatarKey
-    const current = () => !hidden && bots.some(bot => bot.id === b.id && bot.avatarKey === key)
+    const current = () => !hidden && bots.some((bot) => bot.id === b.id && bot.avatarKey === key)
     if (
       !key ||
       key.startsWith('mascot:') ||
@@ -212,7 +213,106 @@ async function openTarget(target, m) {
     warn(t('開啟或儲存失敗', 'Could not open or save'))
   }
 }
+function ordered(rows, ids) {
+  if (!ids) return rows
+  const rank = new Map(ids.map((id, i) => [id, i]))
+  return [...rows].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
+}
+
+// 手勢期間保留名單，隱藏的部門維持原位。
+function sortable(node, scope, id, ids, commit) {
+  node.dataset.order = scope
+  node.dataset.key = id
+  node.ondragstart = () => false
+  node.setAttribute('aria-description', t('拖曳或按 Alt 加方向鍵排序', 'Drag or use Alt + arrows to reorder'))
+  const peers = () => [...root.querySelectorAll('[data-order]')].filter((n) => n.dataset.order === scope)
+  async function move(target) {
+    if (!target || target === node || saving) return
+    const visible = peers().map((n) => n.dataset.key)
+    const slots = new Set(visible)
+    const to = visible.indexOf(target.dataset.key)
+    visible.splice(visible.indexOf(id), 1)
+    visible.splice(to, 0, id)
+    let i = 0
+    await commit(ids.map((key) => (slots.has(key) ? visible[i++] : key)))
+    peers()
+      .find((n) => n.dataset.key === id)
+      ?.focus()
+  }
+  node.onkeydown = (e) => {
+    if (!e.altKey || dragging || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return
+    e.preventDefault()
+    const list = peers()
+    void move(list[list.indexOf(node) + (/Left|Up/.test(e.key) ? -1 : 1)])
+  }
+  node.onpointerdown = (e) => {
+    if (e.button || !e.isPrimary || saving || dragging || e.pointerType === 'touch') return
+    node.setPointerCapture(e.pointerId)
+    let moved = false,
+      target
+    const line = el('div', document.body, 'dropLine')
+    line.hidden = true
+    node.onpointermove = (event) => {
+      if (event.pointerId !== e.pointerId) return
+      if (!moved && Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 5) return
+      moved = true
+      hideTip()
+      node.classList.add('moving')
+      const hit = document.elementFromPoint(event.clientX, event.clientY)
+      const list = peers()
+      target =
+        scope === 'groups' ? hit?.closest('article')?.querySelector('.heading') : hit?.closest('[data-order]')
+      line.hidden = !list.includes(target) || target === node
+      if (line.hidden) {
+        target = null
+        return
+      }
+      const box = (scope === 'groups' ? target.closest('article') : target).getBoundingClientRect()
+      const after = list.indexOf(target) > list.indexOf(node)
+      const pin = scope === 'pins'
+      Object.assign(line.style, {
+        left: (pin && after ? box.right : box.left) + 'px',
+        top: (!pin && after ? box.bottom : box.top) + 'px',
+        width: pin ? '2px' : box.width + 'px',
+        height: pin ? box.height + 'px' : '2px'
+      })
+    }
+    dragging = (event) => {
+      node.onpointermove = node.onpointerup = node.onpointercancel = node.onlostpointercapture = null
+      dragging = null
+      line.remove()
+      node.classList.remove('moving')
+      if (moved) {
+        const block = (click) => {
+          click.preventDefault()
+          click.stopImmediatePropagation()
+        }
+        node.addEventListener('click', block, true)
+        requestAnimationFrame(() => node.removeEventListener('click', block, true))
+      }
+      if (event?.type === 'pointerup' && target) void move(target)
+      else if (deferredRender) requestAnimationFrame(render)
+      deferredRender = false
+    }
+    node.onpointerup = node.onpointercancel = node.onlostpointercapture = dragging
+  }
+}
+function crewIcon(parent) {
+  const icon = el('img', parent, 'crewIcon')
+  icon.src = './crests/free-crew.svg'
+  icon.alt = crewHint
+  icon.dataset.tip = crewHint
+  parent.setAttribute('aria-description', crewHint)
+  return icon
+}
 function person(parent, b, pin = false) {
+  if (b.freeCrew) {
+    const crew = el('h3', parent, 'person')
+    crew.dataset.tip = crewHint
+    crewIcon(crew)
+    el('span', crew, '', crewName)
+    return crew
+  }
   const n = btn(
     parent,
     b.reachable === false ? t('不在 Bot 清單的成員', 'Unavailable member') : b.name,
@@ -221,6 +321,7 @@ function person(parent, b, pin = false) {
     pin ? active === b.name : undefined
   )
   n.prepend(avatar(n, b))
+  return n
 }
 function tasks(parent, rows) {
   for (const w of rows)
@@ -261,10 +362,11 @@ function card(parent, name, fn) {
 function tree(parent) {
   const columns = el('div', parent, 'columns')
   const people = [...bots]
-  if (snap.unassigned.length) people.push({ name: unknown, workers: snap.unassigned })
+  if (snap.unassigned.length) people.push({ freeCrew: true, name: crewName, workers: snap.unassigned })
   if (mode === 0) {
     if (!snap.groups.length) el('p', columns, '', create)
-    const visible = snap.groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
+    const groups = ordered(snap.groups, prefs.groupOrder)
+    const visible = groups.filter((g) => !prefs.hiddenGroups.includes(g.id))
     if (snap.groups.length && !visible.length) {
       const info = el('article', columns)
       el(
@@ -284,12 +386,42 @@ function tree(parent) {
         })
       )
       departmentCrest(a.querySelector('.heading'), g.name)
-      for (const b of g.members) {
-        person(a, b)
+      sortable(
+        a.querySelector('.heading'),
+        'groups',
+        g.id,
+        groups.map((x) => x.id),
+        (groupOrder) => save({ ...prefs, groupOrder })
+      )
+      const manual = prefs.memberOrder?.[g.id]
+      const members = ordered(g.members, manual)
+      if (manual)
+        btn(
+          a,
+          t('恢復自動排序', 'Restore automatic order'),
+          () => {
+            const memberOrder = { ...prefs.memberOrder }
+            delete memberOrder[g.id]
+            return save({ ...prefs, memberOrder })
+          },
+          'flat autoOrder'
+        )
+      for (const b of members) {
+        sortable(
+          person(a, b),
+          'members:' + g.id,
+          b.id,
+          members.map((x) => x.id),
+          (ids) => save({ ...prefs, memberOrder: { ...prefs.memberOrder, [g.id]: ids } })
+        )
         tasks(a, b.workers)
       }
     }
-    if (snap.unassigned.length) tasks(card(columns, unknown), snap.unassigned)
+    if (snap.unassigned.length) {
+      const group = el('article', columns)
+      person(group, { freeCrew: true, name: crewName })
+      tasks(group, snap.unassigned)
+    }
   } else if (mode === 1) {
     for (const b of people.sort((a, b) => Number(!a.workers.length) - Number(!b.workers.length))) {
       const a = el('article', columns, b.workers.length ? '' : 'muted')
@@ -402,7 +534,13 @@ async function showDetail(m, bot) {
   }
   loading = false
   if (!dialog.isConnected || ended) return
-  if (data.state === 'answered' || data.state === 'missing') return finish(data.state === 'missing')
+  if (data.state === 'answered' || data.state === 'missing') {
+    finish(data.state === 'missing')
+    viewKey = null
+    snap.mail = snap.mail.filter((row) => row.itemId !== m.itemId || !pendingItem(row))
+    backgroundRender()
+    return
+  }
   const updated = data.updatedAt || m.updatedAt
   time.textContent = t('更新時間 ', 'Updated ') + (updated ? new Date(updated).toLocaleString() : '—')
   if (data.state === 'unavailable') {
@@ -535,7 +673,7 @@ function inbox() {
   for (const m of mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
-      name = m.botName || unknown
+      name = m.botName || crewName
     const agent = m.workerCount > 1 ? t(m.workerCount + ' 位 worker', m.workerCount + ' workers') : m.agent
     const title = [labels[m.status], name, m.text, m.project, agent, m.workerCount > 1 ? m.agent : null]
       .filter(Boolean)
@@ -553,7 +691,8 @@ function inbox() {
     row.dataset.tip = title
     row.setAttribute('aria-label', title)
     el('i', row, '', { 'needs-you': '●', failed: '×', 'in-progress': '◐', done: '✓' }[m.status])
-    avatar(row, b)
+    if (m.botName) avatar(row, b)
+    else crewIcon(row)
     label(row, name + '：' + m.text).dataset.tip = title
     label(row, m.project || '—', 'meta repo')
     label(row, agent || '—', 'meta agent')
@@ -736,7 +875,7 @@ const departmentsTitle = t('選擇要顯示的部門', 'Choose visible departmen
 function departmentChoices(parent, options, change) {
   parent.classList.add('departments')
   if (!snap.groups.length) el('p', parent, '', create)
-  for (const g of snap.groups) {
+  for (const g of ordered(snap.groups, options.groupOrder)) {
     const group = el('div', parent, 'department')
     const row = choice(group, g.name, !options.hiddenGroups.includes(g.id), (on) => {
       const current = step ? draft : options
@@ -783,7 +922,7 @@ function setup() {
     )
   el('h2', top, '', step ? step + ' / 3 · ' + names[step] : settings)
   if (!step) {
-    const a = card(f, t('最上面的 Bot', 'Pinned bots')),
+    const a = card(f, t('固定在最上面的 Bot', 'Pinned bots')),
       pins = el('div', a, 'pins')
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
@@ -796,14 +935,28 @@ function setup() {
       remove.setAttribute('aria-label', remove.dataset.tip)
     }
     addButton(pins)
-    const display = card(f, t('顯示', 'Display'))
+    const display = card(f, t('工作檢視', 'Work views'))
     for (const [key, name] of [
       ['everyone', modes[1]],
-      ['projects', modes[2]],
-      ['done', t('信箱顯示 24 小時內完成的項目', 'Show items completed in the last 24 hours in inbox')]
+      ['projects', modes[2]]
     ])
       choice(display, name, prefs[key], (v) => save({ ...prefs, [key]: v }))
-    departmentChoices(card(f, departmentsTitle), prefs, (next) => save(next))
+    el('strong', display, '', t('顯示的部門', 'Visible departments'))
+    el('small', display, 'hint', t('只影響群組模式', 'Only affects group mode'))
+    departmentChoices(el('div', display), prefs, (next) => save(next))
+    const inbox = card(f, t('信箱', 'Inbox'))
+    const recent = choice(inbox, t('信箱顯示『剛完成』', 'Show “Recent” in the inbox'), prefs.done, (done) =>
+      save({ ...prefs, done })
+    )
+    const hint = el(
+      'small',
+      inbox,
+      'hint',
+      t('列出 24 小時內做完的工作', 'Lists work completed in the last 24 hours')
+    )
+    hint.id = 'recentHint'
+    recent.querySelector('input').setAttribute('aria-describedby', hint.id)
+    el('hr', f)
     const reset = card(f, t('重新設定', 'Reset'))
     el(
       'p',
@@ -952,7 +1105,7 @@ function render() {
     }
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
-      if (b) person(pins, b, true)
+      if (b) sortable(person(pins, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
     }
     addButton(pins)
     if (snap.botsReady && available(prefs.pins).length && available(prefs.pins).length < prefs.pins.length)
