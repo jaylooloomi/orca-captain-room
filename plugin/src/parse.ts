@@ -171,9 +171,9 @@ export function mailStatus(raw: unknown): MailStatus | null {
 }
 
 /**
- * `orca bot item list --bot <name> --json` → result.items. The item field names are not
- * confirmed on a live machine (no sample existed), so title, time and session id are read from
- * the names Orca uses elsewhere. A missing title becomes 「（無內容）」.
+ * `orca bot item list --bot <name> --json` → result.items. Checked against the live CLI shape: `uid`
+ * identifies the item, `chat.id` is its conversation (the same kind of id as an agent's
+ * `orcaSessionId`), and `status` is one of Orca's statuses. A missing title becomes 「（無內容）」.
  */
 export function parseItems(result: unknown, botName: string): MailItem[] {
   const list = isObject(result) && Array.isArray(result.items) ? result.items : []

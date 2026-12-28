@@ -1,5 +1,5 @@
 // Builds the panel's snapshot from what the last refreshes read. Pure: the worker supplies inputs.
-import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, Snapshot, WorkerRow } from './model'
+import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, OpenTarget, Snapshot, WorkerRow } from './model'
 import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 
 export interface SnapshotInput {
@@ -28,6 +28,15 @@ export const NOTICE_GROUPS_UNAVAILABLE = '群組資料讀取失敗，目前沒�
 export const NOTICE_GROUPS_STALE = '群組資料讀取失敗，顯示上次成功讀到的名單'
 export const UNASSIGNED_LABEL = '未標示 Bot'
 
+/**
+ * Where a click on an agent row goes. A bot's own chat opens that bot's chat by its session id; anything
+ * else opens the worker (terminal, or the workspace it sits in).
+ */
+export function openOfAgent(row: WorkerRow): OpenTarget {
+  if (row.isBotChat && row.botName && row.sessionId) return { kind: 'bot', botName: row.botName, chatId: row.sessionId }
+  return { kind: 'worker', sessionId: row.sessionId, terminalId: row.terminalId, worktreeId: row.worktreeId, botName: row.botName }
+}
+
 /** An agent that is blocked or waiting needs a reply; one that is working is in progress. */
 export function agentMail(rows: WorkerRow[]): MailItem[] {
   const out: MailItem[] = []
@@ -47,7 +56,7 @@ export function agentMail(rows: WorkerRow[]): MailItem[] {
       status,
       updatedAt: 0,
       sessionId: row.sessionId,
-      open: { kind: 'worker', sessionId: row.sessionId, terminalId: row.terminalId, worktreeId: row.worktreeId, botName: row.botName }
+      open: openOfAgent(row)
     })
   }
   return out

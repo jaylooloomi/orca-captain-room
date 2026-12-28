@@ -27,6 +27,7 @@ const HEARTBEAT_MS = 60_000
 /** The worker sends a picture only if its file is at most ~760 KB (the 1 MiB answer limit, base64 included). */
 const AVATAR_TOO_LARGE_NOTICE = '有一張頭像檔案太大（上限約 760 KB），無法顯示'
 const AVATAR_UNAVAILABLE_NOTICE = '頭像暫時讀不到，稍後會再試'
+const AVATAR_MISSING_NOTICE = '頭像檔案找不到，稍後會再試'
 
 const snapshot = atom<Snapshot | null>(null)
 const filter = atom<MailStatus>('needs-you')
@@ -71,9 +72,9 @@ async function loadAvatars(data: Snapshot): Promise<void> {
       const res = await plugin.request('captain.avatar', { botId })
       if (res.dataUrl === null && (res.reason === 'unavailable' || res.reason === 'missing')) {
         // A failure is not stored as "no picture": the next refresh asks again (the worker answers
-        // from its own cache until its retry time). An unavailable picture also gets a notice.
+        // from its own cache until its retry time). A missing or unavailable picture also gets a notice.
         requestedAvatars.delete(key)
-        if (res.reason === 'unavailable') set(feedback, AVATAR_UNAVAILABLE_NOTICE)
+        set(feedback, res.reason === 'unavailable' ? AVATAR_UNAVAILABLE_NOTICE : AVATAR_MISSING_NOTICE)
         continue
       }
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))

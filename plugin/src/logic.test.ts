@@ -394,5 +394,7 @@ test('a worker without a terminal opens its worktree by the bare id, and the not
 
 test('a worker with nothing to open refuses instead of guessing', () => {
   assert.equal(planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', terminalId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
-  assert.equal(planWorker({ kind: 'worker', sessionId: null, terminalId: null, worktreeId: 'folder:fw-1', botName: 'bot-alpha' }).type, 'none')
+  // A folder workspace with no bot is shown as a workspace (its key already carries `folder:`).
+  assert.equal(planWorker({ kind: 'worker', sessionId: null, terminalId: null, worktreeId: 'folder:fw-1', botName: 'bot-alpha' }).type, 'workspace')
+  assert.equal(planWorker({ kind: 'worker', sessionId: null, terminalId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
 })

@@ -5,7 +5,7 @@ import { parseItems } from './parse'
 import type { WorkerRow } from './model'
 import { buildSnapshot } from './snapshot'
 import { planOpen } from './route'
-import type { MailItem } from './model'
+import type { MailItem, OpenTarget } from './model'
 
 const emptyInput = (agents: WorkerRow[], items: MailItem[]) => ({
   bots: [],
@@ -139,14 +139,14 @@ const botChatRow = (over: Partial<WorkerRow>): WorkerRow => ({
 
 test('a bot chat that is waiting, with no item, opens that bot\'s own chat by its session id', () => {
   const snap = buildSnapshot(emptyInput([botChatRow({})], []))
-  const plan = planOpen(snap.mail[0].open)
+  const plan = planOpen(snap.mail[0].open as OpenTarget)
   assert.equal(plan.type, 'bot-chat', 'a bot chat must open its conversation, not the worker')
   assert.deepEqual(plan.type === 'bot-chat' ? { botName: plan.botName, chatId: plan.chatId } : null, { botName: 'bot-a', chatId: 'sess-a' })
 })
 
 test('a folder workspace with no bot opens that workspace with its own folder id, not a second prefix', () => {
   const snap = buildSnapshot(emptyInput([botChatRow({ botName: null, isBotChat: true, sessionId: null, worktreeId: 'folder:fake-folder-b' })], []))
-  const plan = planOpen(snap.mail[0].open)
+  const plan = planOpen(snap.mail[0].open as OpenTarget)
   assert.equal(plan.type, 'workspace', 'a folder workspace must be shown as a workspace')
   assert.equal(plan.type === 'workspace' ? plan.workspaceId : null, 'folder:fake-folder-b')
 })

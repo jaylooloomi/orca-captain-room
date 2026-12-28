@@ -87,6 +87,11 @@ export function createRefresher(deps: RefreshDeps) {
   let hostFails = 0
   let hostRetryAt = NEVER
   let hostStale = false
+  /** When the host rows were last read successfully; compared with `agentsAt` to pick the newer row. */
+  let hostOkAt = NEVER
+  /** Group cache write failures: the retry time for the write, with backoff. */
+  let storageFails = 0
+  let storageRetryAt = NEVER
   let itemsAt: number | null = null
   let agentsAt: number | null = null
   /** When each pass last succeeded. A pending retry (`retryAt`) replaces the normal cadence until it runs. */
@@ -152,12 +157,17 @@ export function createRefresher(deps: RefreshDeps) {
       groupsFails = 0
       groupsRetryAt = NEVER
       groupsKey = JSON.stringify(groupsRead)
-      // Written only when the list changed, or when the last write failed (storedKey then differs).
-      if (groupsKey !== storedKey) {
+      // Written only when the list changed, or when the last write failed (storedKey then differs),
+      // and a write that keeps failing waits out its own backoff instead of running every minute.
+      if (groupsKey !== storedKey && now >= storageRetryAt) {
         try {
           await deps.storageSet(GROUP_CACHE_KEY, JSON.stringify({ groups: groupsRead }))
           storedKey = groupsKey
+          storageFails = 0
+          storageRetryAt = NEVER
         } catch (error) {
+          storageFails = Math.min(storageFails + 1, 10)
+          storageRetryAt = now + retryDelay(storageFails)
           deps.log(`group cache write failed: ${errorText(error)}`)
         }
       }
@@ -251,6 +261,7 @@ export function createRefresher(deps: RefreshDeps) {
       hostStale = false
       hostFails = 0
       hostRetryAt = NEVER
+      hostOkAt = deps.now()
     } catch (error) {
       // The last good host rows stay; the panel says they are old and the pass is retried with backoff.
       hostStale = true
@@ -262,7 +273,36 @@ export function createRefresher(deps: RefreshDeps) {
   }
 
   /** Host passes never overlap: a request made while one runs waits for it, so an old result cannot overwrite a newer one. */
-  const hostPass: () => Promise<void> = singleFlight(hostPassOnce)
+  // Every entry (event, queued run, panel request, tick) goes through this gate, so one retry time governs them all.
+  const hostPass: () => Promise<void> = singleFlight(async () => {
+    if (hostRetryAt !== NEVER && deps.now() < hostRetryAt) return
+    await hostPassOnce()
+  })
+
+  /**
+   * Host rows and CLI rows describe the same agents. For a session in both, the row read more recently
+   * wins: an old host row cannot hide a newer CLI row, and a newer host row is not replaced by an older
+   * CLI row. Host rows are shown only while the panel is open. `hostShownStale` says a shown host row
+   * comes from a pass that has since failed.
+   */
+  function mergeAgents(now: number): { agents: WorkerRow[]; hostShownStale: boolean } {
+    if (!isOpen(now)) return { agents: cliAgents, hostShownStale: false }
+    const hostIsNewer = hostOkAt >= (agentsAt ?? NEVER)
+    const cliSessions = new Set(cliAgents.map((c) => c.sessionId).filter((s): s is string => s !== null))
+    const hostSessions = new Set(hostAgents.map((h) => h.sessionId).filter((s): s is string => s !== null))
+    const agents: WorkerRow[] = []
+    let hostShownStale = false
+    for (const h of hostAgents) {
+      if (h.sessionId && cliSessions.has(h.sessionId) && !hostIsNewer) continue
+      agents.push(h)
+      if (hostStale) hostShownStale = true
+    }
+    for (const c of cliAgents) {
+      if (c.sessionId && hostSessions.has(c.sessionId) && hostIsNewer) continue
+      agents.push(c)
+    }
+    return { agents, hostShownStale }
+  }
 
   function notices(): string[] {
     const out: string[] = []
@@ -283,9 +323,7 @@ export function createRefresher(deps: RefreshDeps) {
 
   async function publish(): Promise<void> {
     const now = deps.now()
-    const liveHost = isOpen(now) ? hostAgents : []
-    const hostSessions = new Set(liveHost.map((h) => h.sessionId).filter((s): s is string => s !== null))
-    const agents = [...liveHost, ...cliAgents.filter((c) => !(c.sessionId && hostSessions.has(c.sessionId)))]
+    const { agents, hostShownStale } = mergeAgents(now)
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
       const key = avatarKeyOf(folder)
@@ -302,7 +340,7 @@ export function createRefresher(deps: RefreshDeps) {
       itemsAt,
       agentsAt,
       itemsStale: stale.items,
-      agentsStale: stale.agents,
+      agentsStale: stale.agents || hostShownStale,
       now
     })
     const waiting = snapshot.waiting
