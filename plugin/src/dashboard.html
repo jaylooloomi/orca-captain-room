@@ -1,0 +1,284 @@
+﻿<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      :root {
+        --bg: var(--orca-background, #fff);
+        --fg: var(--orca-foreground, #22252b);
+        --line: color-mix(in srgb, var(--fg) 16%, transparent);
+        --hover: color-mix(in srgb, var(--fg) 8%, var(--bg));
+        --red: #c12630;
+      }
+      .dark {
+        --bg: var(--orca-background, #191a20);
+        --fg: var(--orca-foreground, #eeeef2);
+        --red: #ff8888;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 13px/1.45 system-ui;
+        overflow: hidden;
+      }
+      main {
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      header,
+      nav,
+      section,
+      aside {
+        padding: 9px 10px;
+        overflow: auto;
+        flex: none;
+      }
+      header,
+      nav,
+      aside {
+        border-bottom: 1px solid var(--line);
+      }
+      header {
+        max-height: 24vh;
+      }
+      nav,
+      .pins {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      small,
+      .muted,
+      .meta {
+        opacity: 0.69;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 3px 8px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+      }
+      button:hover {
+        background: var(--hover);
+      }
+      :focus-visible {
+        outline: 2px solid #478bf5;
+        outline-offset: -2px;
+      }
+      button[aria-pressed='true'] {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      button:disabled {
+        cursor: default;
+      }
+      span {
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      img,
+      .icon {
+        height: 22px;
+        width: 22px;
+        flex: none;
+        border-radius: 5px;
+        object-fit: cover;
+        text-align: center;
+      }
+      .pins img,
+      .pins .icon {
+        height: 28px;
+        width: 28px;
+      }
+      .pins button {
+        font-weight: 600;
+      }
+      section {
+        flex: 1.5;
+        min-height: 0;
+      }
+      article {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 8px 10px;
+        break-inside: avoid;
+        margin-bottom: 9px;
+      }
+      .columns {
+        column-count: 2;
+        column-gap: 10px;
+      }
+      h3,
+      .heading {
+        font-size: 13px;
+        font-weight: 650;
+        margin: 0;
+        padding: 2px 0;
+      }
+      .flat {
+        border: 0;
+        background: transparent;
+        padding: 2px 4px;
+      }
+      .person,
+      .task {
+        display: flex;
+        width: 100%;
+      }
+      .person {
+        padding-left: 13px;
+      }
+      .task,
+      .project {
+        padding-left: 39px;
+        font-size: 12px;
+      }
+      .project {
+        opacity: 0.7;
+      }
+      .project + .task {
+        padding-left: 50px;
+      }
+      footer {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border-top: 1px solid var(--line);
+      }
+      footer nav {
+        gap: 3px;
+        font-size: 12px;
+        padding: 8px;
+      }
+      footer nav button[aria-pressed='true'] {
+        background: var(--hover);
+        color: inherit;
+        font-weight: bold;
+      }
+      b {
+        background: #d92132;
+        color: white;
+        min-width: 18px;
+        border-radius: 20px;
+        padding: 0 4px;
+      }
+      .list {
+        overflow: auto;
+        flex: 1;
+      }
+      .row {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 15px 24px 1fr 17% 12%;
+        text-align: left;
+        border-radius: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 4px 10px;
+      }
+      .needs-you,
+      .failed i,
+      .alert {
+        color: var(--red);
+      }
+      .meta {
+        color: var(--fg);
+        font-size: 12px;
+      }
+      i {
+        font-style: normal;
+      }
+      .done i {
+        color: #289966;
+      }
+      aside {
+        max-height: 16vh;
+        overflow-wrap: anywhere;
+      }
+      aside:empty {
+        display: none;
+      }
+      form {
+        overflow: auto;
+        padding: 20px;
+        max-width: 560px;
+        width: 100%;
+        margin: 0 auto;
+      }
+      label {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        margin: 8px 0;
+        overflow-wrap: anywhere;
+      }
+      form button {
+        margin: 10px 6px 0 0;
+      }
+      select {
+        width: 100%;
+        padding: 8px;
+      }
+      @media (max-width: 619px) {
+        .columns {
+          column-count: 1;
+        }
+        .row {
+          grid-template-columns: 14px 23px 1fr 22%;
+        }
+        .meta:last-child {
+          display: none;
+        }
+      }
+      @media (max-width: 459px) {
+        .row {
+          grid-template-columns: 14px 23px 1fr;
+        }
+        .meta {
+          display: none;
+        }
+        footer nav {
+          font-size: 11px;
+          gap: 1px;
+          padding: 5px;
+        }
+        footer nav button.flat {
+          gap: 2px;
+          padding: 4px 3px;
+        }
+      }
+      h3 span,
+      .project span,
+      .columns > .muted > span {
+        display: block;
+      }
+      form p {
+        overflow-wrap: anywhere;
+      }
+      .pins button {
+        flex-shrink: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <script src="icons.js"></script>
+    <script src="dashboard.js"></script>
+  </body>
+</html>

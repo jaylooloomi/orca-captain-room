@@ -5,6 +5,9 @@ export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
 /** One agent row. `isBotChat` rows belong to a bot's own folder chat: they are not workers. */
 export interface WorkerRow {
+  project?: string
+  agent?: string
+  completedAt?: number
   /** Stable key: the Orca session id or terminal id, or a synthetic key when neither exists. */
   key: string
   title: string
@@ -38,12 +41,14 @@ export interface GroupCard {
   members: BotCard[]
 }
 
-export type MailStatus = 'needs-you' | 'in-progress'
+export type MailStatus = 'needs-you' | 'in-progress' | 'failed' | 'done'
 
 export type CountStatus = 'live' | 'stale' | 'unknown'
 
 /** One line of the mail-style list. */
 export interface MailItem {
+  project?: string
+  agent?: string
   key: string
   botName: string
   text: string
@@ -56,6 +61,8 @@ export interface MailItem {
 }
 
 export interface Snapshot {
+  bots?: BotCard[]
+  projects?: string[]
   groups: GroupCard[]
   /** Workers whose worktree has no bot. Shown as 「未標示 Bot」; never guessed. */
   unassigned: WorkerRow[]

@@ -273,7 +273,7 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
-內容雜湊（clean checkout：`git archive cec7c7b plugin` 解到暫存目錄後執行 `orca plugin inspect`、`plugin test`、`validate`、`check`；tsc 需把生成的 `plugin/.orca/types` 複製進去，否則 `orca/testing` 解析不到）：`50618da95ce3e2016281968f2153010304b293be1efffcd08df4246b83f3089b`，33 個檔案，174509 bytes。算法：對 plugin/ 內所有檔案依路徑排序（`LC_ALL=C`），每行 `相對路徑\0檔案 sha256`，整個清單再取 sha256。之前各版的算法沒有記錄，所以舊的數字（如 `0e7e26…`）不能與本次直接比較。前一版（9eaacf8）為 `0e7e26adbb…`，30 個檔案，151459 bytes。前一版（09122e4）為 `063b6ebd…`。前一版（98e01b9）為 `f6ccd5b1…`。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
+試驗版 `94d89bd` 乾淨匯出後，以 `orca plugin inspect` 取得的 content hash 為 `f1e4470bac4b7a5e5e1da5dd5b0f8cb14ddecd01deb25c012920ffdcaa35a6f4`。不再採用自訂算法。
 
 要載入（擁有者自行執行，我沒有執行）：
 
@@ -318,3 +318,10 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 4. 上游的 `bot_groups` 讀取沒有公開路由；唯讀資料庫仍是唯一的來源，而且執行環境不一定有 `node:sqlite`。
 5. 在 JSDoc 註解中寫 `*/`（例如 `bots/*/bot.json`）會提前結束註解，導致 Orca 的轉換器報錯，位置也會跑掉。
 6. 面板關閉時不應該有任何讀取；把「事件」與「計數」分開，才能讓關閉時的成本接近零。
+
+## 完整版補充（2026-12-28）
+
+- 使用者已確認試驗版能切到指定 Bot、群組與對話型 worker。終端機型仍待實測。
+- 逐 Bot 的預設 item 查詢只找到 20 筆 dispatch 連結，沒有 failed。加上 `--all --limit 1000` 後，已結案的項目也能讀到，觀察到 4 筆 failed。只取 `links[].kind=dispatch` 且 `state=failed`，用 ref 去重，保留 title、agent、settledAt，點開所屬項目的對話。stopped 不算失敗。唯讀資料庫 worker_dispatches 有 6 筆 failed，但缺少直接對應 Bot 項目對話的欄位，兩者涵蓋範圍不同。只使用 CLI 連結，不推測其他失敗。每個 Bot 只讀一頁，沒有連結或超出該頁的紀錄可能遺漏。
+- agent 狀態仍只取 agent list。只有明確 done 且 updatedAt 距現在未滿 24 小時才進剛完成。專案顯示 worktree ps 的 repo，無法連回工作樹的信件不猜專案。
+- 上游根目錄 LICENSE 為 MIT，20 款內建頭像對應 renderer 的 bot-mascots.ts 清單，使用 mobile/assets/bot-mascots 的透明 WebP 縮圖。未找到資產另訂條款。來源版本與原授權見 plugin/MASCOTS.md。

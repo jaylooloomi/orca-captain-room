@@ -8,6 +8,7 @@ import {
   parseBotList,
   parseGroupRows,
   parseItems,
+  projectMap,
   parseWorktreeBots,
   type BotInfo,
   type Envelope,
@@ -89,6 +90,7 @@ export function createRefresher(deps: RefreshDeps) {
   let statusFails = 0
   let statusRetryAt = NEVER
   let bots: BotInfo[] = []
+  let projects = new Map<string, string>()
   let botByWorktree = new Map<string, string>()
   let folders: BotFolder[] = []
   let agents: WorkerRow[] = []
@@ -245,7 +247,10 @@ export function createRefresher(deps: RefreshDeps) {
     }
     if (structureDue) {
       const wt = await deps.cli(['worktree', 'ps'])
-      if (wt.ok) botByWorktree = parseWorktreeBots(wt.result)
+      if (wt.ok) {
+        botByWorktree = parseWorktreeBots(wt.result)
+        projects = projectMap(wt.result)
+      }
       const scan = deps.scanFolders()
       if (scan.ok) folders = scan.folders
       const ok = botsOk && wt.ok && scan.ok
@@ -271,7 +276,7 @@ export function createRefresher(deps: RefreshDeps) {
       const itemsStart = deps.now()
       let allOk = botsOk
       for (const bot of bots) {
-        const res = await deps.cli(['bot', 'item', 'list', '--bot', bot.name])
+        const res = await deps.cli(['bot', 'item', 'list', '--all', '--limit', '1000', '--bot', bot.name])
         if (res.ok) itemsByBot.set(bot.name, parseItems(res.result, bot.name))
         else allOk = false
       }
@@ -311,7 +316,7 @@ export function createRefresher(deps: RefreshDeps) {
   async function publish(): Promise<void> {
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
-      const key = avatarKeyOf(folder)
+      const key = folder.avatar.startsWith('mascot:') ? folder.avatar : avatarKeyOf(folder)
       if (key) avatarKeys.set(folder.id, key)
     }
     const now = deps.now()
@@ -320,7 +325,12 @@ export function createRefresher(deps: RefreshDeps) {
       avatarKeys,
       groups: groupsRead,
       cachedGroups,
-      agents,
+      projects: [...new Set(projects.values())],
+      agents: agents.map((a) =>
+        a.worktreeId
+          ? { ...a, botName: botByWorktree.get(a.worktreeId) ?? null, project: projects.get(a.worktreeId) ?? '' }
+          : a
+      ),
       items: [...itemsByBot.values()].flat(),
       notices: notices(),
       itemsAt,

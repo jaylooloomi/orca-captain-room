@@ -3,6 +3,7 @@ import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, OpenTarget,
 import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 
 export interface SnapshotInput {
+  projects?: string[]
   bots: BotInfo[]
   /** botId → `<botId>:<avatarRevision>`, for bots with an uploaded picture. */
   avatarKeys: Map<string, string>
@@ -12,7 +13,7 @@ export interface SnapshotInput {
   cachedGroups: GroupRecord[] | null
   /** Every agent row from `orca agent list`: workers and bot-chat rows. */
   agents: WorkerRow[]
-  /** Bot items from `bot item list` (open items only). */
+  /** Bot items from `bot item list` (including dispatch links). */
   items: MailItem[]
   notices: string[]
   itemsAt?: number | null
@@ -38,7 +39,7 @@ export function openOfAgent(row: WorkerRow): OpenTarget {
 }
 
 /** An agent that is blocked or waiting needs a reply; one that is working is in progress. */
-export function agentMail(rows: WorkerRow[]): MailItem[] {
+export function agentMail(rows: WorkerRow[], now = Date.now()): MailItem[] {
   const out: MailItem[] = []
   for (const row of rows) {
     const status: MailStatus | null =
@@ -46,7 +47,9 @@ export function agentMail(rows: WorkerRow[]): MailItem[] {
         ? 'needs-you'
         : row.state === 'working'
           ? 'in-progress'
-          : null
+          : row.completedAt && now >= row.completedAt && now - row.completedAt < 86400000
+            ? 'done'
+            : null
     if (!status) continue
     out.push({
       key: `agent:${row.key}`,
@@ -54,7 +57,9 @@ export function agentMail(rows: WorkerRow[]): MailItem[] {
       botName: row.botName ?? UNASSIGNED_LABEL,
       text: row.title,
       status,
-      updatedAt: 0,
+      updatedAt: row.completedAt ?? 0,
+      ...(row.project ? { project: row.project } : {}),
+      ...(row.agent ? { agent: row.agent } : {}),
       sessionId: row.sessionId,
       open: openOfAgent(row)
     })
@@ -127,10 +132,27 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     })
   }))
 
-  const mail = sortMail(combineMail(input.items, agentMail(input.agents)))
+  const sessions = new Map(input.agents.filter((a) => a.sessionId).map((a) => [a.sessionId, a]))
+  const mail = sortMail(
+    combineMail(
+      input.items.map((m) => {
+        const a = sessions.get(m.sessionId)
+        return a ? { ...m, project: a.project ?? '', agent: m.agent || a.agent || '' } : m
+      }),
+      agentMail(input.agents, input.now)
+    )
+  )
   return {
+    projects: input.projects ?? [],
+    bots: input.bots.map((b) => ({
+      id: b.id,
+      name: b.name,
+      reachable: true,
+      avatarKey: input.avatarKeys.get(b.id) ?? null,
+      workers: sortWorkers(workerRows.filter((w) => w.botName === b.name))
+    })),
     groups,
-    unassigned: sortWorkers(workerRows.filter((w) => w.botName === null)),
+    unassigned: sortWorkers(workerRows.filter((w) => !input.bots.some((b) => b.name === w.botName))),
     mail,
     waiting: mail.filter((m) => m.status === 'needs-you').length,
     countStatus: countStatusOf({

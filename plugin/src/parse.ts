@@ -2,12 +2,9 @@
 // not recognised is skipped, never guessed.
 import type { AgentState, MailItem, MailStatus, WorkerRow } from './model'
 
-export type Envelope =
-  | { ok: true; result: unknown }
-  | { ok: false; code: string; message: string }
+export type Envelope = { ok: true; result: unknown } | { ok: false; code: string; message: string }
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
 
@@ -50,6 +47,8 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       key: sessionId ?? `cli:${index}`,
       title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
       state: normalizeState(raw.state),
+      ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}),
+      ...(raw.state === 'done' && typeof raw.updatedAt === 'number' ? { completedAt: raw.updatedAt } : {}),
       kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
       sessionId,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
@@ -85,6 +84,18 @@ export function parseWorktreeBots(result: unknown): Map<string, string> {
     if (id && bot) map.set(id, bot)
   }
   return map
+}
+
+export function projectMap(result: unknown) {
+  const projects = new Map<string, string>()
+  if (isObject(result) && Array.isArray(result.worktrees))
+    for (const w of result.worktrees) {
+      if (!isObject(w)) continue
+      const id = str(w.worktreeId),
+        repo = str(w.repo)
+      if (id && repo && !isFolderKey(id)) projects.set(id, repo)
+    }
+  return projects
 }
 
 export interface BotInfo {
@@ -149,13 +160,27 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
   list.forEach((raw, index) => {
     if (!isObject(raw)) return
     const status = mailStatus(raw.status)
-    if (!status) return
     const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? '（無內容）'
     const updated = raw.updatedAt ?? raw.lastActivityAt
     // Real shape (checked on the CLI): `uid` identifies the item; `chat.id` is the conversation,
     // the same kind of id as an agent's `orcaSessionId`.
     const chat = isObject(raw.chat) ? raw.chat : null
     const chatId = chat ? str(chat.id) : null
+    if (Array.isArray(raw.links))
+      raw.links.forEach((link, i) => {
+        if (!isObject(link) || link.kind !== 'dispatch' || link.state !== 'failed') return
+        items.push({
+          key: 'failure:' + (str(link.ref) ?? JSON.stringify([botName, raw.uid ?? index, i])),
+          botName,
+          text: str(link.title) ?? text,
+          agent: str(link.agent) ?? '',
+          status: 'failed',
+          updatedAt: typeof link.settledAt === 'number' ? link.settledAt : 0,
+          sessionId: chatId,
+          open: { kind: 'bot', botName, chatId }
+        })
+      })
+    if (!status) return
     items.push({
       key: str(raw.uid) ?? `${botName}:${index}`,
       botName,
@@ -186,7 +211,7 @@ export function findPluginKey(result: unknown, commandId: string): string | null
 
 /** Needs-you first, then in progress; newest first inside each group. Does not mutate input. */
 export function sortMail(items: MailItem[]): MailItem[] {
-  const rank: Record<MailStatus, number> = { 'needs-you': 0, 'in-progress': 1 }
+  const rank: Record<MailStatus, number> = { 'needs-you': 0, failed: 1, 'in-progress': 2, done: 3 }
   return [...items].sort((a, b) => rank[a.status] - rank[b.status] || b.updatedAt - a.updatedAt)
 }
 
