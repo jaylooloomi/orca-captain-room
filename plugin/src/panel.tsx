@@ -32,6 +32,8 @@ const AVATAR_MISSING_NOTICE = '頭像檔案找不到，稍後會再試'
 const snapshot = atom<Snapshot | null>(null)
 const filter = atom<MailStatus>('needs-you')
 const feedback = atom<string | null>(null)
+/** Pictures that are missing or cannot be read right now, by avatar key: each clears only when its own picture comes back. */
+const pictureProblems = atom<Record<string, 'missing' | 'unavailable'>>({})
 /** avatarKey → data URL (or null when there is no picture to show). */
 const avatars = atom<Record<string, string | null>>({})
 /** Keys with a request in flight or done. A failed request is removed so the next refresh retries it. */
@@ -74,18 +76,32 @@ async function loadAvatars(data: Snapshot): Promise<void> {
         // A failure is not stored as "no picture": the next refresh asks again (the worker answers
         // from its own cache until its retry time). A missing or unavailable picture also gets a notice.
         requestedAvatars.delete(key)
-        set(feedback, res.reason === 'unavailable' ? AVATAR_UNAVAILABLE_NOTICE : AVATAR_MISSING_NOTICE)
+        const reason: 'missing' | 'unavailable' = res.reason === 'unavailable' ? 'unavailable' : 'missing'
+        update(pictureProblems, (m) => ({ ...m, [key]: reason }))
         continue
       }
+      update(pictureProblems, (m) => withoutKey(m, key))
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
       if (res.reason === 'too-large') set(feedback, AVATAR_TOO_LARGE_NOTICE)
-      // A picture that is back clears only the earlier missing or unavailable notice, never another message.
-      else if (res.dataUrl !== null && (read(feedback) === AVATAR_MISSING_NOTICE || read(feedback) === AVATAR_UNAVAILABLE_NOTICE)) set(feedback, null)
     } catch (error) {
       requestedAvatars.delete(key)
       set(feedback, error instanceof Error ? `頭像讀取失敗：${error.message}` : '頭像讀取失敗')
     }
   }
+}
+
+function withoutKey<T>(m: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...m }
+  delete next[key]
+  return next
+}
+
+/** The notice for pictures that are missing or unavailable now: a missing one is said first. */
+function pictureNotice(problems: Record<string, 'missing' | 'unavailable'>): string | null {
+  const kinds = Object.values(problems)
+  if (kinds.includes('missing')) return AVATAR_MISSING_NOTICE
+  if (kinds.includes('unavailable')) return AVATAR_UNAVAILABLE_NOTICE
+  return null
 }
 
 async function openTarget(target: OpenTarget): Promise<void> {
@@ -126,7 +142,6 @@ function WorkerLine({ worker }: { worker: WorkerRow }) {
           openTarget({
             kind: 'worker',
             sessionId: worker.sessionId,
-            terminalId: worker.terminalId,
             worktreeId: worker.worktreeId,
             botName: worker.botName
           })
@@ -206,7 +221,7 @@ function MailRow({ item }: { item: MailItem }) {
 export default function Panel() {
   const data = read(snapshot)
   const current = read(filter)
-  const note = read(feedback)
+  const note = read(feedback) ?? pictureNotice(read(pictureProblems))
   const pictures = read(avatars)
 
   if (!data) {

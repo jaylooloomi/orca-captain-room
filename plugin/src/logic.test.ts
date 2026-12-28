@@ -6,7 +6,6 @@ import { avatarKeyOf, type BotFolder } from './io'
 import { botChatOpenArgs, planOpen, planWorker } from './route'
 import { agentMail, buildSnapshot, combineMail, NOTICE_GROUPS_STALE, NOTICE_GROUPS_UNAVAILABLE } from './snapshot'
 import {
-  busyWorkspaceIds,
   homeChatId,
   mailStatus,
   normalizeState,
@@ -15,7 +14,7 @@ import {
   parseBotList,
   parseEnvelope,
   parseGroupRows,
-  parseHostAgents,
+  terminalForSession,
   parseItems,
   parseWorktreeBots,
   sortMail,
@@ -28,9 +27,7 @@ const worker = (over: Partial<WorkerRow>): WorkerRow => ({
   title: 't',
   state: 'working',
   kind: 'chat',
-  source: 'cli',
   sessionId: null,
-  terminalId: null,
   botName: null,
   worktreeId: null,
   isBotChat: false,
@@ -90,13 +87,10 @@ test('CLI agent rows get their bot from the worktree; folder chats are marked as
     title: 'Fix login',
     state: 'working',
     kind: 'chat',
-    source: 'cli',
     sessionId: 'orca_session_id:aaa',
-    terminalId: null,
     botName: 'bot-alpha',
     worktreeId: 'wt-1',
-    isBotChat: false,
-    stateAt: null
+    isBotChat: false
   })
   assert.equal(rows[1].botName, null)
   assert.equal(rows[1].title, '（無標題）')
@@ -106,30 +100,12 @@ test('CLI agent rows get their bot from the worktree; folder chats are marked as
   assert.equal(normalizeState('waiting'), 'waiting')
 })
 
-test('host agent rows carry the terminal id that terminal.focus needs', () => {
-  const rows = parseHostAgents(
-    'wt-1',
-    { agents: [{ terminalId: 'term-7', sessionId: 'sess-7', title: 'Build', state: 'blocked' }, { title: 'no id' }] },
-    new Map([['wt-1', 'bot-alpha']])
-  )
-  assert.equal(rows.length, 2)
-  assert.equal(rows[0].terminalId, 'term-7')
-  assert.equal(rows[0].source, 'host')
-  assert.equal(rows[0].botName, 'bot-alpha')
-  assert.equal(rows[0].state, 'blocked')
-  assert.equal(rows[1].key, 'host:wt-1:1')
-})
-
-test('only workspaces that show working or permission state are read through agents.list', () => {
-  const ids = busyWorkspaceIds({
-    workspaces: [
-      { id: 'wt-1', status: { state: 'working' } },
-      { id: 'wt-2', status: { state: 'permission' } },
-      { id: 'wt-3', status: { state: 'done' } },
-      { id: 'wt-4' }
-    ]
-  })
-  assert.deepEqual(ids, ['wt-1', 'wt-2'])
+test('the terminal of a worker is found by its session id in the host answer', () => {
+  const answer = { agents: [{ terminalId: 'term-7', sessionId: 'sess-7', title: 'Build', state: 'blocked' }, { sessionId: 'sess-8', terminalId: null }, { title: 'no id' }] }
+  assert.equal(terminalForSession(answer, 'sess-7'), 'term-7')
+  assert.equal(terminalForSession(answer, 'sess-8'), null, 'a row without a terminal gives none')
+  assert.equal(terminalForSession(answer, 'sess-9'), null, 'an unknown session gives none')
+  assert.equal(terminalForSession({ agents: 'bad' }, 'sess-7'), null)
 })
 
 test('bot list skips entries without an id or name', () => {
@@ -377,25 +353,14 @@ test('a group click opens its folder workspace with the folder: key; without one
   assert.equal(planOpen({ kind: 'group', folderWorkspaceId: null, name: 'Demo Group' }).type, 'none')
 })
 
-test('a worker with a terminal is focused by terminal id', () => {
-  assert.deepEqual(
-    planWorker({ kind: 'worker', sessionId: null, terminalId: 'term-1', worktreeId: 'wt-1', botName: null }),
-    { type: 'terminal', terminalId: 'term-1', note: '終端機' }
-  )
-})
-
-test('a worker without a terminal opens its worktree by the bare id, and the note says it is not the chat', () => {
-  const plan = planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', terminalId: null, worktreeId: 'wt-1', botName: null })
-  assert.equal(plan.type, 'workspace')
-  if (plan.type === 'workspace') {
-    assert.equal(plan.workspaceId, 'wt-1')
-    assert.equal(plan.note.includes('無法直接切到對話'), true)
-  }
+test('a worker opens by its session and worktree; the terminal is looked up when clicked', () => {
+  const plan = planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', worktreeId: 'wt-1', botName: null })
+  assert.deepEqual(plan, { type: 'worker', sessionId: 'orca_session_id:aaa', workspaceId: 'wt-1', note: '這個 worker' })
 })
 
 test('a worker with nothing to open refuses instead of guessing', () => {
-  assert.equal(planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', terminalId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
+  assert.equal(planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', worktreeId: null, botName: 'bot-alpha' }).type, 'none')
   // A folder workspace with no bot is shown as a workspace (its key already carries `folder:`).
-  assert.equal(planWorker({ kind: 'worker', sessionId: null, terminalId: null, worktreeId: 'folder:fw-1', botName: 'bot-alpha' }).type, 'workspace')
-  assert.equal(planWorker({ kind: 'worker', sessionId: null, terminalId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
+  assert.equal(planWorker({ kind: 'worker', sessionId: null, worktreeId: 'folder:fw-1', botName: 'bot-alpha' }).type, 'workspace')
+  assert.equal(planWorker({ kind: 'worker', sessionId: null, worktreeId: null, botName: 'bot-alpha' }).type, 'none')
 })

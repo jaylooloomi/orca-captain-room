@@ -20,9 +20,7 @@ export function fixtureSnapshot(waiting = 1): Snapshot {
                 title: 'Fix login',
                 state: 'waiting',
                 kind: 'chat',
-                source: 'cli',
                 sessionId: 'orca_session_id:demo-1',
-                terminalId: null,
                 botName: 'bot-alpha',
                 worktreeId: 'wt-demo-1',
                 isBotChat: false

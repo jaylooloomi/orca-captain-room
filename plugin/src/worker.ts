@@ -15,13 +15,18 @@ import {
 } from './io'
 import { createRefresher } from './refresh'
 import { botChatOpenArgs, planOpen } from './route'
-import { findPluginKey, homeChatId, parseBotChats, type Envelope } from './parse'
+import { findPluginKey, homeChatId, parseBotChats, terminalForSession, type Envelope } from './parse'
 import { buildSnapshot } from './snapshot'
 import type { AvatarResult, OpenResult, OpenTarget, Snapshot } from './model'
+import type { Plan } from './route'
 
 const TICK_MS = 60_000
 export const COMMAND_OPEN = 'captain-room.open'
 export const PANEL_ID = 'captain-room'
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
 const STATUS_ITEM = 'waiting'
 const MINUTE = 60_000
 /** A picture that is missing or cannot be read is tried again after 5, 10, 20 … minutes, at most 60. */
@@ -65,7 +70,6 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     cli: (args) => io.cli(args),
     readGroups: () => io.readGroups(),
     scanFolders: () => io.scanFolders(),
-    hostCall: (method, params) => orca.host.call(method as 'workspace.list', params as { includeStatus: boolean }),
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value),
     setStatus: async (text, tone) => {
@@ -85,10 +89,9 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   void refresher.tick()
 
   orca.panels.handle('captain.snapshot', async () => {
-    const wasOpen = refresher.touchPanel()
+    refresher.touchPanel()
     if (!refresher.snapshot()) await refresher.runCli()
     else void refresher.runCli()
-    if (!wasOpen) void refresher.hostPass()
     return refresher.snapshot() ?? EMPTY_SNAPSHOT(Date.now())
   })
 
@@ -145,21 +148,48 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       const res = await io.cli(plan.args)
       return res.ok ? { ok: true, message: `已打開${plan.note}` } : { ok: false, message: res.message }
     }
+    if (plan.type === 'worker') return openWorker(plan)
     try {
-      if (plan.type === 'workspace') {
-        await orca.host.call('workspace.open', { workspaceId: plan.workspaceId })
-      } else {
-        // `focused: false` means the host did not switch: the focus request was superseded or the window stayed put.
-        const focus = (await orca.host.call('terminal.focus', { terminalId: plan.terminalId })) as { focused?: unknown } | null
-        if (focus && focus.focused === false) {
-          return { ok: false, message: '沒有切換成功：Orca 沒有把焦點切到這個終端機' }
-        }
-      }
+      await orca.host.call('workspace.open', { workspaceId: plan.workspaceId })
       return { ok: true, message: `已打開${plan.note}` }
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : '打開失敗' }
+      return { ok: false, message: errorText(error, '打開失敗') }
     }
   })
+
+  /** Opens the workspace of a worker and says so: it is not the conversation. */
+  async function openWorkspaceOnly(workspaceId: string, reason: string): Promise<OpenResult> {
+    try {
+      await orca.host.call('workspace.open', { workspaceId })
+      return { ok: true, message: `只打開了工作區（${reason}），不是這個 worker 的對話` }
+    } catch (error) {
+      return { ok: false, message: errorText(error, '打開工作區失敗') }
+    }
+  }
+
+  /**
+   * A worker: find its terminal in its workspace's host agent list (by session id) and focus it. When no
+   * terminal is found, the query fails, or the host does not switch, the workspace is opened instead.
+   */
+  async function openWorker(plan: Extract<Plan, { type: 'worker' }>): Promise<OpenResult> {
+    if (!plan.sessionId) return openWorkspaceOnly(plan.workspaceId, '這個 worker 沒有對話 id')
+    let list: unknown
+    try {
+      list = await orca.host.call('agents.list', { workspaceId: plan.workspaceId })
+    } catch (error) {
+      return openWorkspaceOnly(plan.workspaceId, `查詢終端機失敗：${errorText(error, '未知錯誤')}`)
+    }
+    const terminalId = terminalForSession(list, plan.sessionId)
+    if (!terminalId) return openWorkspaceOnly(plan.workspaceId, '工作區中找不到這個 worker 的終端機')
+    try {
+      // `focused: false` means the host did not switch: the focus request was superseded or the window stayed put.
+      const focus = (await orca.host.call('terminal.focus', { terminalId })) as { focused?: unknown } | null
+      if (focus && focus.focused === false) return openWorkspaceOnly(plan.workspaceId, 'Orca 沒有把焦點切到這個終端機')
+      return { ok: true, message: '已切到這個 worker 的終端機' }
+    } catch (error) {
+      return openWorkspaceOnly(plan.workspaceId, `切換終端機失敗：${errorText(error, '未知錯誤')}`)
+    }
+  }
 
   // The plugin key is looked up from `plugin list`, not hardcoded: Orca assigns it.
   orca.commands.register(COMMAND_OPEN, async () => {

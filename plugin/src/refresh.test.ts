@@ -1,4 +1,4 @@
-// Refresher behaviour with a fake clock, fake timers, and fake CLI and host calls.
+// Refresher behaviour with a fake clock, fake timers, and fake CLI calls.
 // No `orca` process and no real data: every answer below is invented.
 import { assert, test } from 'orca/testing'
 import { createRefresher, type RefreshDeps } from './refresh'
@@ -13,13 +13,11 @@ interface Overrides {
   items?: Record<string, unknown[]>
   /** The group rows the database read returns; read on every call, so a test can change them. */
   groupRows?: () => { id: string; record: string }[]
-  hostFails?: () => boolean
 }
 
 function harness(overrides: Overrides = {}) {
   let t = 1_000_000_000
   const cliCalls: string[] = []
-  const hostCalls: string[] = []
   const posts: number[] = []
   const statuses: string[] = []
   let groupReads = 0
@@ -47,12 +45,6 @@ function harness(overrides: Overrides = {}) {
       return { ok: true, rows: overrides.groupRows?.() ?? [], driver: 'node:sqlite' }
     },
     scanFolders: () => ({ ok: true, folders: [] }),
-    hostCall: async (method) => {
-      hostCalls.push(method)
-      if (method === 'workspace.list' && overrides.hostFails?.()) throw new Error('host down')
-      if (method === 'workspace.list') return { workspaces: [] }
-      return {}
-    },
     storageGet: async () => null,
     storageSet: async () => {
       if (overrides.storageSetFails) throw new Error('storage down')
@@ -89,7 +81,6 @@ function harness(overrides: Overrides = {}) {
   return {
     refresher,
     cliCalls,
-    hostCalls,
     posts,
     statuses,
     groupReads: () => groupReads,
@@ -106,14 +97,15 @@ const group = (id: string, name: string, botIds: string[]) => ({
 })
 
 // ---- the 5-minute idle rule ----------------------------------------------------------------------
-test('a panel that sends heartbeats stays open past five minutes, so events still refresh it', async () => {
+test('a panel that sends heartbeats stays open past five minutes, so events still bring a read forward', async () => {
   const h = harness()
   h.refresher.touchPanel()
   await h.minutes(10, () => h.refresher.heartbeat())
   assert.equal(h.refresher.isOpen(), true)
+  const before = h.cliCalls.filter((c) => c === 'agent list').length
   h.refresher.onAgentEvent()
-  await h.minutes(1, () => h.refresher.heartbeat())
-  assert.equal(h.hostCalls.includes('workspace.list'), true)
+  await h.minutes(2, () => h.refresher.heartbeat())
+  assert.ok(h.cliCalls.filter((c) => c === 'agent list').length > before, 'an event after the idle period must bring a read')
 })
 
 test('a heartbeat starts no CLI process', async () => {
@@ -125,13 +117,15 @@ test('a heartbeat starts no CLI process', async () => {
   assert.equal(h.cliCalls.length, before)
 })
 
-test('an open panel with heartbeats starts about 31 processes per hour (13 bots)', async () => {
+test('an open panel with heartbeats starts about 59 processes per hour (13 bots)', async () => {
   const h = harness()
   h.refresher.touchPanel()
   await h.minutes(60, () => h.refresher.heartbeat()) // warm-up hour
   const start = h.cliCalls.length
   await h.minutes(60, () => h.refresher.heartbeat())
-  assert.equal(h.cliCalls.length - start, 31)
+  // agent list every 2 minutes (30), bot list twice (items every 30 minutes), worktree ps once,
+  // and 26 bot item lists (13 bots, twice).
+  assert.equal(h.cliCalls.length - start, 59)
 })
 
 test('a closed panel starts about 16 processes per hour (13 bots)', async () => {
@@ -162,7 +156,7 @@ test('an open panel reads the group database every minute with no extra process'
   const cli = h.cliCalls.length
   await h.minutes(60, () => h.refresher.heartbeat())
   assert.equal(h.groupReads() - reads, 60)
-  assert.equal(h.cliCalls.length - cli, 31, 'the process count per hour is unchanged')
+  assert.equal(h.cliCalls.length - cli, 59, 'the process count per hour is unchanged')
 })
 
 test('a closed panel does not read the group database between passes', async () => {
@@ -218,18 +212,6 @@ test('stale mail is marked in the status bar, not shown as a live count', async 
   failItems = true
   await h.minutes(31, () => h.refresher.heartbeat())
   assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
-})
-
-test('a failed host pass leaves a notice that the live status is old', async () => {
-  let hostDown = false
-  const h = harness({ hostFails: () => hostDown })
-  h.refresher.touchPanel()
-  await h.minutes(1, () => h.refresher.heartbeat())
-  assert.equal(h.refresher.snapshot()?.notice, null)
-  hostDown = true
-  h.refresher.onAgentEvent()
-  await h.minutes(1, () => h.refresher.heartbeat())
-  assert.ok(h.refresher.snapshot()?.notice?.includes('即時狀態讀取失敗'), 'the notice must say the live status is old')
 })
 
 // Uses only touchPanel (no heartbeat), so the same test also runs against the old refresher.

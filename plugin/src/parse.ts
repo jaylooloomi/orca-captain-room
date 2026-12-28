@@ -51,61 +51,27 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
       state: normalizeState(raw.state),
       kind: raw.kind === 'chat' ? 'chat' : raw.kind === 'terminal' ? 'terminal' : 'other',
-      source: 'cli',
       sessionId,
-      terminalId: null,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
       worktreeId,
-      isBotChat: isFolderKey(worktreeId),
-      stateAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : null
+      isBotChat: isFolderKey(worktreeId)
     })
   })
   return rows
 }
 
 /**
- * `agents.list` host call for one workspace → rows. These are terminal agents, so they carry a
- * terminal id, which `terminal.focus` needs.
+ * `agents.list` host answer for one workspace → the terminal id of the row with this session id, or
+ * null when no row has both. Used only when a worker is clicked.
  */
-export function parseHostAgents(
-  workspaceId: string,
-  result: unknown,
-  botByWorktree: Map<string, string>
-): WorkerRow[] {
+export function terminalForSession(result: unknown, sessionId: string): string | null {
   const list = isObject(result) && Array.isArray(result.agents) ? result.agents : []
-  const rows: WorkerRow[] = []
-  list.forEach((raw, index) => {
-    if (!isObject(raw)) return
-    const terminalId = str(raw.terminalId)
-    const sessionId = str(raw.sessionId)
-    rows.push({
-      key: sessionId ?? terminalId ?? `host:${workspaceId}:${index}`,
-      title: str(raw.title) ?? '（無標題）',
-      state: normalizeState(raw.state),
-      kind: 'terminal',
-      source: 'host',
-      sessionId,
-      terminalId,
-      botName: botByWorktree.get(workspaceId) ?? null,
-      worktreeId: workspaceId,
-      isBotChat: isFolderKey(workspaceId),
-      stateAt: typeof raw.stateStartedAt === 'number' ? raw.stateStartedAt : null
-    })
-  })
-  return rows
-}
-
-/** `workspace.list` (includeStatus) → ids of workspaces that currently show agent work. */
-export function busyWorkspaceIds(result: unknown): string[] {
-  const list = isObject(result) && Array.isArray(result.workspaces) ? result.workspaces : []
-  const ids: string[] = []
   for (const raw of list) {
-    if (!isObject(raw)) continue
-    const id = str(raw.id)
-    const status = isObject(raw.status) ? raw.status : {}
-    if (id && (status.state === 'working' || status.state === 'permission')) ids.push(id)
+    if (!isObject(raw) || str(raw.sessionId) !== sessionId) continue
+    const terminalId = str(raw.terminalId)
+    if (terminalId) return terminalId
   }
-  return ids
+  return null
 }
 
 /** `orca worktree ps --json` → worktreeId → bot name, for worktrees that have a bot. */

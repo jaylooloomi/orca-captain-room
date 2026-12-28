@@ -14,7 +14,7 @@
 |---|---|---|---|
 | 1 | 點 Bot，左邊換成該 Bot 的對話 | **待實測** | 走 `orca bot chats --bot <名稱>` 取得 Home Chat（`home` 為真且未關閉），再執行 `bot chats open <id> --bot <名稱> --focus`。`bot list` 的 `chats.home` 是布林值，不是 id。 |
 | 2 | 點群組，直接停在群組對話 | **待實測**（id 格式已修正） | `workspace.open` 的參數必須是 `folder:<id>`。上游 `plugin-host-workspace-method-bindings.ts` 對 `folder:` 開頭會呼叫 `openFolderWorkspace`；沒有前綴時會走 `worktree.activate`，所以原本的裸 id 一定失敗。現在加上前綴，單元測試已覆蓋。實際是否停在群組對話未測。 |
-| 3 | 點終端機型與對話型 worker | 終端機型：**待實測**；對話型：**已知不符合** | 終端機型：`agents.list`（宿主 API）回傳 `terminalId`，點擊用 `terminal.focus`。對話型（本機 81 個 agent 全是 `kind: chat`，`agent list` 沒有 `terminalId`）：改為 `workspace.open` 打開它的工作區（裸的 worktree id），結果訊息會說明「不是對話」。上游 `pluginWorkspaceSelector` 會把 id 加上 `id:` 前綴，所以 `worktree:` 前綴會被當成錯誤的選擇器，因此不用。對話型的預期是切到該 worker 的對話；目前做不到（上游沒有公開路由由 worker 找對話），只會打開工作區。**已知不符合，不是通過。** |
+| 3 | 點終端機型與對話型 worker | 終端機型：**待實測**；對話型：**已知不符合** | 終端機型：點擊時用 `agents.list({ workspaceId })` 依 session id 找 `terminalId`，找到才 `terminal.focus`；找不到、查詢失敗或 `focused: false` 時打開工作區並說明原因（第七輪）。對話型（本機 81 個 agent 全是 `kind: chat`，`agent list` 沒有 `terminalId`）：改為 `workspace.open` 打開它的工作區（裸的 worktree id），結果訊息會說明「不是對話」。上游 `pluginWorkspaceSelector` 會把 id 加上 `id:` 前綴，所以 `worktree:` 前綴會被當成錯誤的選擇器，因此不用。對話型的預期是切到該 worker 的對話；目前做不到（上游沒有公開路由由 worker 找對話），只會打開工作區。**已知不符合，不是通過。** |
 | 4 | 讀得到群組的現用名稱與成員，改名後也正確 | **待實測** | 唯讀讀取已在本機確認（3 組、成員 5/3/2，名稱取自 `record.name`）。改名後的正確性：有單元測試（新名稱覆蓋上次成功讀到的名稱），但沒有真的改名。 |
 | 5 | 讀不到群組資料時，畫面不壞並有提示 | **待實測**（離線部分通過） | 離線測試通過：讀取失敗時用上次名單並提示；兩者都沒有時顯示空白部門區與提示。真實的資料庫鎖定路徑未測。 |
 | 6 | 「等我回覆」與 Orca「活動 → 需要你」比對 | **待實測** | 項目欄位已對照實機輸出（`uid`、`chat.id`、`status`），解析程式已依此修正（見第四輪表）。本機 13 個 Bot 目前沒有 `needs-you` 項目，無法比對數量。「等我回覆」是否包含 `waiting`：Orca 另列 waiting，目前不計入，待擁有者決定。 |
@@ -176,6 +176,40 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 `merge-agents.test.ts` 對 4×4 狀態、3×3 時間（含缺少與相同）、2×2 讀取序號、過期與否、terminalId 有無、工作區相符與否（2304 組）檢查三個不變條件：採用較新的狀態；較新的狀態是等待或阻塞時一定計入；session 與工作區相符時 terminalId 不遺失。另有 session 不相符時不配對的測試。
 
+## 第七輪審查處理（host 狀態來源已移除）
+
+**設計變更**：agent 狀態只用 `orca agent list`。第四至六輪中所有關於 host 列的修正（hostPass、hostByWorkspace、hostRetryAt 與其閘門、`hostOkAt`、`merge-agents.ts` 逐列合併、`NOTICE_HOST_STALE`、`parseHostAgents` 的狀態用途、`busyWorkspaceIds`）都已隨設計移除，相關測試也已刪除或改寫。下表與上面各輪的 host 條目保留作為歷史紀錄，不再適用。
+
+| 移除的項目 | 原因 |
+|---|---|
+| `src/merge-agents.ts` 與 `merge-agents.test.ts` | 不再有兩個來源要合併 |
+| refresh-backoff：host 失敗、慢的舊 host 請求、事件繞過重試時間、三個逐列合併情境 | 同上 |
+| refresh.test：「failed host pass leaves a notice」 | 同上（過期提示由 agent 清單的提示涵蓋） |
+| logic.test：`parseHostAgents`、`busyWorkspaceIds` 測試 | 同上（改為 `terminalForSession` 測試） |
+| worker.test「focused by terminal id」、worker-review「focused: false」 | 點擊邏輯改為 `worker-click.test.ts`（四種情況加上無對話 id） |
+| `WorkerRow.source`、`WorkerRow.terminalId`、`WorkerRow.stateAt`、`OpenTarget` 的 worker `terminalId` | 列裡不再有終端機；點擊時才查 |
+
+**新的更新規則**：
+- 面板打開：agent list 每 2 分鐘一次。事件（`agent.status.changed`、`workspace.changed`）與打開面板可以提早讀取，但兩次讀取至少相隔 60 秒。事件文件寫明只涵蓋終端機的 agent，對話型不會觸發，因此不能只靠事件。
+- 面板關閉：agent list 每 60 分鐘一次，事件不觸發。
+- 打開面板時，若上次讀取（開始時間）超過 60 秒，立即讀一次。
+- agent list 失敗：5、10、20、30 分鐘退避；定時、事件、打開面板都遵守同一個重試時間。同時只跑一個讀取，重疊的請求最多多排一次，該次不會讀取未到期的項目。
+- 只有內容、等你數字或提示改變時才發布（重畫面板、更新狀態列）；讀取時間不列入比較。
+- 等你數字：只由 items 與 agents 決定，沿用現有規則（`countStatus`）。
+
+**點擊 worker**：有 `worktreeId`（非 `folder:`）時，先用 `agents.list({ workspaceId })` 找 session id 相符且 `terminalId` 不為 null 的列；找到就 `terminal.focus`。找不到、查詢拋錯，或 `focused: false` 時，打開工作區，訊息如實寫明「只打開了工作區（原因），不是這個 worker 的對話」。沒有對話 id 時直接打開工作區。
+
+**頭像提示**：依頭像鍵追蹤（`pictureProblems`）；一張恢復只清掉它自己的提示，另一張仍缺檔時提示保留。
+
+**測試結果**（09122e4 之後的這一輪）：
+- 「等待 → 回覆後完成 → 工作區閒置 → 另一個工作區變忙」序列測試：每一步的等你數字都等於最近一次成功的 agent list 加上 items（不倒退）。
+- agent list 失敗標示舊資料，恢復後清除（`等你 1（資料舊）` → `等你 1`）。
+- 三種情境的每小時程序數：見上方「更新頻率」（59、16、89）。
+- 點擊 worker 的四種情況（找到、找不到、查詢拋錯、`focused: false`）與無對話 id 的情況：`worker-click.test.ts`。
+- 前幾輪的重現案例：仍在測試中通過（見 `orca plugin test` 輸出）。
+
+**未以紅燈先行驗證**：這一輪的設計測試是在實作的同時寫的，沒有像前幾輪那樣先在 1c01d6d 上確認失敗。序列測試與頻率測試在 1c01d6d 上是否失敗，未測。
+
 ## 離線檢查（已完成，最後一次）
 
 | 檢查 | 結果 |
@@ -196,9 +230,11 @@ AFTER_REQUEST scheduled=1 delays=[60000]
 
 | 狀態 | 程序數 / 小時 | 說明 |
 |---|---|---|
-| 面板關閉 | 約 16 | 每 60 分鐘：`bot list`、`agent list`、13 次 `bot item list`，加上 `worktree ps` |
-| 面板打開 | 約 31 | 每 30 分鐘：`agent list`、13 次 `bot item list`；每 60 分鐘另加 `bot list`、`worktree ps` |
-| 面板打開時的 agent 事件 | 0 個程序 | 只有宿主 API（`workspace.list` 與最多 8 次 `agents.list`），事件之間至少間隔 60 秒 |
+| 面板關閉 | 16（實測） | 每 60 分鐘：`bot list`、`agent list`、13 次 `bot item list`，加上 `worktree ps`；事件不觸發讀取 |
+| 面板打開 | 59（實測） | 每 2 分鐘：`agent list`（30 次）；每 30 分鐘：`bot list`、13 次 `bot item list`（共 2 次 `bot list`、26 次 `bot item list`）；每 60 分鐘另加 `worktree ps` |
+| 面板打開，每分鐘都有事件 | 89（實測） | 同上，但 `agent list` 提早到 60 次（事件讓讀取提早，兩次讀取至少相隔 60 秒） |
+
+以上數字來自 `refresh-backoff.test.ts` 的三個情境（模擬一小時，每分鐘一次 tick；數字由測試輸出 `FREQ` 行取得）。
 
 面板打開時每分鐘送一次心跳（只更新「仍開著」的時間，不啟動程序；超過 5 分鐘沒有心跳才視為關閉）。群組名單在面板打開時每分鐘讀一次（程序內讀取，不啟動程序）。面板打開時，工作中 agent 的狀態會因事件即時更新，但對話型 agent 的狀態只在 CLI 讀取時更新（最長 30 分鐘延遲）。
 
@@ -239,6 +275,8 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - Bot 資料夾的 `bot.json`：含 `id`、`name`、`avatar`、`avatarRevision` 等欄位；`upload:` 的圖在同資料夾的 `avatar.png`。
 
 ## 仍未驗證
+- 第七輪：`agents.list({ workspaceId })` 的 `workspaceId` 是否就是 CLI 的 `worktreeId`（我把 CLI 的 `worktreeId` 直接當成 `workspaceId` 傳入）。宿主 API 文件只寫「the one `workspaceId` names（rejected when no workspace has it）」，沒有說明格式；若被拒絕，點擊會退回打開工作區（訊息會寫「查詢終端機失敗」），不會出錯，但終端機切換不會發生。實機未驗證。
+- 第七輪：CLI 的 `updatedAt` 語意已不再需要（狀態只來自 CLI，時間不用於比較）；第六輪的假設 (a) 與 (b) 因 host 來源移除而不再適用。
 
 - 第 8 節全部 7 項。
 - 狀態列按下打開面板（指令路徑與外掛金鑰）。

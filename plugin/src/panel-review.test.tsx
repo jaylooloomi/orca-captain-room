@@ -103,6 +103,26 @@ test('the heartbeat timer sends one heartbeat a minute while mounted, and stops 
   }
 })
 
+test('a picture that comes back clears only its own notice, not another missing picture\'s', async () => {
+  let calls = 0
+  const host = mockHost({
+    requests: {
+      'captain.snapshot': () => withTwoPictures(),
+      'captain.avatar': () => {
+        calls++
+        // Calls 1 and 2 (both pictures) are missing; on the next refresh the first comes back and the second stays missing.
+        if (calls === 3) return { dataUrl: 'data:image/png;base64,AAAA' }
+        return { dataUrl: null, reason: 'missing' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: '頭像檔案找不到，稍後會再試' }), 'the missing notice is shown')
+  await view.post('captain.changed', { waiting: 1 })
+  assert.ok(view.find({ text: '頭像檔案找不到，稍後會再試' }), 'the other picture is still missing, so its notice stays')
+  await view.unmount()
+})
+
 function withTwoPictures(): Snapshot {
   const snap = fixtureSnapshot(1)
   const group = snap.groups[0]

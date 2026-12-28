@@ -1,13 +1,12 @@
 // The refresh logic, with every side effect injected so it can be tested without Orca.
-// The worker wires the real CLI, host API, storage and timers into `createRefresher`.
+// The worker wires the real CLI, storage and timers into `createRefresher`. Agent state comes from
+// `orca agent list` only; the host API is used only when a worker is clicked (see worker.ts).
 import type { BotFolder, FolderScan, GroupRead } from './io'
 import { avatarKeyOf } from './io'
 import {
-  busyWorkspaceIds,
   parseAgents,
   parseBotList,
   parseGroupRows,
-  parseHostAgents,
   parseItems,
   parseWorktreeBots,
   type BotInfo,
@@ -15,13 +14,14 @@ import {
   type GroupRecord
 } from './parse'
 import { buildSnapshot } from './snapshot'
-import { singleFlight } from './single-flight'
-import { mergeAgentRows, type SourcedRow } from './merge-agents'
 import type { MailItem, Snapshot, WorkerRow } from './model'
 
 const MINUTE = 60_000
 /** A panel that has not sent a heartbeat for this long counts as closed. The panel sends one every minute. */
 export const PANEL_IDLE_MS = 5 * MINUTE
+/** Agent list while the panel is open: every 2 minutes. Events and opening the panel can bring a read forward. */
+export const OPEN_AGENTS_MS = 2 * MINUTE
+export const CLOSED_AGENTS_MS = 60 * MINUTE
 export const OPEN_CLI_MS = 30 * MINUTE
 export const CLOSED_CLI_MS = 60 * MINUTE
 export const STRUCTURE_MS = 60 * MINUTE
@@ -29,8 +29,8 @@ export const STRUCTURE_MS = 60 * MINUTE
 export const RETRY_BASE_MS = 5 * MINUTE
 export const RETRY_MAX_MS = 30 * MINUTE
 export const EVENT_DEBOUNCE_MS = 5_000
+/** Two agent-list reads start at least this far apart, whatever brought them forward. */
 export const EVENT_MIN_GAP_MS = 60_000
-export const HOST_MAX_WORKSPACES = 8
 export const GROUP_CACHE_KEY = 'groups.cache'
 
 export const NOTICE_STRUCTURE_STALE = 'Bot 或工作區資料讀取失敗，顯示上次成功的內容'
@@ -38,13 +38,11 @@ export const NOTICE_AGENTS_STALE = 'worker 清單讀取失敗，顯示上次成�
 export const NOTICE_AGENTS_UNKNOWN = 'worker 清單尚未讀到，「等你」數字不是實際值'
 export const NOTICE_ITEMS_STALE = '部分 Bot 的信箱項目讀取失敗，顯示上次成功的內容'
 export const NOTICE_ITEMS_UNKNOWN = '信箱項目尚未讀到，「等你」數字不是實際值'
-export const NOTICE_HOST_STALE = '即時狀態讀取失敗，顯示上次成功的內容'
 
 export interface RefreshDeps {
   cli(args: string[]): Promise<Envelope>
   readGroups(): Promise<GroupRead>
   scanFolders(): FolderScan
-  hostCall(method: string, params: Record<string, unknown>): Promise<unknown>
   storageGet(key: string): Promise<unknown>
   storageSet(key: string, value: string): Promise<void>
   setStatus(text: string, tone: 'accent' | 'neutral'): Promise<void>
@@ -70,15 +68,11 @@ export function retryDelay(failures: number): number {
 
 export function createRefresher(deps: RefreshDeps) {
   let snapshot: Snapshot | null = null
+  let lastSignature = ''
   let bots: BotInfo[] = []
   let botByWorktree = new Map<string, string>()
   let folders: BotFolder[] = []
-  let cliAgents: WorkerRow[] = []
-  /** Host rows per busy workspace, with the read sequence of its last successful read. */
-  const hostByWorkspace = new Map<string, { rows: WorkerRow[]; readSeq: number; stale: boolean }>()
-  /** Read-start sequence numbers: a read that started later has the larger number. */
-  let readSeq = 0
-  let cliSeq = 0
+  let agents: WorkerRow[] = []
   /** Items per bot name. A bot whose read failed keeps its previous items. */
   let itemsByBot = new Map<string, MailItem[]>()
   let groupsRead: GroupRecord[] | null = null
@@ -89,9 +83,6 @@ export function createRefresher(deps: RefreshDeps) {
   let storedKey: string | null = null
   let groupsFails = 0
   let groupsRetryAt = NEVER
-  let hostFails = 0
-  let hostRetryAt = NEVER
-  let hostStale = false
   /** Group cache write failures: the retry time for the write, with backoff. */
   let storageFails = 0
   let storageRetryAt = NEVER
@@ -102,8 +93,11 @@ export function createRefresher(deps: RefreshDeps) {
   const retryAt: Record<PassKey, number> = { structure: NEVER, agents: NEVER, items: NEVER }
   const fails: Record<PassKey, number> = { structure: 0, agents: 0, items: 0 }
   const stale: Record<PassKey, boolean> = { structure: false, agents: false, items: false }
+  /** When the last agent-list read started; two reads start at least EVENT_MIN_GAP_MS apart. */
+  let agentStartedAt = NEVER
+  let agentEventPending = false
+  let openRequested = false
   let lastPanelSeen = 0
-  let lastHostAt = 0
   let eventTimer: unknown = null
   let busy: Promise<void> | null = null
   let queued = false
@@ -128,6 +122,17 @@ export function createRefresher(deps: RefreshDeps) {
     fails[key] = Math.min(fails[key] + 1, 10)
     retryAt[key] = now + retryDelay(fails[key])
     stale[key] = true
+  }
+
+  /**
+   * The agent list is due at its retry time when a read failed (every entry waits for it). Otherwise it is
+   * due one cadence after the last success, or early: when the panel was just opened or an event came, and
+   * the previous read started at least EVENT_MIN_GAP_MS ago.
+   */
+  function agentListDue(now: number, open: boolean): boolean {
+    if (retryAt.agents !== NEVER) return now >= retryAt.agents
+    if (now >= lastOk.agents + (open ? OPEN_AGENTS_MS : CLOSED_AGENTS_MS)) return true
+    return open && (agentEventPending || openRequested) && now - agentStartedAt >= EVENT_MIN_GAP_MS
   }
 
   async function loadCachedGroups(): Promise<void> {
@@ -187,16 +192,15 @@ export function createRefresher(deps: RefreshDeps) {
 
   /**
    * One pass over whatever is due. The group database is read in-process (no `orca` process), so an
-   * open panel re-reads it on every tick and publishes only when it changed; a closed panel reads it
-   * only when a CLI pass is due.
+   * open panel re-reads it on every tick; a closed panel reads it only when a CLI pass is due.
    */
   async function cliPass(): Promise<boolean> {
     const now = deps.now()
     const open = isOpen(now)
-    const cadence = open ? OPEN_CLI_MS : CLOSED_CLI_MS
     const structureDue = now >= dueAt('structure', STRUCTURE_MS)
-    const agentsDue = now >= dueAt('agents', cadence)
-    const itemsDue = now >= dueAt('items', cadence)
+    const itemsDue = now >= dueAt('items', open ? OPEN_CLI_MS : CLOSED_CLI_MS)
+    const agentsDue = agentListDue(now, open)
+    openRequested = false
     const anyDue = structureDue || agentsDue || itemsDue
     if (!anyDue && !open) return false
 
@@ -221,11 +225,11 @@ export function createRefresher(deps: RefreshDeps) {
       else markFailed('structure', deps.now())
     }
     if (agentsDue) {
-      const seq = ++readSeq
+      agentStartedAt = now
+      agentEventPending = false
       const res = await deps.cli(['agent', 'list'])
       if (res.ok) {
-        cliAgents = parseAgents(res.result, botByWorktree)
-        cliSeq = seq
+        agents = parseAgents(res.result, botByWorktree)
         agentsAt = deps.now()
         markOk('agents', agentsAt)
       } else {
@@ -252,69 +256,11 @@ export function createRefresher(deps: RefreshDeps) {
     return anyDue || groupsChanged
   }
 
-  /** One host pass: the workspace list, then each busy workspace's agents. A failed read only ages its own rows. */
-  async function hostPassOnce(): Promise<void> {
-    lastHostAt = deps.now()
-    let failed = false
-    try {
-      const list = await deps.hostCall('workspace.list', { includeStatus: true })
-      const busy = busyWorkspaceIds(list).slice(0, HOST_MAX_WORKSPACES)
-      for (const id of [...hostByWorkspace.keys()]) if (!busy.includes(id)) hostByWorkspace.delete(id)
-      for (const id of busy) {
-        const seq = ++readSeq
-        try {
-          const res = await deps.hostCall('agents.list', { workspaceId: id })
-          hostByWorkspace.set(id, { rows: parseHostAgents(id, res, botByWorktree), readSeq: seq, stale: false })
-        } catch (error) {
-          failed = true
-          // This workspace keeps its last good rows, marked old; the other workspaces are not affected.
-          const prev = hostByWorkspace.get(id)
-          hostByWorkspace.set(id, { rows: prev?.rows ?? [], readSeq: prev?.readSeq ?? seq, stale: true })
-          deps.log(`host agents failed: ${errorText(error)}`)
-        }
-      }
-    } catch (error) {
-      failed = true
-      for (const [id, v] of hostByWorkspace) hostByWorkspace.set(id, { ...v, stale: true })
-      deps.log(`host pass failed: ${errorText(error)}`)
-    }
-    if (failed) {
-      hostStale = true
-      hostFails = Math.min(hostFails + 1, 10)
-      hostRetryAt = deps.now() + retryDelay(hostFails)
-    } else {
-      hostStale = false
-      hostFails = 0
-      hostRetryAt = NEVER
-    }
-    await publish()
-  }
-
-  // Every entry (event, queued run, panel request, tick) goes through this gate, so one retry time governs them all.
-  const hostPass: () => Promise<void> = singleFlight(async () => {
-    if (hostRetryAt !== NEVER && deps.now() < hostRetryAt) return
-    await hostPassOnce()
-  })
-
-  /**
-   * Host rows and CLI rows merged one agent at a time (see `merge-agents.ts`). Host rows are used only
-   * while the panel is open. `hostShownStale` says a shown host row comes from a read that has since failed.
-   */
-  function mergeAgents(now: number): { agents: WorkerRow[]; hostShownStale: boolean } {
-    if (!isOpen(now)) return { agents: cliAgents, hostShownStale: false }
-    const hostRows: SourcedRow[] = []
-    for (const v of hostByWorkspace.values()) for (const row of v.rows) hostRows.push({ row, readSeq: v.readSeq, stale: v.stale })
-    const cliRows: SourcedRow[] = cliAgents.map((row) => ({ row, readSeq: cliSeq, stale: stale.agents }))
-    const merged = mergeAgentRows(hostRows, cliRows)
-    return { agents: merged.map((m) => m.row), hostShownStale: merged.some((m) => m.source === 'host' && m.stale) }
-  }
-
   function notices(): string[] {
     const out: string[] = []
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
     if (stale.items) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
-    if (hostStale) out.push(NOTICE_HOST_STALE)
     if (groupFailure) out.push(groupFailure)
     return out
   }
@@ -326,15 +272,19 @@ export function createRefresher(deps: RefreshDeps) {
     return `等你 ${snap.waiting}`
   }
 
+  /**
+   * Builds the snapshot and publishes it only when something visible changed (content, count status or
+   * notices). The times are left out of the comparison, so a read that changed nothing does not repaint
+   * the panel or touch the status bar.
+   */
   async function publish(): Promise<void> {
-    const now = deps.now()
-    const { agents, hostShownStale } = mergeAgents(now)
     const avatarKeys = new Map<string, string>()
     for (const folder of folders) {
       const key = avatarKeyOf(folder)
       if (key) avatarKeys.set(folder.id, key)
     }
-    snapshot = buildSnapshot({
+    const now = deps.now()
+    const next = buildSnapshot({
       bots,
       avatarKeys,
       groups: groupsRead,
@@ -345,12 +295,18 @@ export function createRefresher(deps: RefreshDeps) {
       itemsAt,
       agentsAt,
       itemsStale: stale.items,
-      agentsStale: stale.agents || hostShownStale,
+      agentsStale: stale.agents,
       now
     })
-    const waiting = snapshot.waiting
+    snapshot = next
+    // The read times change on every read, so they are left out: only what the panel shows is compared.
+    const { generatedAt: _generated, itemsAt: _items, agentsAt: _agents, ...content } = next
+    const signature = JSON.stringify(content)
+    if (signature === lastSignature) return
+    lastSignature = signature
+    const waiting = next.waiting
     try {
-      await deps.setStatus(statusText(snapshot), snapshot.countStatus === 'live' && waiting > 0 ? 'accent' : 'neutral')
+      await deps.setStatus(statusText(next), next.countStatus === 'live' && waiting > 0 ? 'accent' : 'neutral')
     } catch (error) {
       // Desktop only; the panel still shows the count. Logged, not silent.
       deps.log(`status bar update failed: ${errorText(error)}`)
@@ -358,6 +314,7 @@ export function createRefresher(deps: RefreshDeps) {
     deps.post(waiting)
   }
 
+  /** Runs one pass at a time. A request that arrives meanwhile causes at most one more pass, and that pass reads nothing that is not due. */
   function runCli(): Promise<void> {
     if (busy) {
       queued = true
@@ -380,18 +337,16 @@ export function createRefresher(deps: RefreshDeps) {
     return busy
   }
 
-  /** An open panel retries a failed host pass when its backoff has run out; a closed panel waits. */
-  function maybeHostRetry(now: number): void {
-    if (hostRetryAt !== NEVER && now >= hostRetryAt && isOpen(now)) void hostPass()
-  }
-
+  /** An agent event brings the agent list forward while the panel is open; it never starts a read sooner than the minimum gap. */
   function onAgentEvent(): void {
     const now = deps.now()
-    if (!isOpen(now) || eventTimer !== null) return
-    const wait = Math.max(EVENT_DEBOUNCE_MS, EVENT_MIN_GAP_MS - (now - lastHostAt))
+    if (!isOpen(now)) return
+    agentEventPending = true
+    if (eventTimer !== null) return
+    const wait = Math.max(EVENT_DEBOUNCE_MS, EVENT_MIN_GAP_MS - (now - agentStartedAt))
     eventTimer = deps.setTimeout(() => {
       eventTimer = null
-      void hostPass()
+      void runCli()
     }, wait)
   }
 
@@ -400,25 +355,22 @@ export function createRefresher(deps: RefreshDeps) {
     lastPanelSeen = deps.now()
   }
 
-  /** A panel request: marks the panel open. Returns whether it was open before this call. */
+  /** A panel request: marks the panel open. Opening it asks for an agent read if the last one is old enough. */
   function touchPanel(): boolean {
     const wasOpen = isOpen(deps.now())
     heartbeat()
+    if (!wasOpen) openRequested = true
     return wasOpen
   }
 
   return {
     runCli,
-    hostPass,
     onAgentEvent,
     heartbeat,
     touchPanel,
     isOpen: () => isOpen(deps.now()),
     snapshot: () => snapshot,
     /** Refreshes what is due and retries what failed; starts a process only for due passes. */
-    tick: () => {
-      maybeHostRetry(deps.now())
-      return runCli()
-    }
+    tick: () => runCli()
   }
 }

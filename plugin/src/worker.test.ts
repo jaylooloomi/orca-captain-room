@@ -104,23 +104,6 @@ test('a mail row with no bot name is refused and starts no bot lookup', async ()
   dispose()
 })
 
-test('a worker with a terminal is focused by terminal id, not by a bot name', async () => {
-  const f = fakeOrca()
-  const { io } = fakeIo()
-  const dispose = activate(f.orca, io, 0)
-  const res = (await f.call('captain.open', {
-    kind: 'worker',
-    sessionId: 's1',
-    terminalId: 't-9',
-    worktreeId: 'wt-1',
-    botName: null
-  })) as { ok: boolean }
-  assert.equal(res.ok, true)
-  const focus = f.hostCalls.find((c) => c.method === 'terminal.focus')
-  assert.deepEqual(focus?.params, { terminalId: 't-9' })
-  dispose()
-})
-
 test('a bot click opens its Home Chat through bot chats open with --focus', async () => {
   const f = fakeOrca()
   const { io, cliCalls } = fakeIo({

@@ -10,7 +10,7 @@ export interface SnapshotInput {
   groups: GroupRecord[] | null
   /** The last group list that read successfully, kept by the worker in storage. */
   cachedGroups: GroupRecord[] | null
-  /** Every agent row: workers, bot-chat rows, host and CLI rows merged. */
+  /** Every agent row from `orca agent list`: workers and bot-chat rows. */
   agents: WorkerRow[]
   /** Bot items from `bot item list` (open items only). */
   items: MailItem[]
@@ -34,7 +34,7 @@ export const UNASSIGNED_LABEL = '未標示 Bot'
  */
 export function openOfAgent(row: WorkerRow): OpenTarget {
   if (row.isBotChat && row.botName && row.sessionId) return { kind: 'bot', botName: row.botName, chatId: row.sessionId }
-  return { kind: 'worker', sessionId: row.sessionId, terminalId: row.terminalId, worktreeId: row.worktreeId, botName: row.botName }
+  return { kind: 'worker', sessionId: row.sessionId, worktreeId: row.worktreeId, botName: row.botName }
 }
 
 /** An agent that is blocked or waiting needs a reply; one that is working is in progress. */

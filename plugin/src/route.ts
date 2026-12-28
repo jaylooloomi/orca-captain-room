@@ -12,7 +12,8 @@ export type Plan =
   | { type: 'cli'; args: string[]; note: string }
   /** Show a workspace in Orca: `workspace.open`. `workspaceId` is the key it expects. */
   | { type: 'workspace'; workspaceId: string; note: string }
-  | { type: 'terminal'; terminalId: string; note: string }
+  /** A worker: its terminal is looked up by session id when it is clicked; the workspace is the fallback. */
+  | { type: 'worker'; sessionId: string | null; workspaceId: string; note: string }
   | { type: 'none'; reason: string }
 
 /**
@@ -43,19 +44,14 @@ export function planGroup(target: Extract<OpenTarget, { kind: 'group' }>): Plan 
 }
 
 /**
- * Worker → its terminal when the row has one (`terminal.focus`). Otherwise the worktree is shown
- * (`workspace.open` with the bare worktree id; a `worktree:` prefix would be read as a selector
- * and break). That lands on the workspace, not on the conversation, and the message says so.
+ * Worker → its workspace. The terminal is found when the worker is clicked (see the worker). A folder
+ * workspace key already carries its `folder:` prefix and is opened as it is.
  */
 export function planWorker(target: Extract<OpenTarget, { kind: 'worker' }>): Plan {
-  if (target.terminalId) return { type: 'terminal', terminalId: target.terminalId, note: '終端機' }
-  // A folder workspace key already carries its `folder:` prefix; it is passed through unchanged.
   if (target.worktreeId?.startsWith('folder:')) {
     return { type: 'workspace', workspaceId: target.worktreeId, note: '資料夾工作區（打開的是工作區，不是對話）' }
   }
-  if (target.worktreeId) {
-    return { type: 'workspace', workspaceId: target.worktreeId, note: '工作區（這個 worker 沒有終端機 id，無法直接切到對話）' }
-  }
+  if (target.worktreeId) return { type: 'worker', sessionId: target.sessionId, workspaceId: target.worktreeId, note: '這個 worker' }
   return { type: 'none', reason: '這個 worker 查不到工作區，無法打開' }
 }
 

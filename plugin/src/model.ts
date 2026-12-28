@@ -10,16 +10,11 @@ export interface WorkerRow {
   title: string
   state: AgentState
   kind: 'chat' | 'terminal' | 'other'
-  /** `cli` rows come from `orca agent list`; `host` rows come from the `agents.list` host call. */
-  source: 'cli' | 'host'
   sessionId: string | null
-  terminalId: string | null
   /** Name of the bot the worktree sits under, or null when Orca does not say. */
   botName: string | null
   worktreeId: string | null
   isBotChat: boolean
-  /** When Orca last changed this row's state, in ms: CLI `updatedAt`, host `stateStartedAt`. Null when absent. */
-  stateAt?: number | null
 }
 
 export interface BotCard {
@@ -90,7 +85,6 @@ export type OpenTarget =
   | {
       kind: 'worker'
       sessionId: string | null
-      terminalId: string | null
       worktreeId: string | null
       botName: string | null
     }

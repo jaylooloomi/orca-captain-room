@@ -45,25 +45,6 @@ function fakeIo(readAvatar: () => AvatarRead, clock: { t: number }): WorkerIo & 
   }
 }
 
-// ---- focus that did not switch -------------------------------------------------------------------
-test('terminal.focus that reports focused: false is not reported as opened', async () => {
-  const f = fakeOrca({ focused: false })
-  const dispose = activate(
-    f.orca,
-    fakeIo(() => ({ ok: false, reason: 'missing' }), { t: 0 }),
-    0
-  )
-  const res = (await f.call('captain.open', {
-    kind: 'worker',
-    sessionId: 's1',
-    terminalId: 't-9',
-    worktreeId: 'wt-1',
-    botName: null
-  })) as { ok: boolean; message: string }
-  assert.equal(res.ok, false, `reported "${res.message}" although the host said focused: false`)
-  dispose()
-})
-
 // ---- a missing picture is retried after a backoff ----------------------------------------------
 test('a picture that is missing is read again after a backoff, not cached for good', async () => {
   const f = fakeOrca()
