@@ -140,7 +140,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     'non_json',
     'recovered'
   ])
-  orca.panels.handle('captain.fault', (input) => {
+  orca.panels.handle('captain.fault', (input: { source: string; code: string }) => {
     if (
       !input ||
       !['refresh', 'captain.avatar', 'captain.heartbeat'].includes(input.source) ||
@@ -197,21 +197,27 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   })
 
   let latest = 0
+  // A successful switch leaves one pending reveal until plugin open is actually issued.
+  let revealPending = false
   let navigation = Promise.resolve()
-  orca.panels.handle('captain.open', (target) => {
+  orca.panels.handle('captain.open', (target: OpenTarget & { view?: PanelView }) => {
     const token = ++latest
     const task = navigation.then(async (): Promise<OpenResult> => {
       if (token !== latest) return { ok: false, message: '已改選其他目標' }
       const prior = view
       if (target.view) view = target.view
-      const result = await switchTarget(target)
-      if (!result.ok) view = prior
-      if (result.ok && token === latest) {
+      const result = await switchTarget(target).catch((error) => ({ ok: false, message: errorText(error, '打開失敗') }))
+      if (result.ok) revealPending = true
+      else view = prior
+      if (revealPending && token === latest) {
         try {
           const shown = await showPanel(token)
           if (token === latest) fault('panel.open', shown.ok ? 'recovered' : 'request_failed')
         } catch {
           fault('panel.open', 'request_failed')
+        } finally {
+          // A failed key lookup ends this burst unless another click arrived during lookup.
+          if (token === latest) revealPending = false
         }
       }
       return result
@@ -291,6 +297,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       if (!pluginKey) return { ok: false, message: '查不到船長室外掛，請確認外掛已安裝並啟用' }
     }
     if (token !== undefined && token !== latest) return { ok: false, message: '已改選其他目標' }
+    if (token !== undefined) revealPending = false
     const res = await io.cli(['plugin', 'open', pluginKey, '--panel', PANEL_ID])
     return res.ok ? { ok: true, message: '已打開船長室' } : { ok: false, message: res.message }
   }

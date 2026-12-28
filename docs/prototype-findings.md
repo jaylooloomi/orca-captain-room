@@ -351,6 +351,6 @@ Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一�
 
 ### 0.3.1 更新與切換
 
-- 唯讀查到 30 個 bot.json，bot list 回傳的 13 個 Bot 都能依 id 與 name 對到。比較前後兩次資料夾名單可避免封存資料夾與 CLI 結果不同而反覆重查。讀不到單一檔案時沿用該目錄前值，實際可用名單仍以 bot list 為準。信件快取依 id 保存，改名時同步改寫開啟目標。無 Bot 的列使用空名稱，顯示文字不參與路由。
-- 依 Orca 外掛作者文件 references/manifest.md 的 whenHidden，HTML 面板預設 close，隱藏時頁面關閉，重新顯示時重新載入。未查到工作區切換必然保留頁面的保證，故點擊時先在 worker 暫存檢視狀態，再切換目標，成功後以快取金鑰執行一次 plugin open。worker 重啟會遺失這份暫存。尚未在實機切換驗證。
+- 唯讀查到 30 個可讀的 bot.json（另有 3 個不可讀目錄），bot list 回傳的 13 個 Bot 都能依 id 與 name 對到。比較前後兩次資料夾名單可避免封存資料夾與 CLI 結果不同而反覆重查。讀不到單一檔案時沿用該目錄前值，實際可用名單仍以 bot list 為準。若 bot list 連續失敗兩次，會先等 5 分鐘再等 10 分鐘，約 15 分鐘後才會再次查詢。信件快取依 id 保存，改名時同步改寫開啟目標。無 Bot 的列使用空名稱，顯示文字不參與路由。
+- 依 `orca skills get orca-plugin-authoring --reference references/manifest.md` 的 whenHidden 說明，HTML 面板預設 close，隱藏時頁面關閉，重新顯示時重新載入。Orca 1.4.291 起可選 keep，但不保證頁面常駐。未查到工作區切換必然保留頁面的保證，故點擊時先在 worker 暫存檢視狀態，再切換目標，成功後以快取金鑰執行一次 plugin open。worker 重啟會遺失這份暫存。尚未在實機切換驗證。
 - 面板 console.error 不會出現在 plugin logs。改用 captain.fault 傳白名單來源與代碼，由 worker 呼叫 orca.log。兩端各自去重，成功後才重設，worker 每分鐘最多 12 行，診斷傳送失敗不重試。

@@ -366,3 +366,76 @@ for (const cold of [true, false]) {
     }
   })
 }
+
+// Block the first operation explicitly so the next click really arrives during the first.
+for (const [scenario, pauseAt, outcomes, expected, restored] of [
+  ['成功後失敗', 'A', [true, false], ['A', 'B', 'panel'], 'A'],
+  ['失敗後成功', 'A', [false, true], ['A', 'B', 'panel'], 'B'],
+  ['兩次成功', 'A', [true, true], ['A', 'B', 'panel'], 'B'],
+  ['兩次失敗', 'A', [false, false], ['A', 'B'], null],
+  ['三連點略過中間目標', 'A', [true, null, true], ['A', 'C', 'panel'], 'C'],
+  ['查詢金鑰途中再點失敗', 'lookup', [true, false], ['A', 'B', 'panel'], 'A'],
+  ['重新顯示途中再點成功', 'panel', [true, true], ['A', 'panel', 'B', 'panel'], 'B'],
+  ['重新顯示途中再點失敗', 'panel', [true, false], ['A', 'panel', 'B'], 'A']
+] as const) {
+  test('連點：' + scenario, async () => {
+    const f = fakeOrca()
+    const trace: string[] = []
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let paused = false
+    let lookups = 0
+    const ids = ['A', 'B', 'C']
+    const { io } = fakeIo({
+      cli: async (args) => {
+        const op =
+          args[0] === 'plugin' ? (args[1] === 'list' ? 'lookup' : 'panel') : args[2] === 'open' ? args[3] : null
+        if (!op) return ok({})
+        if (op === 'lookup') lookups++
+        else trace.push(op)
+        if (op === pauseAt) {
+          paused = true
+          await gate
+        }
+        if (op === 'lookup') return ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: COMMAND_OPEN }] }] })
+        if (op === 'panel' || outcomes[ids.indexOf(op)]) return ok({})
+        return { ok: false, code: 'action_failed', message: 'failed ' + op }
+      }
+    })
+    const dispose = activate(f.orca, io, 0)
+    const viewFor = (activeId: string) => ({
+      activeId,
+      mode: 1,
+      filter: 'all',
+      header: 0,
+      list: ids.indexOf(activeId),
+      tree: 3
+    })
+    const click = (chatId: string) =>
+      f.call('captain.open', { kind: 'bot', botName: 'Demo', chatId, view: viewFor(chatId) })
+    try {
+      const first = click('A')
+      await settle()
+      assert.equal(paused, true)
+      const rest = ids.slice(1, outcomes.length).map(click)
+      release()
+      const replies = await Promise.all([first, ...rest])
+      assert.deepEqual(
+        replies,
+        outcomes.map((success, i) => ({
+          ok: success === true,
+          message: success === null ? '已改選其他目標' : success ? '已打開這個對話' : 'failed ' + ids[i]
+        }))
+      )
+      assert.deepEqual(trace, expected)
+      assert.equal(lookups, restored ? 1 : 0)
+      const snap = (await f.call('captain.snapshot')) as { view?: unknown }
+      assert.deepEqual(snap.view, restored ? viewFor(restored) : undefined)
+    } finally {
+      release()
+      dispose()
+    }
+  })
+}
