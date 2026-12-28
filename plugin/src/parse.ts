@@ -56,7 +56,8 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
       terminalId: null,
       botName: worktreeId ? (botByWorktree.get(worktreeId) ?? null) : null,
       worktreeId,
-      isBotChat: isFolderKey(worktreeId)
+      isBotChat: isFolderKey(worktreeId),
+      stateAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : null
     })
   })
   return rows
@@ -87,7 +88,8 @@ export function parseHostAgents(
       terminalId,
       botName: botByWorktree.get(workspaceId) ?? null,
       worktreeId: workspaceId,
-      isBotChat: isFolderKey(workspaceId)
+      isBotChat: isFolderKey(workspaceId),
+      stateAt: typeof raw.stateStartedAt === 'number' ? raw.stateStartedAt : null
     })
   })
   return rows

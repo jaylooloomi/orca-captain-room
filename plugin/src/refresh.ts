@@ -16,6 +16,7 @@ import {
 } from './parse'
 import { buildSnapshot } from './snapshot'
 import { singleFlight } from './single-flight'
+import { mergeAgentRows, type SourcedRow } from './merge-agents'
 import type { MailItem, Snapshot, WorkerRow } from './model'
 
 const MINUTE = 60_000
@@ -73,7 +74,11 @@ export function createRefresher(deps: RefreshDeps) {
   let botByWorktree = new Map<string, string>()
   let folders: BotFolder[] = []
   let cliAgents: WorkerRow[] = []
-  let hostAgents: WorkerRow[] = []
+  /** Host rows per busy workspace, with the read sequence of its last successful read. */
+  const hostByWorkspace = new Map<string, { rows: WorkerRow[]; readSeq: number; stale: boolean }>()
+  /** Read-start sequence numbers: a read that started later has the larger number. */
+  let readSeq = 0
+  let cliSeq = 0
   /** Items per bot name. A bot whose read failed keeps its previous items. */
   let itemsByBot = new Map<string, MailItem[]>()
   let groupsRead: GroupRecord[] | null = null
@@ -87,8 +92,6 @@ export function createRefresher(deps: RefreshDeps) {
   let hostFails = 0
   let hostRetryAt = NEVER
   let hostStale = false
-  /** When the host rows were last read successfully; compared with `agentsAt` to pick the newer row. */
-  let hostOkAt = NEVER
   /** Group cache write failures: the retry time for the write, with backoff. */
   let storageFails = 0
   let storageRetryAt = NEVER
@@ -218,9 +221,11 @@ export function createRefresher(deps: RefreshDeps) {
       else markFailed('structure', deps.now())
     }
     if (agentsDue) {
+      const seq = ++readSeq
       const res = await deps.cli(['agent', 'list'])
       if (res.ok) {
         cliAgents = parseAgents(res.result, botByWorktree)
+        cliSeq = seq
         agentsAt = deps.now()
         markOk('agents', agentsAt)
       } else {
@@ -247,32 +252,44 @@ export function createRefresher(deps: RefreshDeps) {
     return anyDue || groupsChanged
   }
 
-  /** One host pass: workspace list, then the agents of each busy workspace. Runs one at a time (see `hostPass`). */
+  /** One host pass: the workspace list, then each busy workspace's agents. A failed read only ages its own rows. */
   async function hostPassOnce(): Promise<void> {
     lastHostAt = deps.now()
+    let failed = false
     try {
       const list = await deps.hostCall('workspace.list', { includeStatus: true })
-      const rows: WorkerRow[] = []
-      for (const id of busyWorkspaceIds(list).slice(0, HOST_MAX_WORKSPACES)) {
-        const res = await deps.hostCall('agents.list', { workspaceId: id })
-        rows.push(...parseHostAgents(id, res, botByWorktree))
+      const busy = busyWorkspaceIds(list).slice(0, HOST_MAX_WORKSPACES)
+      for (const id of [...hostByWorkspace.keys()]) if (!busy.includes(id)) hostByWorkspace.delete(id)
+      for (const id of busy) {
+        const seq = ++readSeq
+        try {
+          const res = await deps.hostCall('agents.list', { workspaceId: id })
+          hostByWorkspace.set(id, { rows: parseHostAgents(id, res, botByWorktree), readSeq: seq, stale: false })
+        } catch (error) {
+          failed = true
+          // This workspace keeps its last good rows, marked old; the other workspaces are not affected.
+          const prev = hostByWorkspace.get(id)
+          hostByWorkspace.set(id, { rows: prev?.rows ?? [], readSeq: prev?.readSeq ?? seq, stale: true })
+          deps.log(`host agents failed: ${errorText(error)}`)
+        }
       }
-      hostAgents = rows
-      hostStale = false
-      hostFails = 0
-      hostRetryAt = NEVER
-      hostOkAt = deps.now()
     } catch (error) {
-      // The last good host rows stay; the panel says they are old and the pass is retried with backoff.
+      failed = true
+      for (const [id, v] of hostByWorkspace) hostByWorkspace.set(id, { ...v, stale: true })
+      deps.log(`host pass failed: ${errorText(error)}`)
+    }
+    if (failed) {
       hostStale = true
       hostFails = Math.min(hostFails + 1, 10)
       hostRetryAt = deps.now() + retryDelay(hostFails)
-      deps.log(`host pass failed: ${errorText(error)}`)
+    } else {
+      hostStale = false
+      hostFails = 0
+      hostRetryAt = NEVER
     }
     await publish()
   }
 
-  /** Host passes never overlap: a request made while one runs waits for it, so an old result cannot overwrite a newer one. */
   // Every entry (event, queued run, panel request, tick) goes through this gate, so one retry time governs them all.
   const hostPass: () => Promise<void> = singleFlight(async () => {
     if (hostRetryAt !== NEVER && deps.now() < hostRetryAt) return
@@ -280,28 +297,16 @@ export function createRefresher(deps: RefreshDeps) {
   })
 
   /**
-   * Host rows and CLI rows describe the same agents. For a session in both, the row read more recently
-   * wins: an old host row cannot hide a newer CLI row, and a newer host row is not replaced by an older
-   * CLI row. Host rows are shown only while the panel is open. `hostShownStale` says a shown host row
-   * comes from a pass that has since failed.
+   * Host rows and CLI rows merged one agent at a time (see `merge-agents.ts`). Host rows are used only
+   * while the panel is open. `hostShownStale` says a shown host row comes from a read that has since failed.
    */
   function mergeAgents(now: number): { agents: WorkerRow[]; hostShownStale: boolean } {
     if (!isOpen(now)) return { agents: cliAgents, hostShownStale: false }
-    const hostIsNewer = hostOkAt >= (agentsAt ?? NEVER)
-    const cliSessions = new Set(cliAgents.map((c) => c.sessionId).filter((s): s is string => s !== null))
-    const hostSessions = new Set(hostAgents.map((h) => h.sessionId).filter((s): s is string => s !== null))
-    const agents: WorkerRow[] = []
-    let hostShownStale = false
-    for (const h of hostAgents) {
-      if (h.sessionId && cliSessions.has(h.sessionId) && !hostIsNewer) continue
-      agents.push(h)
-      if (hostStale) hostShownStale = true
-    }
-    for (const c of cliAgents) {
-      if (c.sessionId && hostSessions.has(c.sessionId) && hostIsNewer) continue
-      agents.push(c)
-    }
-    return { agents, hostShownStale }
+    const hostRows: SourcedRow[] = []
+    for (const v of hostByWorkspace.values()) for (const row of v.rows) hostRows.push({ row, readSeq: v.readSeq, stale: v.stale })
+    const cliRows: SourcedRow[] = cliAgents.map((row) => ({ row, readSeq: cliSeq, stale: stale.agents }))
+    const merged = mergeAgentRows(hostRows, cliRows)
+    return { agents: merged.map((m) => m.row), hostShownStale: merged.some((m) => m.source === 'host' && m.stale) }
   }
 
   function notices(): string[] {

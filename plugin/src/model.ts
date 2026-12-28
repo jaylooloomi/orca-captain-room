@@ -18,6 +18,8 @@ export interface WorkerRow {
   botName: string | null
   worktreeId: string | null
   isBotChat: boolean
+  /** When Orca last changed this row's state, in ms: CLI `updatedAt`, host `stateStartedAt`. Null when absent. */
+  stateAt?: number | null
 }
 
 export interface BotCard {

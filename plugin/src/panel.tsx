@@ -79,6 +79,8 @@ async function loadAvatars(data: Snapshot): Promise<void> {
       }
       update(avatars, (m) => ({ ...m, [key]: res.dataUrl }))
       if (res.reason === 'too-large') set(feedback, AVATAR_TOO_LARGE_NOTICE)
+      // A picture that is back clears only the earlier missing or unavailable notice, never another message.
+      else if (res.dataUrl !== null && (read(feedback) === AVATAR_MISSING_NOTICE || read(feedback) === AVATAR_UNAVAILABLE_NOTICE)) set(feedback, null)
     } catch (error) {
       requestedAvatars.delete(key)
       set(feedback, error instanceof Error ? `頭像讀取失敗：${error.message}` : '頭像讀取失敗')

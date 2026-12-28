@@ -95,7 +95,8 @@ test('CLI agent rows get their bot from the worktree; folder chats are marked as
     terminalId: null,
     botName: 'bot-alpha',
     worktreeId: 'wt-1',
-    isBotChat: false
+    isBotChat: false,
+    stateAt: null
   })
   assert.equal(rows[1].botName, null)
   assert.equal(rows[1].title, '（無標題）')
