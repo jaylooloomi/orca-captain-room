@@ -116,6 +116,7 @@ async function openTarget(target, m) {
   try {
     const r = await orca.plugin.request('captain.open', { ...target, view })
     if (token !== clickNumber) return
+    if (r.ok === null) return warn(t(r.message, 'Switching is taking longer and may still be in progress.'))
     if (!r.ok) return warn(t(r.message, 'Could not open conversation'))
     active = target.kind === 'bot' ? target.botName : ''
     if (m?.status === 'done') {

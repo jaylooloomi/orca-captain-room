@@ -105,7 +105,8 @@ export type OpenTarget =
     }
 
 export interface OpenResult {
-  ok: boolean
+  /** null means switching may still be in progress. */
+  ok: boolean | null
   message: string
 }
 

@@ -196,6 +196,31 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return read.ok ? { dataUrl: read.dataUrl } : { dataUrl: null, reason: read.reason }
   })
 
+  // Bound the navigation queue, not the lifetime of the underlying host or CLI call.
+  const timeout = new Error('navigation timeout')
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>()
+  let stopped = false
+  async function bounded<T>(start: (active: () => boolean) => Promise<T>): Promise<T> {
+    if (stopped) throw timeout
+    let active = true
+    let handle!: ReturnType<typeof setTimeout>
+    const limit = new Promise<never>((_, reject) => {
+      handle = setTimeout(() => {
+        active = false
+        reject(timeout)
+      }, 5000)
+      pendingTimers.add(handle)
+    })
+    try {
+      return await Promise.race([start(() => active && !stopped), limit])
+    } finally {
+      active = false
+      clearTimeout(handle)
+      pendingTimers.delete(handle)
+    }
+  }
+
+  const delayed: OpenResult = { ok: null, message: '切換較久，可能仍在進行' }
   let latest = 0
   // A successful switch leaves one pending reveal until plugin open is actually issued.
   let revealPending = false
@@ -206,15 +231,18 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       if (token !== latest) return { ok: false, message: '已改選其他目標' }
       const prior = view
       if (target.view) view = target.view
-      const result = await switchTarget(target).catch((error) => ({ ok: false, message: errorText(error, '打開失敗') }))
+      const result = await bounded(active => switchTarget(target, active)).catch(error =>
+        error === timeout ? delayed : { ok: false, message: errorText(error, '打開失敗') }
+      )
+      if (stopped) return delayed
       if (result.ok) revealPending = true
       else view = prior
       if (revealPending && token === latest) {
         try {
           const shown = await showPanel(token)
           if (token === latest) fault('panel.open', shown.ok ? 'recovered' : 'request_failed')
-        } catch {
-          fault('panel.open', 'request_failed')
+        } catch (error) {
+          if (!stopped) fault('panel.open', error === timeout ? 'timeout' : 'request_failed')
         } finally {
           // A failed key lookup ends this burst unless another click arrived during lookup.
           if (token === latest) revealPending = false
@@ -229,7 +257,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return task
   })
 
-  async function switchTarget(target: OpenTarget): Promise<OpenResult> {
+  async function switchTarget(target: OpenTarget, active: () => boolean): Promise<OpenResult> {
     refresher.touchPanel()
     const plan = planOpen(target)
     if (plan.type === 'none') return { ok: false, message: plan.reason }
@@ -239,13 +267,14 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     }
     if (plan.type === 'bot-home') {
       const chats = await io.cli(['bot', 'chats', '--bot', plan.botName])
+      if (!active()) return delayed
       if (!chats.ok) return { ok: false, message: `讀不到這個 Bot 的對話：${chats.message}` }
       const chatId = homeChatId(parseBotChats(chats.result))
       if (!chatId) return { ok: false, message: '查不到這個 Bot 的 Home Chat' }
       const res = await io.cli(botChatOpenArgs(chatId, plan.botName))
       return res.ok ? { ok: true, message: '已打開 Bot 對話' } : { ok: false, message: res.message }
     }
-    if (plan.type === 'worker') return openWorker(plan)
+    if (plan.type === 'worker') return openWorker(plan, active)
     try {
       await orca.host.call('workspace.open', { workspaceId: plan.workspaceId })
       return { ok: true, message: `已打開${plan.note}` }
@@ -268,22 +297,26 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
    * A worker: find its terminal in its workspace's host agent list (by session id) and focus it. When no
    * terminal is found, the query fails, or the host does not switch, the workspace is opened instead.
    */
-  async function openWorker(plan: Extract<Plan, { type: 'worker' }>): Promise<OpenResult> {
+  async function openWorker(plan: Extract<Plan, { type: 'worker' }>, active: () => boolean): Promise<OpenResult> {
     if (!plan.sessionId) return openWorkspaceOnly(plan.workspaceId, '這個 worker 沒有對話 id')
     let list: unknown
     try {
       list = await orca.host.call('agents.list', { workspaceId: plan.workspaceId })
     } catch (error) {
+      if (!active()) return delayed
       return openWorkspaceOnly(plan.workspaceId, `查詢終端機失敗：${errorText(error, '未知錯誤')}`)
     }
+    if (!active()) return delayed
     const terminalId = terminalForSession(list, plan.sessionId)
     if (!terminalId) return openWorkspaceOnly(plan.workspaceId, '工作區中找不到這個 worker 的終端機')
     try {
       // `focused: false` means the host did not switch: the focus request was superseded or the window stayed put.
       const focus = (await orca.host.call('terminal.focus', { terminalId })) as { focused?: unknown } | null
+      if (!active()) return delayed
       if (focus && focus.focused === false) return openWorkspaceOnly(plan.workspaceId, 'Orca 沒有把焦點切到這個終端機')
       return { ok: true, message: '已切到這個 worker 的終端機' }
     } catch (error) {
+      if (!active()) return delayed
       return openWorkspaceOnly(plan.workspaceId, `切換終端機失敗：${errorText(error, '未知錯誤')}`)
     }
   }
@@ -291,19 +324,25 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   let pluginKey: string | null = null
   async function showPanel(token?: number): Promise<OpenResult> {
     if (!pluginKey) {
-      const list = await io.cli(['plugin', 'list'])
+      const lookup = () => io.cli(['plugin', 'list'])
+      const list = await (token === undefined ? lookup() : bounded(lookup))
       if (!list.ok) return { ok: false, message: '查不到外掛清單' }
       pluginKey = findPluginKey(list.result, COMMAND_OPEN)
       if (!pluginKey) return { ok: false, message: '查不到船長室外掛，請確認外掛已安裝並啟用' }
     }
     if (token !== undefined && token !== latest) return { ok: false, message: '已改選其他目標' }
     if (token !== undefined) revealPending = false
-    const res = await io.cli(['plugin', 'open', pluginKey, '--panel', PANEL_ID])
+    const key = pluginKey
+    const reveal = () => io.cli(['plugin', 'open', key, '--panel', PANEL_ID])
+    const res = await (token === undefined ? reveal() : bounded(reveal))
     return res.ok ? { ok: true, message: '已打開船長室' } : { ok: false, message: res.message }
   }
   orca.commands.register(COMMAND_OPEN, async () => (await showPanel()).message)
 
   return () => {
+    stopped = true
+    for (const handle of pendingTimers) clearTimeout(handle)
+    pendingTimers.clear()
     if (timer !== null) clearInterval(timer)
     refresher.dispose()
   }

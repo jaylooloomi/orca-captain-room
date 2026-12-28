@@ -439,3 +439,93 @@ for (const [scenario, pauseAt, outcomes, expected, restored] of [
     }
   })
 }
+
+for (const [scenario, pause, late] of [
+  ['重新顯示永不回傳', 'panel', false],
+  ['切換永不回傳', 'switch', false],
+  ['查詢金鑰逾時後才完成', 'lookup', true],
+  ['切換逾時後才完成', 'switch', true],
+  ['重新顯示逾時後才完成', 'panel', true],
+  ['迴歸保護：慢三秒仍成功', 'slow', true],
+  ['停止 worker 清除等待中的計時器', 'dispose', false]
+] as const) {
+  test('點擊時限：' + scenario, async () => {
+    const realSet = globalThis.setTimeout
+    const realClear = globalThis.clearTimeout
+    const timers = new Map<number, { due: number; run: () => void }>()
+    let now = 0
+    let id = 0
+    globalThis.setTimeout = ((run: () => void, ms: number) => {
+      timers.set(++id, { run, due: now + ms })
+      return id
+    }) as typeof setTimeout
+    globalThis.clearTimeout = ((key: number) => { timers.delete(key) }) as typeof clearTimeout
+    const advance = async (ms: number) => {
+      now += ms
+      for (const [key, job] of timers) if (job.due <= now) {
+        timers.delete(key)
+        job.run()
+      }
+      await new Promise<void>(resolve => realSet(resolve, 0))
+    }
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const f = fakeOrca()
+    const lines: string[] = []
+    const trace: string[] = []
+    let blocked = false
+    const { io } = fakeIo({
+      cli: async args => {
+        const op = args[0] === 'plugin' ? args[1] === 'list' ? 'lookup' : 'panel'
+          : args[2] === 'open' ? 'switch' : null
+        if (!op) return ok({})
+        trace.push(op === 'switch' ? args[3] : op)
+        if (!blocked && op === (pause === 'slow' || pause === 'dispose' ? 'panel' : pause)) {
+          blocked = true
+          await gate
+        }
+        return ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: COMMAND_OPEN }] }] })
+      }
+    })
+    const dispose = activate({ ...f.orca, log: (line: string) => lines.push(line) }, io, 0)
+    const replies: unknown[] = []
+    const click = (chatId: string) => Promise.resolve(f.call('captain.open', {
+      kind: 'bot', botName: 'Demo', chatId,
+      view: { activeId: chatId, mode: 0, filter: 'all', header: 0, tree: 0, list: 0 }
+    })).then(r => replies.push(r))
+    try {
+      void click('A')
+      await advance(0)
+      assert.ok(blocked)
+      if (pause === 'dispose') {
+        assert.equal(timers.size, 1)
+        dispose()
+        assert.equal(timers.size, 0)
+        return
+      }
+      void click('B')
+      await advance(pause === 'slow' ? 3000 : 4999)
+      assert.equal(trace.includes('B'), false)
+      if (pause === 'slow') release()
+      await advance(pause === 'slow' ? 0 : 1)
+      assert.ok(trace.includes('B'), '後續點擊不應等待舊指令')
+      const success = { ok: true, message: '已打開這個對話' }
+      assert.deepEqual(replies, [pause === 'switch' ? { ok: null, message: '切換較久，可能仍在進行' } : success, success])
+      assert.equal(lines.filter(line => line.includes('panel.open timeout')).length,
+        pause === 'panel' || pause === 'lookup' ? 1 : 0)
+      assert.equal(timers.size, 0)
+      const before = [...trace]
+      const logs = [...lines]
+      if (late) release()
+      await advance(6000)
+      assert.deepEqual(trace, before)
+      assert.deepEqual(lines, logs)
+      const snap = await f.call('captain.snapshot') as { view: { activeId: string } }
+      assert.equal(snap.view.activeId, 'B')
+    } finally {
+      dispose()
+      globalThis.setTimeout = realSet
+      globalThis.clearTimeout = realClear
+    }
+  })
+}
