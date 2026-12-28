@@ -28,7 +28,7 @@ declare module 'orca' {
     /** Runs what a click means: open a bot's Home Chat, a group's workspace, or a worker. */
     'captain.open': { input: OpenTarget & { view?: PanelView }; output: OpenResult }
     /** One bot's picture as a data URL, or null with the reason it cannot be shown. */
-    'captain.avatar': { input: { botId: string }; output: AvatarResult }
+    'captain.avatar': { input: { botId: string; key?: string; reload?: boolean }; output: AvatarResult }
   }
   interface PluginPanelEvents {
     /** Posted after each refresh; the panel asks for a new snapshot. */

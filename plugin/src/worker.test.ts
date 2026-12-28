@@ -183,7 +183,7 @@ test('a picture that failed to read is retried, not cached as "no picture"', asy
   })
   const dispose = activate(f.orca, io, 0)
   const first = (await f.call('captain.avatar', { botId: 'b1' })) as { dataUrl: string | null }
-  clock.t += 6 * 60_000 // an unavailable picture is retried after its backoff (5 minutes first)
+  clock.t += 5000
   const second = (await f.call('captain.avatar', { botId: 'b1' })) as { dataUrl: string | null }
   assert.equal(first.dataUrl, null)
   assert.equal(second.dataUrl, 'data:image/png;base64,AA==')
@@ -598,4 +598,30 @@ test('專案沿用開啟工作區與補開面板', async () => {
       [{ method: 'workspace.open', params: { workspaceId: 'main' } }])
     assert.ok(cliCalls.includes('plugin open demo --panel captain-room'))
   } finally { dispose() }
+})
+
+test('同修訂換圖淘汰舊快取，過時的要求不會取得另一張圖', async () => {
+  let avatar = 'upload:a'
+  let reads = 0
+  const f = fakeOrca()
+  const { io } = fakeIo({
+    scanFolders: () => ({ ok: true, folders: [{ id: 'b1', dir: 'demo', avatar, avatarRevision: '1' }] }),
+    readAvatar: () => ({ ok: true, dataUrl: String(++reads) })
+  })
+  const dispose = activate(f.orca, io, 0)
+  const get = (key = avatar) => f.call('captain.avatar', { botId: 'b1', key: JSON.stringify(['b1', key, '1']) })
+  try {
+    assert.deepEqual(await get(), { dataUrl: '1' })
+    avatar = 'upload:b'
+    assert.deepEqual(await get('upload:a'), { dataUrl: null, reason: 'unavailable' })
+    assert.deepEqual(await get(), { dataUrl: '2' })
+    avatar = 'upload:a'
+    assert.deepEqual(await get(), { dataUrl: '3' })
+    assert.deepEqual(await get(), { dataUrl: '3' })
+    const key = JSON.stringify(['b1', avatar, '1'])
+    assert.deepEqual(await f.call('captain.avatar', { botId: 'b1', key, reload: true }), { dataUrl: '4' })
+    assert.deepEqual(await get(), { dataUrl: '4' })
+  } finally {
+    dispose()
+  }
 })

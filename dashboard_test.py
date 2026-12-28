@@ -53,6 +53,7 @@ with sync_playwright() as engine:
     }
     if(k==="captain.fault"){faults.push(v);if(window.failFault)throw Error();return {ok:true}}
     if(k==="captain.heartbeat")return {version:window.version||1}
+    if(k==="captain.avatar" && window.avatarReply)return avatarReply(v)
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
@@ -96,6 +97,14 @@ with sync_playwright() as engine:
           return [getComputedStyle(n).backgroundColor,getComputedStyle(p).backgroundColor]}"""))
         shot("hover-"+name)
     shot("guide1")
+    assert page.evaluate("""async()=>{
+      const input=document.querySelector('.mates input')
+      data.bots[0].avatarKey='mascot:B1'
+      await update()
+      return input.checked && document.activeElement===input && document.querySelector('.mates img').src===icons.B1
+    }""")
+    shot("avatar-guide")
+    page.evaluate("async()=>{data.bots[0].avatarKey='mascot:A1';await update()}")
     for theme in ["light","dark"]:
         page.evaluate("x=>document.documentElement.className=x",theme)
         page.set_viewport_size(dict(width=360,height=500))
@@ -330,7 +339,17 @@ with sync_playwright() as engine:
     check("捲動","async()=>{document.querySelector('.list').scrollTop=120;await update();return document.querySelector('.list').scrollTop===120}")
     check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")
     check("心跳版本","async()=>{const beat=[...intervals.keys()][0],n=calls['captain.snapshot'];await beat();if(calls['captain.snapshot']!==n)return false;window.version=2;await beat();window.version=1;return calls['captain.snapshot']===n+1}")
-    check("頭像重試與去重","async()=>{data.bots[0].avatarKey='upload:1';await update();await update();await update();return calls['captain.avatar']===2}")
+    check("頭像重試與去重","""async()=>{
+        data.bots[0].avatarKey='upload:1'
+        await update()
+        await update()
+        const [fn,ms]=[...delays][0]||[]
+        if(ms!==5000)return false
+        delays.delete(fn)
+        await fn()
+        await update()
+        return calls['captain.avatar']===2
+    }""")
     check("過期失敗","async()=>{data.mail[2].settledAt=Date.now()-604790000;await update();const now=Date.now;Date.now=()=>now()+20000;await [...intervals.keys()][0]();Date.now=now;return !document.querySelector('.failed')}")
     page.evaluate("async()=>{data.countStatus='stale';data.notice='資料已過期，顯示上次結果';await update()}")
     check_waiting("stale")
@@ -381,6 +400,71 @@ with sync_playwright() as engine:
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#legacy")
     click("設定")
     assert page.evaluate("db.preferences.pins.join()==='b1,b2'&&!db.preferences.done")
+    page.evaluate("""()=>{
+      window.setAvatar=async key=>{data.bots[1].avatarKey=key;await update()}
+      window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+      window.shows=icon=>{
+        const nodes=[...document.querySelectorAll('[data-portrait=b1]')]
+        return nodes.length>0&&nodes.every(n=>n.src===icons[icon])
+      }
+      window.retryAvatar=async()=>{
+        const [fn,ms]=[...delays][0]
+        delays.delete(fn)
+        await fn()
+        return ms
+      }
+    }""")
+    for width,theme in [(360,"light"),(700,"dark")]:
+        page.set_viewport_size(dict(width=width,height=620))
+        page.evaluate("x=>document.documentElement.className=x",theme)
+        key=f"{width}-{theme}"
+        page.evaluate("""async()=>{
+          window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+          await setAvatar('mascot:B1')
+        }""")
+        page.locator("form input").first.focus()
+        page.evaluate("document.querySelector('form').scrollTop=36")
+        shot("avatar-before-"+key)
+        assert page.evaluate("""async()=>{
+          const focused=document.activeElement, form=document.querySelector('form')
+          await setAvatar('demo-a')
+          return shows('B1')&&form.scrollTop===36&&focused===document.activeElement
+        }""")
+        page.evaluate("deliver({dataUrl:icons.D1})")
+        page.wait_for_function("shows('D1')")
+        shot("avatar-upload-"+key)
+        page.evaluate("async()=>{data.bots[1].name='Demo '+innerWidth;await update()}")
+        assert page.locator(".chip").first.inner_text().startswith("Demo "+str(width))
+        assert page.evaluate("document.activeElement===document.querySelector('form input')&&document.querySelector('form').scrollTop===36")
+        click("加人到最上面")
+        page.locator(".picker button").nth(1).focus()
+        page.evaluate("""async()=>{
+          window.picker=document.querySelector('.picker')
+          window.focused=document.activeElement
+          window.avatarReply=async()=>({dataUrl:'data:image/png;base64,AA=='})
+          await setAvatar('demo-b')
+        }""")
+        page.wait_for_function("delays.size===1")
+        assert page.evaluate("shows('D1')&&picker.isConnected&&document.activeElement===focused")
+        page.evaluate("()=>{window.avatarReply=async v=>({dataUrl:v.reload?icons.E1:icons.A1})}")
+        assert page.evaluate("retryAvatar()")==5000
+        assert page.evaluate("shows('E1')&&picker.isConnected&&document.activeElement===focused")
+        shot("avatar-picker-"+key)
+        page.evaluate("""async()=>{
+          window.avatarReply=v=>new Promise(resolve=>window.deliver=resolve)
+          await setAvatar('late')
+          await setAvatar('mascot:F1')
+          deliver({dataUrl:icons.A1})
+        }""")
+        assert page.evaluate("shows('F1')&&picker.isConnected")
+        page.keyboard.press("Escape")
+        shot("avatar-builtin-"+key)
+        click("← 返回")
+        page.evaluate("async()=>{window.avatarReply=async()=>({dataUrl:icons.B1});await setAvatar('demo-a')}")
+        page.wait_for_function("shows('B1')")
+        shot("avatar-main-"+key)
+        click("設定")
+    page.set_viewport_size(dict(width=320,height=680))
     page.evaluate("window.failSave=true")
     page.locator(".departments input").last.click()
     assert page.locator(".departments input").last.is_checked()

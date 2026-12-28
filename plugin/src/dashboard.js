@@ -16,7 +16,8 @@ const unknown = t('沒有 Bot 的工作', 'Work without a bot'),
   create = t('請先在 Orca 建立第一個群組', 'Create your first group in Orca'),
   settings = t('設定', 'Settings')
 const pictures = new Map(),
-  pending = new Set()
+  pending = new Set(),
+  retries = new Map()
 let snap,
   bots = [],
   prefs,
@@ -83,40 +84,91 @@ function btn(parent, name, action, cls = '', selected) {
   if (name) label(n, name)
   return n
 }
+// Keep one confirmed picture per bot. A pending upload never owns the previous picture.
 function avatar(parent, b) {
-  const k = b?.avatarKey,
-    src = k?.startsWith('mascot:') ? icons[k.slice(7)] : pictures.get(k)
-  if (typeof src === 'string') {
-    const img = el('img', parent)
-    img.alt = ''
-    img.src = src
-    return img
+  const saved = pictures.get(b?.id)
+  const key = b?.avatarKey
+  const builtin = key?.startsWith('mascot:')
+  const src = builtin ? icons[key.slice(7)] : key && saved?.src
+  const node = src ? el('img', parent) : el('span', parent, 'icon', '🤖')
+  if (src) {
+    node.alt = ''
+    node.src = src
   }
-  const icon = el('span', parent, 'icon', '🤖')
-  if (k && !k.startsWith('mascot:')) icon.dataset.picture = k
-  return icon
+  if (b?.id) {
+    node.dataset.portrait = b.id
+    node.dataset.picture = builtin ? key : saved?.key || ''
+  }
+  return node
+}
+function syncPortraits() {
+  const current = new Map(bots.map(b => [b.id, b]))
+  for (const id of pictures.keys()) if (!current.get(id)?.avatarKey) pictures.delete(id)
+  for (const b of bots) {
+    const key = b.avatarKey
+    if (key?.startsWith('mascot:')) pictures.set(b.id, { key, src: icons[key.slice(7)] })
+  }
+  for (const [key, retry] of retries) {
+    if (current.get(retry.id)?.avatarKey === key) continue
+    clearTimeout(retry.timer)
+    retries.delete(key)
+  }
+  // Patch only the image, including open forms, the picker and the question dialog.
+  for (const node of document.querySelectorAll('[data-portrait]')) {
+    const b = current.get(node.dataset.portrait)
+    if (b && node.dataset.picture !== (pictures.get(b.id)?.key || ''))
+      node.replaceWith(avatar(document.createDocumentFragment(), b))
+  }
+}
+function retryPhoto(b, reload) {
+  const key = b.avatarKey
+  const delay = Math.min(60000, (retries.get(key)?.delay || 2500) * 2)
+  const timer = setTimeout(() => {
+    const retry = retries.get(key)
+    if (retry?.timer !== timer) return
+    retry.timer = null
+    return photos()
+  }, delay)
+  retries.set(key, { id: b.id, timer, delay, reload })
 }
 async function photos() {
   let attempted = false,
     failed = false
   for (const b of bots) {
-    const k = b.avatarKey
-    if (!k || k.startsWith('mascot:') || pending.has(k) || pictures.has(k)) continue
+    const key = b.avatarKey
+    const current = () => !hidden && bots.some(bot => bot.id === b.id && bot.avatarKey === key)
+    if (
+      !key ||
+      key.startsWith('mascot:') ||
+      pictures.get(b.id)?.key === key ||
+      pending.has(key) ||
+      retries.get(key)?.timer != null ||
+      !current()
+    ) continue
     attempted = true
-    pending.add(k)
+    pending.add(key)
+    let reload = retries.get(key)?.reload || false
     try {
-      const r = await orca.plugin.request('captain.avatar', { botId: b.id })
-      if (r.dataUrl) {
-        pictures.set(k, r.dataUrl)
-        document.querySelectorAll('[data-picture]').forEach((n) => {
-          if (n.dataset.picture === k) n.replaceWith(avatar(document.createDocumentFragment(), b))
-        })
+      const r = await orca.plugin.request('captain.avatar', { botId: b.id, key, reload })
+      if (!current()) continue
+      if (!r.dataUrl) {
+        if (r.reason !== 'too-large') retryPhoto(b, false)
+        continue
       }
+      const image = new Image()
+      image.src = r.dataUrl
+      reload = true
+      await image.decode()
+      if (!current()) continue
+      retries.delete(key)
+      pictures.set(b.id, { key, src: r.dataUrl })
+      syncPortraits()
     } catch (error) {
       failed = true
+      if (current()) retryPhoto(b, reload)
       logReadFailure('captain.avatar', error)
     } finally {
-      pending.delete(k)
+      pending.delete(key)
     }
   }
   if (attempted && !failed && !pending.size) recovered('captain.avatar')
@@ -1035,6 +1087,7 @@ async function refresh() {
     const rosterChanged =
       JSON.stringify(bots.map((b) => [b.id, b.name])) !== JSON.stringify(nextBots.map((b) => [b.id, b.name]))
     bots = nextBots
+    syncPortraits()
     if (previousId) active = bots.find((b) => b.id === previousId)?.name ?? ''
     const restore = !previous && prefs && !draft && snap.view
     if (!active && prefs && retry === 0 && !root.querySelector('header'))
@@ -1106,6 +1159,8 @@ async function heartbeat() {
 }
 function pause() {
   hidden = true
+  for (const retry of retries.values()) clearTimeout(retry.timer)
+  retries.clear()
   clearInterval(beat)
   clearTimeout(timer)
   timer = null

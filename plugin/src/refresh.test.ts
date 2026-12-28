@@ -437,3 +437,24 @@ test('面板開啟且每分鐘有事件時每小時 89 個程序', async () => {
   await h.minutes(60, event)
   assert.equal(h.cliCalls.length - start, 89)
 })
+
+test('只換頭像在下一分鐘發布，不額外執行指令', async () => {
+  let avatar = 'mascot:A1'
+  const h = harness({
+    names: ['Demo'],
+    scan: () => ({ ok: true, folders: [{ id: 'id-0', name: 'Demo', dir: 'demo', avatar, avatarRevision: '1' }] }),
+    groupRows: () => [group('g', 'Team', ['id-0'])]
+  })
+  h.refresher.touchPanel()
+  await h.refresher.runCli()
+  const start = h.cliCalls.length
+  for (const next of ['upload:a', 'upload:b', 'mascot:B1']) {
+    avatar = next
+    const posts = h.posts.length
+    await h.minutes(1, () => h.refresher.heartbeat())
+    assert.equal(h.posts.length, posts + 1)
+    const key = avatar.startsWith('mascot:') ? avatar : JSON.stringify(['id-0', avatar, '1'])
+    assert.equal(h.refresher.snapshot()?.groups[0].members[0].avatarKey, key)
+  }
+  assert.deepEqual(h.cliCalls.slice(start), ['agent list'])
+})

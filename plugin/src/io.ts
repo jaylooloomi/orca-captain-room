@@ -232,10 +232,10 @@ export function scanBotFolders(root: string = botsRoot()): FolderScan {
   return { ok: true, folders, ...(unreadable.length ? { unreadable } : {}) }
 }
 
-/** `<botId>:<avatarRevision>` for an uploaded picture; null for a mascot or no picture. */
+/** Identity of an uploaded picture including its revision; null for a mascot or no picture. */
 export function avatarKeyOf(folder: BotFolder): string | null {
   if (!folder.avatar.startsWith('upload:')) return null
-  return `${folder.id}:${folder.avatarRevision}`
+  return JSON.stringify([folder.id, folder.avatar, folder.avatarRevision])
 }
 
 export type AvatarRead =

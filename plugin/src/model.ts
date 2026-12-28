@@ -26,7 +26,7 @@ export interface BotCard {
   id: string
   name: string
   /**
-   * `<botId>:<avatarRevision>` for an uploaded picture. The picture itself is fetched
+   * `[botId, avatar, avatarRevision]` for an uploaded picture. The picture itself is fetched
    * separately with `captain.avatar`, so snapshots stay small. Null draws the placeholder.
    */
   avatarKey: string | null

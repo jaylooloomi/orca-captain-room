@@ -252,6 +252,7 @@ export function createRefresher(deps: RefreshDeps) {
 
     // Compare disk with the last accepted disk view, never with the filtered CLI list.
     const scan = open || structureDue || itemsDue ? deps.scanFolders() : null
+    let avatarsChanged = false
     let signature: string | null = null
     if (scan?.ok) {
       const previous = new Map(folders.map((f) => [f.dir, f]))
@@ -260,6 +261,11 @@ export function createRefresher(deps: RefreshDeps) {
         const old = previous.get(dir)
         if (old) folders.push(old)
       }
+      // Picture changes publish locally, independently of the roster and its CLI retry policy.
+      avatarsChanged = folders.some(f => {
+        const old = previous.get(f.dir)
+        return !old || old.avatar !== f.avatar || old.avatarRevision !== f.avatarRevision
+      }) || folders.length !== previous.size
       signature = JSON.stringify(folders.map((f) => [f.id, f.name ?? '']).sort(([a], [b]) => a.localeCompare(b)))
     }
     const diskChanged = signature !== null && signature !== acceptedFolders
@@ -360,7 +366,7 @@ export function createRefresher(deps: RefreshDeps) {
     }
 
     const groupsChanged = await readGroupsIfWanted(deps.now(), open || anyDue)
-    return anyDue || refreshNames || groupsChanged
+    return anyDue || refreshNames || groupsChanged || avatarsChanged
   }
 
   function notices(): string[] {

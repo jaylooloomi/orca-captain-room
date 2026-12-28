@@ -7,7 +7,7 @@ export interface SnapshotInput {
   botsReady?: boolean
   projects?: import('./model').Project[]
   bots: BotInfo[]
-  /** botId → `<botId>:<avatarRevision>`, for bots with an uploaded picture. */
+  /** botId → picture identity, for bots with an uploaded picture. */
   avatarKeys: Map<string, string>
   /** Group records from the read-only DB, or null when that read failed. */
   groups: GroupRecord[] | null

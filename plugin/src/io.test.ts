@@ -151,7 +151,7 @@ test('an uploaded picture reads as a data URL; a mascot is reported as a mascot'
   const read = readAvatarDataUrl(upload)
   assert.equal(read.ok, true)
   if (read.ok) assert.equal(read.dataUrl.startsWith('data:image/png;base64,'), true)
-  assert.equal(avatarKeyOf(upload), 'b1:2')
+  assert.equal(avatarKeyOf(upload), JSON.stringify(['b1', 'upload:x', '2']))
 
   const mascot = { id: 'b2', dir, avatar: 'mascot:cat', avatarRevision: '' }
   assert.deepEqual(readAvatarDataUrl(mascot), { ok: false, reason: 'mascot' })

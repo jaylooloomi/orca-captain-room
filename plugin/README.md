@@ -19,7 +19,7 @@
 
 ### English
 
-Choose departments during setup or in Settings. This affects Groups only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats.
+Choose departments during setup or in Settings. This affects Groups only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
 
 ## 檔案
 
@@ -48,7 +48,7 @@ agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機�
 
 面板打開時，面板每分鐘送一次心跳給背景程式（只更新「面板仍開著」的時間，不啟動 `orca` 程序）。超過 5 分鐘沒有心跳，才視為關閉。群組名單也每分鐘讀一次（在程序內讀取 Orca 的資料庫，不啟動程序），有變化才更新畫面。
 
-讀取失敗後會退避重試：Bot、工作區、agent 清單與信箱項目從 5 分鐘起加倍，上限 30 分鐘；群組名單同樣退避；Bot 頭像從 5 分鐘起加倍，上限 60 分鐘。所有入口（定時、事件、打開面板）都遵守同一個重試時間。群組名單只在內容改變或上次寫入失敗時才寫入儲存；寫入持續失敗時依退避重試。
+讀取失敗後會退避重試：Bot、工作區、agent 清單與信箱項目從 5 分鐘起加倍，上限 30 分鐘；群組名單同樣退避；頭像讀取或解碼暫時失敗時，面板從 5 秒起加倍重試，上限 60 秒。所有入口（定時、事件、打開面板）都遵守同一個重試時間。群組名單只在內容改變或上次寫入失敗時才寫入儲存；寫入持續失敗時依退避重試。
 
 面板關閉時，事件不觸發任何讀取。Bot 有 13 個時，上表的數字就是實際數字；Bot 增加時會按比例增加。
 
@@ -59,7 +59,7 @@ agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機�
 - `workspace:write`：點群組或專案時打開它的工作區，點 worker 時打開它的工作區或終端機。
 
 背景程式以使用者帳號執行。它會執行 `orca` 指令讀取資料，並直接以唯讀方式讀取 Orca 的群組資料庫（群組及派工對話識別碼）和 Bot 頭像。沒有網路連線。
-面板開啟期間每分鐘及重開時會比對 bot.json 的識別碼與名稱。偵測變動後查詢 Bot 清單，再更新受影響的信件。沒有變動時不增加程序。若 bot list 連續失敗兩次，會先等 5 分鐘再等 10 分鐘，約 15 分鐘後才會再次查詢。
+面板開啟期間每分鐘及重開時會比對 bot.json 的識別碼、名稱、頭像與修訂號。只換頭像時沿用本機掃描，主畫面、引導、設定和選擇清單在新圖可用前保留舊圖。識別碼或名稱變動後才額外查詢 Bot 清單，再更新受影響的信件。沒有變動時不增加程序。若 bot list 連續失敗兩次，會先等 5 分鐘再等 10 分鐘，約 15 分鐘後才會再次查詢。
 
 點擊切換成功後會嘗試重新顯示船長室。模式、信箱篩選、捲動位置與選取的 Bot 只暫存在 worker 記憶體。首次開啟指令或點擊切換時，背景程式先執行 `orca plugin list --json`，找出宣告 `captain-room.open` 的外掛金鑰並快取，再執行 `orca plugin open <金鑰> --panel captain-room`。找不到時會回報「查不到船長室外掛」，不會猜測金鑰。
 

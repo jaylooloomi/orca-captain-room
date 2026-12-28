@@ -30,9 +30,9 @@ function errorText(error: unknown, fallback: string): string {
 }
 const STATUS_ITEM = 'waiting'
 const MINUTE = 60_000
-/** A picture that is missing or cannot be read is tried again after 5, 10, 20 … minutes, at most 60. */
-export const AVATAR_RETRY_BASE_MS = 5 * MINUTE
-export const AVATAR_RETRY_MAX_MS = 60 * MINUTE
+/** Retry a file still being written after a few seconds. */
+export const AVATAR_RETRY_BASE_MS = 3000
+export const AVATAR_RETRY_MAX_MS = MINUTE
 
 /** The side effects the worker needs from outside. The defaults are the real ones. */
 export interface WorkerIo {
@@ -76,10 +76,19 @@ const FINAL_AVATAR = new Set(['mascot', 'too-large'])
 /** Starts the worker. Returns a dispose function that stops the timers (used by tests). */
 export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs = TICK_MS): () => void {
   const clock = (): number => (io.now ? io.now() : Date.now())
+  const avatarCache = new Map<string, AvatarEntry>()
+  function scanFolders() {
+    const scan = io.scanFolders()
+    if (scan.ok && avatarCache.size) {
+      const keys = new Set(scan.folders.map(avatarKeyOf))
+      for (const key of avatarCache.keys()) if (!keys.has(key)) avatarCache.delete(key)
+    }
+    return scan
+  }
   const refresher = createRefresher({
     cli: (args) => io.cli(args),
     readGroups: () => io.readGroups(),
-    scanFolders: () => io.scanFolders(),
+    scanFolders,
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value),
     locale: Intl.DateTimeFormat().resolvedOptions().locale,
@@ -189,15 +198,17 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
 
   // A picture is read again after its retry time when it failed (missing or unavailable), and kept for
   // good when it was read or is a mascot or too big. Between retries the cached answer is returned.
-  const avatarCache = new Map<string, AvatarEntry>()
-  orca.panels.handle('captain.avatar', async ({ botId }: { botId: string }): Promise<AvatarResult> => {
-    const scan = io.scanFolders()
+  orca.panels.handle('captain.avatar', async ({ botId, key: expected, reload }): Promise<AvatarResult> => {
+    const scan = scanFolders()
     if (!scan.ok) return { dataUrl: null, reason: 'unavailable' }
     const folder = scan.folders.find((f) => f.id === botId)
     if (!folder) return { dataUrl: null, reason: 'missing' }
     const key = avatarKeyOf(folder)
     if (!key) return { dataUrl: null, reason: 'mascot' }
     const now = clock()
+    if (expected !== undefined && expected !== key) return { dataUrl: null, reason: 'unavailable' }
+    // A file can be readable before it is complete. Let the panel reject undecodable bytes.
+    if (reload && expected === key) avatarCache.delete(key)
     const entry = avatarCache.get(key)
     let read: AvatarRead
     if (entry && (entry.retryAt === Infinity || now < entry.retryAt)) {

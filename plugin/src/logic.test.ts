@@ -332,7 +332,7 @@ test('with no group read and no cache, the panel stays up with an empty list and
 // ---- pictures -----------------------------------------------------------------------------------
 test('only an uploaded picture has a key; a mascot or no picture has none', () => {
   const folder = (avatar: string): BotFolder => ({ id: 'b1', dir: 'unused', avatar, avatarRevision: '7' })
-  assert.equal(avatarKeyOf(folder('upload:x')), 'b1:7')
+  assert.ok(avatarKeyOf(folder('upload:x')) !== avatarKeyOf(folder('upload:y')))
   assert.equal(avatarKeyOf(folder('mascot:A1')), null)
   assert.equal(avatarKeyOf(folder('')), null)
 })
