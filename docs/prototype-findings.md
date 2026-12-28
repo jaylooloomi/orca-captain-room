@@ -360,3 +360,31 @@ Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一�
 點擊時，切換、查詢外掛金鑰和重新顯示各最多等待 5 秒。逾時只讓後續點擊繼續，不會取消底層指令；卡住的指令名額仍須等 20 秒 execFile 逾時並收到回呼才釋放。
 
 補開只恢復右側船長室，中間畫面仍可能停在晚到的切換目標。
+
+### 0.3.2 唯讀查核與離線驗收
+
+- 以 `bot item list` 的 uid 查 `orca bot item show`。成功回覆為 result.item 和 result.events。項目帶 uid、title、status、updatedAt、closedAt。當前問題在 item.question，含 eventId、text、gist、decisions。各決策的 question 是題目，replies 陣列的 label 是選項，另有 recommended。事件以 id 匹配 eventId，data 可有 text、images 或 ask（context、questions，內含 prompt、options）。只取當前問題，不重播歷史事件。找不到的錯誤碼為 not_found。實際待答樣本未確認其他附件格式，images 計數與額外 attachments 陣列用假資料驗證。
+- 專案沿用 `worktree ps`。hostId 與 repoId 合併為索引，isMainWorktree 為真且未封存才取 worktreeId 交給 workspace.open。唯讀比對 `repo list` 的 hiddenAt，確認隱藏專案仍可能出現在工作樹清單，後者沒有 hiddenAt。沿用此範圍，不額外定時查詢。只有一台主機可供抽查。依 CLI 說明，同一執行環境可包含 SSH 目標，hostScope 未涵蓋的遠端不保證列出。未實測遠端開啟或隱藏專案開啟後的側欄行為。
+- preferences.hiddenGroups 僅記群組識別碼，不依目前名單刪除。split 是上下可用高度中上區的比例，預設 0.6。預留上方 120、下方 144 像素，總空間不足時按兩者比例縮小。拖動期間延後畫面重建。
+- 嚴格 JSON 測試涵蓋詳情、取消、專案與偏好。13 個模擬 Bot 每小時關閉 16、開啟 59、開啟且每分鐘有事件 89 個程序。詳情只在點擊時執行。沒有安裝、操作實機介面或傳送答案。
+
+#### 外觀比對
+
+以本機 renderer 的 switch、checkbox、tabs、card、separator、label 與共用樣式數值為參考。下表單位為 CSS 像素，主題變數由宿主提供。選取反白依船長室需求保留。截圖由 Edge 假資料頁產生，停用 Playwright 預設隱藏捲軸的參數。
+
+| 元件 | Orca 參考 | 船長室 |
+|---|---|---|
+| 按鈕與清單 | accent、accent-foreground、主題圓角 | 同色與圓角，150ms，無內框與色條 |
+| 分頁 | 水平 8、垂直 4、間距 6、圓角 md | 主分頁水平 8、垂直 4、間距 6，選取時前景與背景反白 |
+| 卡片 | card、border 50%、xl、shadow-sm | card、邊線 50%、主題圓角加 4、小陰影 |
+| 浮出清單 | popover、popover-foreground、浮層陰影 | 同色，陰影偏移 6、模糊 24 |
+| 勾選框 | 16 × 16、圓角 4、input 邊線 | 16 × 16、圓角 4、input 邊線，自繪勾號 |
+| 開關 | 36 × 20、邊線 1、內距 2、圓點 14、位移 16 | 相同尺寸，開為前景色、關為次要文字 30%、圓點為背景色，150ms |
+| 輸入焦點 | ring 50%、3 | 開關與勾選框同值，只限鍵盤 |
+| 分隔線 | border、水平線 1 | 線 1，拖動範圍 10，滑過線寬 3 |
+| 標籤 | 小標籤 12、內距 6 × 2 | 成員標籤 12、內距 6 × 2 |
+| 數字圓點 | 全圓角、警示色 | 全圓角、紅底白字、最小寬度 18 |
+| 捲軸 | 寬高 12、透明邊框 3、最短 28、方角、28%／48%／36% | 同值，前兩者用次要文字色，按下用前景色 |
+| 提示 | popover、圓角 md、12、小陰影 | 同色、主題圓角、12、小陰影，純文字 |
+
+離線計算色（淺／深）：worker、信箱列與未選分頁的底為 #ffffff／#191a20，開關卡片約 #fbfbfb／#1d1e24，滑過均為 #eaeaea／#353535。已選分頁滑過為 #383b40／#d9d9dd。實際宿主色彩仍取決於主題。
