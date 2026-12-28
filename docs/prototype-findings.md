@@ -14,25 +14,25 @@
 |---|---|---|---|
 | 1 | 點 Bot，左邊換成該 Bot 的對話 | **待實測** | 走 `orca bot chats --bot <名稱>` 取得 Home Chat（`home` 為真且未關閉），再執行 `bot chats open <id> --bot <名稱> --focus`。`bot list` 的 `chats.home` 是布林值，不是 id。 |
 | 2 | 點群組，直接停在群組對話 | **待實測**（id 格式已修正） | `workspace.open` 的參數必須是 `folder:<id>`。上游 `plugin-host-workspace-method-bindings.ts` 對 `folder:` 開頭會呼叫 `openFolderWorkspace`；沒有前綴時會走 `worktree.activate`，所以原本的裸 id 一定失敗。現在加上前綴，單元測試已覆蓋。實際是否停在群組對話未測。 |
-| 3 | 點終端機型與對話型 worker | **待實測**（有改善） | 終端機型：`agents.list`（宿主 API）回傳 `terminalId`，點擊用 `terminal.focus`。對話型（本機 81 個 agent 全是 `kind: chat`，`agent list` 沒有 `terminalId`）：改為 `workspace.open` 打開它的工作區（裸的 worktree id），結果訊息會說明「不是對話」。上游 `pluginWorkspaceSelector` 會把 id 加上 `id:` 前綴，所以 `worktree:` 前綴會被當成錯誤的選擇器，因此不用。 |
+| 3 | 點終端機型與對話型 worker | 終端機型：**待實測**；對話型：**已知不符合** | 終端機型：`agents.list`（宿主 API）回傳 `terminalId`，點擊用 `terminal.focus`。對話型（本機 81 個 agent 全是 `kind: chat`，`agent list` 沒有 `terminalId`）：改為 `workspace.open` 打開它的工作區（裸的 worktree id），結果訊息會說明「不是對話」。上游 `pluginWorkspaceSelector` 會把 id 加上 `id:` 前綴，所以 `worktree:` 前綴會被當成錯誤的選擇器，因此不用。對話型的預期是切到該 worker 的對話；目前做不到（上游沒有公開路由由 worker 找對話），只會打開工作區。**已知不符合，不是通過。** |
 | 4 | 讀得到群組的現用名稱與成員，改名後也正確 | **待實測** | 唯讀讀取已在本機確認（3 組、成員 5/3/2，名稱取自 `record.name`）。改名後的正確性：有單元測試（新名稱覆蓋上次成功讀到的名稱），但沒有真的改名。 |
 | 5 | 讀不到群組資料時，畫面不壞並有提示 | **待實測**（離線部分通過） | 離線測試通過：讀取失敗時用上次名單並提示；兩者都沒有時顯示空白部門區與提示。真實的資料庫鎖定路徑未測。 |
-| 6 | 「等我回覆」與 Orca「活動 → 需要你」比對 | **待實測** | 本機 13 個 Bot 目前沒有 `needs-you` 項目，且沒有 blocked 或 waiting 的 agent，無法比對。項目欄位名稱未確認。 |
+| 6 | 「等我回覆」與 Orca「活動 → 需要你」比對 | **待實測** | 項目欄位已對照實機輸出（`uid`、`chat.id`、`status`），解析程式已依此修正（見第四輪表）。本機 13 個 Bot 目前沒有 `needs-you` 項目，無法比對數量。「等我回覆」是否包含 `waiting`：Orca 另列 waiting，目前不計入，待擁有者決定。 |
 | 7 | 量測面板開啟與關閉時的 CPU | **待實測** | 還沒量測。程序數見下方「更新頻率」；面板關閉時事件不觸發任何讀取。 |
 
 ## 第 8 節實測步驟與通過條件（待實測）
 
-以下每一項都**尚未實測**，狀態保持「待實測」。測試時只在使用者自己的 Orca 上操作，不改 Orca 設定，不安裝或核准外掛以外的東西。
+以下每一項都**尚未實測**，狀態保持「待實測」（對話型第 3 項已知不符合）。只在擁有者自己的 Orca 上操作；不改 Orca 設定，不安裝或核准外掛。每項開始前記下 Orca 版本與時間。
 
 | # | 步驟 | 通過條件 | 未通過時 |
 |---|---|---|---|
-| 1 | 開啟船長室，點一個有 Home Chat 的 Bot 名稱。 | Orca 切到該 Bot 的 Home Chat；`orca bot chats --bot <名稱>` 中 `home` 為真的對話 id 與畫面一致；沒有錯誤訊息。 | 停在其他對話，或訊息顯示「查不到 Home Chat」或「讀不到這個 Bot 的對話」。 |
-| 2 | 點一個有資料夾工作區的群組；再點一個沒有的群組。 | 有的：Orca 切到該群組工作區，群組對話可見。沒有的：面板顯示「沒有資料夾工作區」，Orca 不切換。 | 切到錯的工作區，或沒有資料夾工作區時仍切換。 |
-| 3 | 點一個有終端機的 worker，再點一個只有 worktree 的 worker。 | 有終端機：切到該終端機（`terminal.focus`）。只有 worktree：切到工作區，訊息說明「不是對話」，不假裝切到對話。 | 點了沒有反應，或切到別的 worker 的終端機。 |
-| 4 | 在 Orca 改一個群組的名稱，等一分鐘（面板每分鐘更新）。 | 面板顯示新名稱；成員名單與改名前相同。 | 仍顯示舊名稱，或名稱被工作區顯示名取代。 |
-| 5 | 讓群組資料庫暫時讀不到（例如 Orca 正在寫入，或在測試用的使用者環境改 `APPDATA`；不改 Orca 設定）。 | 面板仍可操作，顯示「群組資料暫時讀不到（錯誤代碼）」與上次成功的名單（或空白部門區加提示）。沒有白屏。 | 面板空白、卡住，或沒有任何提示。 |
-| 6 | 並排打開 Orca「活動 → 需要你」與船長室「等我回覆」，逐項比對。 | 兩邊的項目與數量相同；有差異時逐項列出，並說明原因（例如 Orca 的項目未標示 Bot）。 | 有差異但沒有列出或說明。 |
-| 7 | 面板關閉 10 分鐘、開啟 10 分鐘，各重複三次；記錄 `orca` 程序啟動次數與外掛程序的 CPU。開啟時等待超過 5 分鐘再操作，確認心跳讓面板保持開啟。 | 面板關閉：每小時程序數約 16（13 個 Bot）；開啟：約 31；開啟超過 5 分鐘後事件仍會更新。CPU 門檻由擁有者定，並先記錄基線。 | 開啟後 5 分鐘就變回關閉（心跳失效），或程序數明顯高於估計。 |
+| 1 | 1. 確認 Home Chat：執行 `orca bot chats --bot <名稱> --json`，找出 `home` 為 true 且 `closed` 不為 true 的那一筆，記下它的 `id` 與 `title`。2. 在船長室點該 Bot 的名稱。 | Orca 左側切到的對話標題與該筆 `title` 相同；再執行一次 `bot chats`，對話 id 沒有變。 | 停在其他對話；或面板顯示「查不到這個 Bot 的 Home Chat」或「讀不到這個 Bot 的對話：…」。 |
+| 2 | 1. 先在 Orca 切到另一個工作區分頁。2. 點一個有資料夾工作區的群組。3. 再點一個沒有資料夾工作區的群組。 | 有資料夾工作區的：Orca 切到該群組的工作區，且群組對話可見（不只是工作區被打開）。沒有的：面板顯示無法打開的訊息，Orca 不切換。 | 切到錯的工作區；只打開工作區而沒有顯示群組對話；沒有資料夾工作區時仍切換。 |
+| 3 | 點一個有終端機的 worker；再點一個只有 worktree 的 worker（對話型）。 | 終端機型：Orca 切到該終端機。對話型：**已知不符合**，預期只打開工作區。不得記為通過。 | 點了沒有反應，或切到別的 worker 的終端機。 |
+| 4 | 在 Orca 改一個群組的名稱，等最長 1 分鐘（面板開著時群組每分鐘讀一次）。 | 面板顯示新名稱；成員名單與改名前相同。 | 超過 1 分鐘仍顯示舊名稱；或名稱被工作區顯示名取代。 |
+| 5 | 在獨立的測試環境做（另一個 Windows 測試帳號，或另一份 Orca 使用者資料夾），不動正式環境與 Orca 設定。用另一個程序持有群組資料庫的寫入鎖超過 2 秒，讓船長室的讀取逾時。 | 面板仍可操作，顯示「群組資料讀取失敗，顯示上次成功讀到的名單」；若從未讀到，顯示「群組資料讀取失敗，目前沒有可用的部門名單」。沒有白屏。解除鎖後一分鐘內恢復，提示消失。 | 面板空白、卡住，或提示文字與上述不同。 |
+| 6 | 並排打開 Orca「活動 → 需要你」與船長室「等我回覆」。兩個時間都要記：Orca 項目的時間，以及面板顯示的更新時間。 | 項目與數量相同；有差異時逐項列出，並附兩個時間。注意：面板開著時信箱項目最長 30 分鐘才更新，比對前先等面板更新，或把最長 30 分鐘的延遲寫進結論。 | 有差異但沒有列出，或沒有說明時間差。 |
+| 7 | 面板關閉與開啟各連續量測至少 1 小時。每段先暖機 5 分鐘（不計入），狀態切換後再留 5 分鐘緩衝（不計入）。量測 `orca` 程序啟動次數與外掛程序 CPU。 | 關閉：每小時程序數約 16；開啟：約 31；開啟超過 5 分鐘後事件仍會更新。CPU 門檻由擁有者定，先記錄基線。 | 開啟後 5 分鐘內變回關閉，或程序數明顯高於估計。 |
 
 測試後把每一項的實際數字、截圖（不含個人資料）與結論填入上表的「證據」欄，並把狀態從「待實測」改為「通過」或「失敗」。
 
@@ -42,7 +42,7 @@
 
 | # | 阻擋項 | 修正 | 測試（修正後通過） | 修正前的結果 |
 |---|---|---|---|---|
-| 1 | 面板 5 分鐘沒有心跳就視為關閉 | 面板每 60 秒送 `captain.heartbeat`，背景程式只更新「仍開著」的時間，不啟動程序；卸載時清除計時器 | 「stays open past five minutes」「heartbeat starts no CLI process」「open panel ... about 31 processes」「closed panel ... about 16」 | **無法在舊程式上重現**：舊面板從不定時送請求，舊版也沒有心跳方法可測。這一項沒有舊程式的失敗輸出。 |
+| 1 | 面板 5 分鐘沒有心跳就視為關閉 | 面板每 60 秒送 `captain.heartbeat`，背景程式只更新「仍開著」的時間，不啟動程序；卸載時清除計時器 | 「stays open past five minutes」「heartbeat starts no CLI process」「open panel ... about 31 processes」「closed panel ... about 16」 | **已在 0f08567 的舊 worker 上重現**，見「阻擋項 1 重跑」。 |
 | 2 | 「未標示 Bot」被當成 Bot 名稱傳給 `bot chats --bot` | 信箱列新增 `open` 目標；未標示的 worker 列指向 worker（`planWorker`），不指向 Bot；`planBot` 拒絕空名稱與未標示標籤 | 「a row with no bot name never becomes a bot click target」「a mail row with no bot name is refused and starts no bot lookup」 | **重現**：`planBot` 回傳 `bot-home`。 |
 | 3a | `bot item list` 失敗時清空項目，等你數變 0 | 每個 Bot 各自保存上次成功的項目；失敗的 Bot 保留舊項目，快照帶 `itemsAt`，並顯示「顯示上次成功的內容」提示 | 「a failed bot item read keeps the previous items」 | **重現**：等你數 1 → 0。 |
 | 3b | `agent list` 失敗後每分鐘重試，沒有退避 | 失敗後退避（5、10、20 分鐘，不超過一般週期）；快照帶 `agentsAt` 與提示 | 「a failing agent list is retried with backoff」（只用 `touchPanel`，不需要心跳） | **在 400f8c9 的舊 refresh 上重現**：`agent list called 10 times in 10 minutes`，上限為 2。 |
@@ -56,7 +56,7 @@
 | 其他 | `terminal.focus` 是否需要終端機權限 | 不需要：上游 host API 參考說它需要 `workspace:write`（1.7 起），清單已有此權限。沒有新增任何權限 | 無（文件查證） | 無 |
 | 其他 | 外掛描述與 PR 內容與實際行為不符 | 描述改為「背景程式會定時執行 orca 指令…並需要 workspace:write」；README 同步 | 無（文字，由 `inspect` 的雜湊涵蓋） | 無 |
 
-未測：面板每分鐘送心跳的計時器本身（`setInterval`）沒有測試；worker 端的心跳處理有測試。面板端的頭像去重與 `unavailable` 重試已有面板測試。
+面板心跳計時器有測試（`panel-review.test.tsx`）：掛載後跨 6 分鐘送出 6 次心跳，卸載後停止。注意：這裡替換了全域 `setInterval`／`clearInterval`，不是真的時間流逝；真實 CPU 與程序數仍需第 8 節第 7 項量測。
 ## 第三輪 QA 處理（90d3f80 之後）
 
 | # | 問題 | 修正 | 測試 |
@@ -64,10 +64,22 @@
 | 1 | 頭像 `unavailable` 被存成「沒有圖片」，之後永不重試 | 面板對 `unavailable` 不存入，並刪除請求記錄，下次刷新重試 | panel「a picture that is unavailable for a moment…」 |
 | 2 | bot list 失敗時項目被當成空的成功，等你 0 會誤顯示 | 項目需要 bot list 成功才算成功；從未讀到時狀態列顯示「等你 ?（尚未讀到）」；資料舊時顯示「等你 N（資料舊）」 | refresh「a bot list that fails at startup…」「stale mail is marked in the status bar…」 |
 | 3 | 群組改名最長要 30 分鐘才顯示 | 面板開著時每分鐘讀一次群組（在程序內讀取，不啟動程序），有變化才發布；面板關閉時只在到期的 CLI 通道讀取 | refresh「an open panel re-reads the group list every minute…」「reads the group database every minute with no extra process」「a closed panel does not read…」 |
-| 4 | 阻擋項 1 與 3b 的測試沒有重現舊行為 | 3b 已在 400f8c9 的舊 refresh 上重現（見上表）；阻擋項 1 無法重現，原因見上表 | 同上 |
+| 4 | 阻擋項 1 與 3b 的測試沒有重現舊行為 | 3b 已在 400f8c9 的舊 refresh 上重現（見上表）；阻擋項 1 已在 0f08567 的舊 worker 上重現（見「阻擋項 1 重跑」） | 同上 |
 | 5 | 同一 Bot 在兩個群組只請求一次頭像 | 無程式變更，補上測試 | panel「a bot that sits in two groups gets one picture request」 |
 | 6 | 過大頭像的文字寫錯上限 | 改為「檔案太大（上限約 760 KB）」 | panel「an oversized picture says the file is too big…」 |
 | 7 | `hostPass` 失敗時畫面沒有提示 | 失敗時保留上次即時狀態，並顯示「即時狀態讀取失敗，顯示上次成功的內容」 | refresh「a failed host pass leaves a notice…」 |
+
+## 阻擋項 1 重跑（第四輪，0f08567）
+
+審查者說：在 0f08567 的 worker 上，快照請求後閒置 301 秒，收到 `agent.status.changed` 排程 0 個計時器；快照請求後再送同一事件排程 1 個。
+我在 0f08567 的 worker 副本（暫存目錄，不在 repo 內）重跑：
+
+```
+IDLE_301S scheduled=0 delays=[]
+AFTER_REQUEST scheduled=1 delays=[60000]
+```
+
+測試條件：假的 `Date.now` 前進 301 秒，計數 `setTimeout`。事件 payload 依外掛參考 `references/events.md` 的 `agent.status.changed` 形狀（`workspaceId: null`、`paneKey`、`state`、`receivedAt`）；之前猜測的 payload 都被 Orca 的 schema 拒絕。結論：審查者的說法正確，原先「無法在舊程式上重現」是錯的，已更正。
 
 舊程式的輸出：`orca plugin test` 在 400f8c9 的 refresh（只保留 `refresh.test.ts` 中的 agent 退避測試，並把 `scanFolders` 改回陣列）上執行。agent 退避測試失敗：`agent list called 10 times in 10 minutes`。
 
@@ -87,13 +99,30 @@
 | 9 | 執行環境（Node 或 Bun）與 `node:sqlite` | **已查到，但未能確認**。上游 `plugin-host-process.ts` 優先以 `resolvePluginHostAotLaunch` 啟動 **Bun AOT** 執行環境（`orca-runtime.exe`），找不到時才用 Electron 以 Node 模式 `fork`（`ELECTRON_RUN_AS_NODE=1`，Electron 45.6.1）。Orca 本身的主程序用 `node:sqlite`。Bun 文件中 `node:sqlite` 的 `DatabaseSync` 同時出現「未實作」與「支援 readOnly」兩種說法，無法判定。因此讀取程式在 Bun 下改用 `bun:sqlite`（`readonly: true`），其他情況用 `node:sqlite`；兩者都失敗時使用上次名單。**兩條路都未在實機測過。** |
 | 10 | 改名測試 | **已加測試**。`a renamed group shows its new record name` 與 `group names come from the record; a workspace display name in a row never replaces them`。注意：這只測試邏輯，沒有真的改名。 |
 
+## 第四輪審查處理（e1a132e）
+
+修正前的結果是在 `b2a20f7` 上跑測試（88 項中 16 項失敗，輸出存於執行紀錄）。
+
+| # | 問題 | 修正 | 測試 | 修正前的結果 |
+|---|---|---|---|---|
+| 1 | 「等你 N」只看項目；agent 清單失敗時仍顯示「等你 0」 | 計數合併項目與 agent：任一來源從未讀到 → 未知（狀態列「等你 ?（尚未讀到）」，面板不畫紅數字）；任一來源過期 → 「等你 N（資料舊）」。外掛預設狀態列文字改為「等你 ?」 | refresh-backoff「the status bar does not say 等你 0 while the agent list has never been read」；panel-review「an unknown count is not drawn as a red number」 | 狀態列「等你 0」；面板畫出紅色 2 |
+| 2 | `terminal.focus` 回傳 `focused: false` 仍報已打開 | 回傳 ok:false，訊息「沒有切換成功：Orca 沒有把焦點切到這個終端機」 | worker-review「terminal.focus that reports focused: false is not reported as opened」 | ok 為真，報「已打開終端機」 |
+| 3 | 頭像 `missing` 永久快取；暫時失敗無提示 | missing／unavailable 依退避重試（5 分鐘起，加倍，上限 60 分鐘）；面板 unavailable 顯示「頭像暫時讀不到，稍後會再試」 | worker-review「a picture that is missing is read again after a backoff, not cached for good」；panel-review「a picture that is missing is asked for again on the next refresh」「a picture that cannot be read for a moment shows a notice that it will be tried again」 | 只讀 1 次（應為 2）；無提示 |
+| 4a | 退避以「當時的關閉週期」回推，關閉時失敗後開啟立即重試 | 每個來源記錄下次重試時間（retryAt），面板開關不改寫它 | refresh-backoff「a failed agent list while closed keeps its backoff when the panel opens」 | agent list 重試次數 1 ≠ 0 |
+| 4b | 群組沒變仍每分鐘寫儲存；群組讀取失敗無退避 | 只在內容改變或上次寫入失敗時寫；讀取失敗依退避重試 | refresh-backoff「an unchanged group list is not written to storage every minute」「a failing group read backs off instead of running every minute」 | 寫入 60 次；群組讀取 10 次 |
+| 4c | hostPass 失敗後不重試；舊的慢請求可覆蓋新結果 | 失敗後依退避重試（面板開著時）；hostPass 單次執行（single-flight） | refresh-backoff「a failed host pass is retried while the panel is open, and the notice clears on success」「a slow older host pass cannot overwrite a newer result」 | 提示未清除；舊結果覆蓋新結果 |
+| 5 | `parseItems` 與實機形狀不符 | key = `uid`；sessionId = `chat.id`；點擊 `bot chats open <chat.id> --bot <名稱> --focus`；沒有 chat 才回 Home Chat；項目依 uid 去重；agent 只在同一對話且同一狀態時省略 | mail-identity.test.ts（9 項，實機形狀的假值） | sessionId 為 null；同一對話兩項被合併；進行中項目遮住等待中的 agent |
+| 10 | 外掛描述未寫明背景程式與直接讀取 | 描述加入「背景程式以使用者帳號執行」與「直接唯讀讀取 Orca 的群組資料庫和 Bot 頭像」 | inspect 雜湊涵蓋（文字） | 未寫明 |
+
+其他實機形狀的檢查：agent list、worktree ps、bot list、bot chats、plugin list 的欄位都已與實機輸出比對（只記欄位名稱，不記真實名稱或 id）。item 的 `status` 實機觀察到 `waiting`、`in_progress`、`planned`，未觀察到 `needs_you`／`needs-you`。
+
 ## 離線檢查（已完成，最後一次）
 
 | 檢查 | 結果 |
 |---|---|
 | `orca plugin validate plugin --json` | 通過，0 個錯誤、0 個警告（2026-12-28） |
 | `orca plugin inspect plugin --json` | 通過，列出權限與貢獻（見下方核准清單） |
-| `orca plugin test plugin --json` | 68 項全部通過（約 4 秒） |
+| `orca plugin test plugin --json` | 88 項全部通過，10 個測試檔（e1a132e，約 4.5 秒） |
 | `orca plugin check plugin --json` | 通過，兩個情境（有等待、無等待）都渲染成功 |
 | TypeScript 嚴格型別檢查（`tsc --noEmit`，Orca 的型別，使用另一份已安裝的 TypeScript 編譯器） | 通過 |
 
@@ -124,9 +153,9 @@
 | `workspace:read` | 接收工作區變更事件，讀取工作區狀態 |
 | `workspace:write` | 點群組時打開工作區；點 worker 時打開工作區或終端機 |
 
-貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 N」。
+貢獻：面板「船長室」（組件）、指令「船長室：打開面板」、事件 `agent.status.changed`、`workspace.changed`、狀態列項目「等你 ?」（尚未讀到時；讀到後顯示「等你 N」）。
 
-內容雜湊（2026-12-28 最後一次 inspect）：`44477a96ab1eed360fc033d7aa9f3a928373c7d797ed4ddcfd92672b6a52d915`。之後若再改 `plugin/` 下的任何檔案，雜湊會變，以 `orca plugin inspect plugin --json` 為準。
+內容雜湊（clean checkout：`git archive HEAD plugin` 解到暫存目錄後執行 `orca plugin inspect`，HEAD e1a132e）：`417b51a17adaa67c09959f680c872f1075f57f4916b91f4cdff88a3a164cee85`，29 個檔案。舊的 `44477a96…` 包含 git 忽略的 `plugin/.orca/` 生成檔，已棄用。協調者提供的 `2e8fc16…`（25 個檔案）與本次不符；我未核對差異來源，不採用。之後若再改 `plugin/`，以同樣方法重算。
 
 要載入（擁有者自行執行，我沒有執行）：
 
@@ -155,7 +184,7 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - 狀態列按下打開面板（指令路徑與外掛金鑰）。
 - 執行環境的 SQLite：Bun 下的 `bun:sqlite` 與 Electron 下的 `node:sqlite`。
 - 項目欄位名稱與「等我回覆」的實際數量。
-- 對話型 agent 的點擊結果（只能打開工作區）。
+- 對話型 agent 點擊：已知不符合（只打開工作區，見第 3 項）。
 - 吉祥物圖的讀取途徑（未找到）。
 - 面板與 worker 的 CPU 用量。
 - Orca 1.4.322 與本機上游原始碼（`3321bbd`）的差異。
