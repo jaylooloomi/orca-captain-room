@@ -24,9 +24,9 @@ worker 每分鐘檢查一次時間戳，只有到期時才會啟動程序。
 
 | 狀態 | 到期的讀取 | 每小時程序數 |
 |---|---|---|
-| 面板關閉 | 每 60 分鐘：`bot list`、`agent list`、每個 Bot 一次 `bot item list`；每 60 分鐘另加 `worktree ps` | 約 16（實測：16） |
-| 面板打開 | 每 2 分鐘：`agent list`；每 30 分鐘：`bot list`、每個 Bot 一次 `bot item list`；每 60 分鐘另加 `worktree ps` | 約 59（實測：59） |
-| 面板打開，每分鐘都有事件 | 同上，另外事件會提早讀 `agent list`，但兩次讀取至少相隔 60 秒 | 約 89（實測：89） |
+| 面板關閉 | 每 60 分鐘：`bot list`、`agent list`、每個 Bot 一次 `bot item list`；每 60 分鐘另加 `worktree ps` | 約 16（模擬：16） |
+| 面板打開 | 每 2 分鐘：`agent list`；每 30 分鐘：`bot list`、每個 Bot 一次 `bot item list`；每 60 分鐘另加 `worktree ps` | 約 59（模擬：59） |
+| 面板打開，每分鐘都有事件 | 同上，另外事件會提早讀 `agent list`，但兩次讀取至少相隔 60 秒 | 約 89（模擬：89） |
 
 agent 狀態只來自 `orca agent list`。事件文件寫明只涵蓋終端機的 agent，對話型不會觸發，所以不能只靠事件；事件只是提早讀取。點 worker 時才用宿主 API 查找它的終端機（`agents.list`，依 session id），找到才 `terminal.focus`，找不到時打開工作區。
 
