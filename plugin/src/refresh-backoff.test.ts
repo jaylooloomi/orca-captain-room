@@ -1,0 +1,186 @@
+// Refresher scheduling and failure rules, on a fake clock. No `orca` process; every answer is invented.
+import { assert, test } from 'orca/testing'
+import { createRefresher, type RefreshDeps } from './refresh'
+import type { Envelope } from './parse'
+
+const MINUTE = 60_000
+const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
+
+interface Opts {
+  agentListFails?: () => boolean
+  botListFails?: () => boolean
+  groupsFail?: () => boolean
+  hostFails?: () => boolean
+  /** Host call for one workspace's agents; lets a test hold or change the answer. */
+  agentsList?: (call: number) => Promise<unknown> | unknown
+  items?: Record<string, unknown[]>
+  /** When true, workspace.list reports one working workspace, so agents.list is called. */
+  busyWorkspace?: boolean
+}
+
+function harness(opts: Opts = {}) {
+  let t = 1_000_000_000
+  const cli: string[] = []
+  const host: string[] = []
+  const statuses: string[] = []
+  let groupReads = 0
+  let storageWrites = 0
+  let agentsCalls = 0
+  const timers: { fn: () => void; due: number }[] = []
+  const answer = (key: string): Envelope => {
+    if (key === 'bot list') {
+      if (opts.botListFails?.()) return { ok: false, code: 'action_failed', message: 'failed' }
+      return { ok: true, result: { bots: BOT_NAMES.map((name, i) => ({ id: `id-${i}`, name })) } }
+    }
+    if (key === 'agent list' && opts.agentListFails?.()) return { ok: false, code: 'action_failed', message: 'failed' }
+    if (key.startsWith('bot item list')) {
+      const bot = key.split(' ').pop() ?? ''
+      return { ok: true, result: { items: opts.items?.[bot] ?? [] } }
+    }
+    if (key === 'worktree ps') return { ok: true, result: { worktrees: [] } }
+    return { ok: true, result: { agents: [] } }
+  }
+  const deps: RefreshDeps = {
+    cli: async (args) => {
+      const key = args.join(' ')
+      cli.push(key)
+      return answer(key)
+    },
+    readGroups: async () => {
+      groupReads++
+      if (opts.groupsFail?.()) return { ok: false, reason: '群組資料暫時讀不到（TEST）' }
+      return { ok: true, rows: [], driver: 'node:sqlite' }
+    },
+    scanFolders: () => ({ ok: true, folders: [] }),
+    hostCall: async (method, params) => {
+      host.push(method)
+      if (method === 'workspace.list') {
+        if (opts.hostFails?.()) throw new Error('host down')
+        return { workspaces: opts.busyWorkspace ? [{ id: 'ws-1', status: { state: 'working' } }] : [] }
+      }
+      if (method === 'agents.list') {
+        agentsCalls++
+        return opts.agentsList ? opts.agentsList(agentsCalls) : { agents: [] }
+      }
+      void params
+      return {}
+    },
+    storageGet: async () => null,
+    storageSet: async () => {
+      storageWrites++
+    },
+    setStatus: async (text) => {
+      statuses.push(text)
+    },
+    post: () => undefined,
+    log: () => undefined,
+    now: () => t,
+    setTimeout: (fn, ms) => {
+      const timer = { fn, due: t + ms }
+      timers.push(timer)
+      return timer
+    },
+    clearTimeout: (handle) => {
+      const i = timers.indexOf(handle as { fn: () => void; due: number })
+      if (i >= 0) timers.splice(i, 1)
+    }
+  }
+  const refresher = createRefresher(deps)
+  async function minutes(n: number, perMinute?: () => void): Promise<void> {
+    for (let m = 0; m < n; m++) {
+      t += MINUTE
+      for (const timer of timers.filter((x) => x.due <= t)) {
+        timers.splice(timers.indexOf(timer), 1)
+        timer.fn()
+      }
+      perMinute?.()
+      await refresher.tick()
+    }
+  }
+  return {
+    refresher,
+    cli,
+    host,
+    statuses,
+    groupReads: () => groupReads,
+    storageWrites: () => storageWrites,
+    agentsCalls: () => agentsCalls,
+    minutes,
+    now: () => t
+  }
+}
+
+// ---- the status count knows when it does not know -----------------------------------------------
+test('the status bar does not say 等你 0 while the agent list has never been read', async () => {
+  const h = harness({ agentListFails: () => true })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.notEqual(h.statuses.at(-1), '等你 0', `status was ${h.statuses.at(-1)}`)
+})
+
+// ---- a failure while closed is not skipped when the panel opens ------------------------------------
+test('a failed agent list while closed keeps its backoff when the panel opens', async () => {
+  let failing = true
+  const h = harness({ agentListFails: () => failing })
+  await h.minutes(1) // closed; the agent list fails
+  failing = true
+  h.refresher.touchPanel() // the panel opens: the normal open cadence is shorter
+  const calls = h.cli.filter((c) => c === 'agent list').length
+  await h.minutes(4, () => h.refresher.heartbeat()) // minutes 2 to 5 after the failure
+  assert.equal(
+    h.cli.filter((c) => c === 'agent list').length - calls,
+    0,
+    'agent list was retried inside the 5-minute backoff'
+  )
+})
+
+// ---- storage and group reads ---------------------------------------------------------------------
+test('an unchanged group list is not written to storage every minute', async () => {
+  const h = harness()
+  h.refresher.touchPanel()
+  await h.minutes(60, () => h.refresher.heartbeat())
+  assert.ok(h.storageWrites() <= 2, `storage written ${h.storageWrites()} times in an open hour with no change`)
+})
+
+test('a failing group read backs off instead of running every minute', async () => {
+  const h = harness({ groupsFail: () => true })
+  h.refresher.touchPanel()
+  await h.minutes(10, () => h.refresher.heartbeat())
+  assert.ok(h.groupReads() <= 2, `group database read ${h.groupReads()} times in 10 open minutes`)
+})
+
+// ---- host pass: retry while open, and no overwrite by a slow old pass -----------------------------
+test('a failed host pass is retried while the panel is open, and the notice clears on success', async () => {
+  let down = true
+  const h = harness({ hostFails: () => down })
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  h.refresher.onAgentEvent()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  assert.ok(h.refresher.snapshot()?.notice?.includes('即時狀態'), 'the failure must show a notice')
+  down = false
+  await h.minutes(6, () => h.refresher.heartbeat()) // no new event: the retry must come from the panel's own timing
+  assert.equal(h.refresher.snapshot()?.notice ?? null, null, 'the notice must clear after a successful retry')
+})
+
+test('a slow older host pass cannot overwrite a newer result', async () => {
+  let resolveFirst: (v: unknown) => void = () => undefined
+  const h = harness({
+    busyWorkspace: true,
+    agentsList: (call) =>
+      call === 1
+        ? new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        : { agents: [{ orcaSessionId: 'host-s1', state: 'done', title: '完成', terminalId: 'term-1' }] }
+  })
+  // workspace.list reports one busy workspace; the first agents.list is held open.
+  h.refresher.touchPanel()
+  await h.minutes(1, () => h.refresher.heartbeat())
+  const first = h.refresher.hostPass()
+  const second = h.refresher.hostPass()
+  await new Promise((r) => setTimeout(r, 0))
+  resolveFirst({ agents: [{ orcaSessionId: 'host-s1', state: 'blocked', title: '等待', terminalId: 'term-1' }] })
+  await Promise.all([first, second])
+  assert.equal(h.refresher.snapshot()?.waiting, 0, 'the newer pass (done) must win over the older one (blocked)')
+})
