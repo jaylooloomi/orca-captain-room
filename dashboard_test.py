@@ -134,7 +134,7 @@ with sync_playwright() as engine:
                     layout.locator('.list article .actions button').first.click()
                 for upper,lower in [(True,False),(False,True),(False,False),(True,True)]:
                     layout.set_viewport_size(dict(width=width,height=2400))
-                    edges,scroll,styles=layout.evaluate("""flags=>{
+                    edges,scroll,gaps,styles=layout.evaluate("""flags=>{
                       const panes=['section','.list'].map(s=>document.querySelector(s))
                       panes.forEach((n,i)=>n.classList.toggle('overflow-test',flags[i]))
                       const cards=[...document.querySelectorAll('.grouped article')]
@@ -147,13 +147,16 @@ with sync_playwright() as engine:
                       }
                       return [[Math.min(...boxes.map(b=>b.left)),Math.max(...boxes.map(b=>b.right)),r.left,r.right],
                         panes.map(n=>n.scrollHeight>n.clientHeight),
+                        [boxes[0].top-panes[0].getBoundingClientRect().top-panes[0].clientTop,
+                         r.top-panes[1].getBoundingClientRect().top],
                         [style(cards[0],'.heading'),style(reset,'h3')]]
                     }""",[upper,lower])
-                    case=(width,theme,confirm,upper,lower,edges,scroll)
+                    case=(width,theme,confirm,upper,lower,edges,scroll,gaps)
                     if theme=='light' and not confirm and upper and not lower:
                         print(case)
                         layout.screenshot(path=out/f'reset-{width}.png')
                     assert scroll==[upper,lower],case
+                    assert abs(gaps[0]-gaps[1])<=1,case
                     baseline=baseline or edges[:2]
                     assert all(abs(a-b)<=1 for a,b in zip(edges,baseline*2)),case
                     assert styles[0]==styles[1],(case,styles)
