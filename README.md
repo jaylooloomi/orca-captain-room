@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
-  <img src="https://img.shields.io/badge/version-0.3.8-informational" alt="version 0.3.8">
+  <img src="https://img.shields.io/badge/version-0.3.9-informational" alt="version 0.3.9">
   <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
   <a href="README.zh-TW.md"><img src="https://img.shields.io/badge/lang-%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-green" alt="lang 繁體中文"></a>
 </p>
@@ -34,7 +34,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **Go to reply.** Opens Orca's built-in item page to answer there (Windows). If that page cannot be opened, the panel switches to the conversation instead.
 - **Count at a glance.** The Orca status bar, bottom right, shows how many items are waiting for you. The Needs me filter shows the same number.
 - **Edit in place.** Use the gear to change departments, pins and filters. Drag bots and departments to reorder them.
-- **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German. Only Chinese and English have been proofread by native speakers.
+- **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
 
 <p align="center">
@@ -98,7 +98,7 @@ The background program runs under your user account. It runs `orca` commands to 
 ## Limitations
 
 - Tested only on Windows 10 with Orca 1.4.322.
-- Only Chinese and English are proofread. Other translations are machine-drafted and have not been checked by native speakers.
+- Translations into the other nine languages have not been proofread by native speakers.
 - The plugin reads Orca's local data files directly, so an Orca update can change them.
 - It reads only the first page of open items for each bot, up to 100 items. When there is more, the panel shows that the data is incomplete.
 - Changes can take about a minute to appear, depending on the data source.

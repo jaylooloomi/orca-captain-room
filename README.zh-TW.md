@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
-  <img src="https://img.shields.io/badge/version-0.3.8-informational" alt="version 0.3.8">
+  <img src="https://img.shields.io/badge/version-0.3.9-informational" alt="version 0.3.9">
   <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
   <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="lang English"></a>
 </p>
@@ -33,7 +33,7 @@
 - **去回覆。** 打開 Orca 內建的項目頁，在那裡回答（Windows）。打不開時，面板會改為切換到對話。
 - **一眼看數量。** Orca 狀態列右下角顯示等你回覆的數量，信箱的「等我回覆」也顯示同一個數字。
 - **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
-- **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。只有中文與英文經過母語人士校對。
+- **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
 
 <p align="center">
@@ -97,7 +97,7 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 ## 限制
 
 - 只在 Windows 10、Orca 1.4.322 上測試過。
-- 只有中文與英文經過母語人士校對，其他語言的翻譯尚未校對。
+- 其他九種語言的翻譯尚未經母語人士校對。
 - 外掛直接讀取 Orca 的本機資料檔，Orca 更新後可能改變這些資料。
 - 每位 Bot 只讀未結案項目的第一頁，最多 100 筆。資料超過時，面板會提示資料不完整。
 - 變更通常約一分鐘內顯示，視資料來源而定。
