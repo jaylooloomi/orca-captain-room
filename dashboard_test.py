@@ -9,10 +9,27 @@ with sync_playwright() as engine:
     page = browser.new_page(locale="zh-TW", viewport={"width":700,"height":800})
     page.set_default_timeout(2500)
     page.on("pageerror",lambda error:print(error))
-    page.add_init_script("""
+    errors=[]
+    page.on("console",lambda m:errors.append(m.text) if m.type=="error" else None)
+    checker=(Path(__file__).parent/"plugin/src/strict-json.js").read_text(encoding="utf8")
+    bridge=checker.replace("export function strictJson","function strictJson")+"""
+    const wire=value=>structuredClone(strictJson(value))
+    function checked(host){
+      const {request}=host.plugin, {get,set}=host.storage
+      host.plugin.request=async (key,...args)=>{
+        const reply=await request(key,...wire(args))
+        try{return wire(reply)}
+        catch {throw Object.assign(Error("private-fixture answered with a non-JSON value"),{code:"invalid_result"})}
+      }
+      host.storage.get=async k=>wire(await get(k))
+      host.storage.set=async (k,v)=>set(k,wire(v))
+      return host
+    }
+    """
+    page.add_init_script(bridge+"""
     const projects=Array.from({length:6},(_,i)=>"Project "+(i+1))
-    const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,botName:"bot",title:"測試工作 "+i,project:projects[i%5]}]}))
-    const groups=["創意部","製作部","開發部"].map((name,i)=>({name,members:bots.slice(i*4,i*4+4)}))
+    const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,worktreeId:null,botName:"bot",title:"測試工作 "+i,project:projects[i%5]}]}))
+    const groups=["創意部","製作部","開發部"].map((name,i)=>({name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
     const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",workerCount:i===1?3:1,updatedAt:i===6?0:Date.now()-([0,5,120,1440,4320,12000][i]??10)*60000,open:{kind:"bot",botName:bots[i%13].name}}))
     window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
@@ -21,13 +38,13 @@ with sync_playwright() as engine:
     window.clearTimeout=id=>delays.delete(id)
     window.data={botsReady:true,countStatus:"live",version:1,projects,bots,mail,groups,unassigned:[]}
     window.db=location.hash?{preferences:{lead:'b1',pins:['b2','b1'],done:false},seen:{demo:true},other:42}:{}
-    window.orca={storage:{get:async k=>db[k],set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
     if(k==="captain.heartbeat")return {version:window.version||1}
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     window.last=v;return {ok:true}
-    }}}
+    }}})
     """)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
     def click(name):
@@ -124,7 +141,7 @@ with sync_playwright() as engine:
     check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")
     check("心跳版本","async()=>{const beat=[...intervals.keys()][0],n=calls['captain.snapshot'];await beat();if(calls['captain.snapshot']!==n)return false;window.version=2;await beat();window.version=1;return calls['captain.snapshot']===n+1}")
     check("頭像重試與去重","async()=>{data.bots[0].avatarKey='upload:1';await update();await update();await update();return calls['captain.avatar']===2}")
-    check("過期失敗","async()=>{data.mail[2].settledAt=Date.now()-604800001;await [...intervals.keys()][0]();return !document.querySelector('.failed')}")
+    check("過期失敗","async()=>{data.mail[2].settledAt=Date.now()-604790000;await update();const now=Date.now;Date.now=()=>now()+20000;await [...intervals.keys()][0]();Date.now=now;return !document.querySelector('.failed')}")
     page.evaluate("async()=>{data.countStatus='stale';data.notice='資料已過期，顯示上次結果';await update()}")
     check_waiting("stale")
     check("舊數字","!document.querySelector('footer b')&&document.querySelector('footer nav').innerText.includes('舊')")
@@ -145,14 +162,16 @@ with sync_playwright() as engine:
     page.evaluate("async()=>{data={countStatus:'live',groups:[],bots:[],unassigned:[],mail:[]};await update()}")
     shot("empty")
     check("空清單內距","document.querySelector('.list p').getBoundingClientRect().left>0")
-    page.evaluate("async()=>{data=null;await update()}")
+    page.evaluate("async()=>{data.invalid={field:undefined};await update()}")
+    assert any("invalid_result" in e and "non-JSON" in e for e in errors),errors
+    assert not any("private-fixture" in e for e in errors)
     shot("error")
     check("退避","async()=>{for(const ms of [5000,10000,20000,40000,60000,60000]){const [fn,d]=[...delays][0]||[];if(d!==ms)return false;delays.delete(fn);await fn()}return true}")
     check("隱藏","()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));return !intervals.size&&!delays.size}")
     page.evaluate("async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await Promise.resolve()}")
     check("卸載","()=>{dispatchEvent(new Event('pagehide'));return !intervals.size&&!delays.size}")
     english=browser.new_page(locale="en-US",viewport={"width":320,"height":680})
-    english.add_init_script("window.orca={storage:{get:async()=>null},plugin:{on(){},request:async()=>({bots:[],groups:[],mail:[],unassigned:[]})}}")
+    english.add_init_script(bridge+"window.orca=checked({storage:{get:async()=>null},plugin:{on(){},request:async()=>({bots:[],groups:[],mail:[],unassigned:[]})}})")
     english.goto(page.url)
     english.get_by_text("Choose first mate",exact=False).first.wait_for()
     page.set_viewport_size(dict(width=320,height=680))

@@ -1,3 +1,4 @@
+import { strictJson } from './strict-json.js'
 // Clicking a worker: its terminal is found by session id in its workspace's host agent list and focused;
 // otherwise the workspace is opened and the message says so. Fake host, fake I/O; no `orca` process.
 import { assert, test } from 'orca/testing'
@@ -18,7 +19,7 @@ function fakeHost(opts: HostOpts = {}) {
   const calls: { method: string; params: unknown }[] = []
   const handlers = new Map<string, (arg?: unknown) => unknown>()
   const orca = {
-    panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, fn), post: () => undefined },
+    panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))), post: (_name: string, payload: unknown) => strictJson(payload) },
     events: { on: () => undefined },
     host: {
       call: async (method: string, params: unknown) => {
@@ -34,7 +35,7 @@ function fakeHost(opts: HostOpts = {}) {
         return method === 'workspace.list' ? { workspaces: [] } : {}
       }
     },
-    storage: { get: async () => null, set: async () => undefined },
+    storage: { get: async () => null, set: async (_key: string, value: unknown) => strictJson(value) },
     commands: { register: () => undefined },
     log: () => undefined
   }

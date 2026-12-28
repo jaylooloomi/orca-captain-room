@@ -83,7 +83,8 @@ async function photos() {
           if (n.dataset.picture === k) n.replaceWith(avatar(document.createDocumentFragment(), b))
         })
       }
-    } catch {
+    } catch (error) {
+      logReadFailure('captain.avatar', error)
     } finally {
       pending.delete(k)
     }
@@ -649,6 +650,27 @@ function backgroundRender() {
   if (step === 1 && !form.querySelector('.reload') && form.querySelectorAll('.mates input').length !== bots.length)
     btn(form, t('更新名單', 'Update list'), render, 'reload')
 }
+// The frame has no logger API. Never print raw errors, payloads, paths or stack traces.
+function logReadFailure(source, error) {
+  const messages = new Map([
+    ['unknown_method', 'Unknown request method'],
+    ['timeout', 'Request timed out'],
+    ['unavailable', 'Service unavailable'],
+    ['invalid_result', 'Invalid request result'],
+    ['invalid_response', 'Invalid response'],
+    ['invalid_params', 'Invalid parameters'],
+    ['internal_error', 'Internal error'],
+    ['request_failed', 'Request failed'],
+    ['handler_error', 'Handler failed'],
+    ['host_error', 'Host error'],
+    ['permission_denied', 'Permission denied']
+  ])
+  const code = messages.has(error?.code) ? error.code : 'unknown'
+  const message = /non-JSON value/i.test(error?.message ?? '')
+    ? 'Handler answered with a non-JSON value'
+    : messages.get(code) ?? 'Read failed'
+  console.error('[CaptainRoom]', source, code, message)
+}
 async function refresh() {
   if (hidden || timer != null) return
   if (busy) {
@@ -698,7 +720,8 @@ async function refresh() {
     retry = 0
     backgroundRender()
     void photos()
-  } catch {
+  } catch (error) {
+    logReadFailure('refresh', error)
     problem = t('讀取失敗，稍後重試', 'Read failed, retrying')
     backgroundRender()
     if (!hidden)
@@ -741,7 +764,8 @@ async function heartbeat() {
     else {
       void photos()
     }
-  } catch {
+  } catch (error) {
+    logReadFailure('captain.heartbeat', error)
     warn(t('連線中斷，資料可能已過期', 'Disconnected, data may be stale'))
   }
 }

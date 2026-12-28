@@ -212,17 +212,20 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
     const best = sortMail(candidates)[0]
     const base = rows.find((m) => m.key === id) ?? rows[0]
     const first = workers[0] ?? originals.get(base.key)
+    const agent = first?.agent || base.agent
+    // Orca rejects the entire reply if an optional field is present with value undefined.
+    const { settledAt, doneAt, project, agent: itemAgent, ...item } = base
     result.push({
-      ...base,
+      ...item,
       open: best.status === 'needs-you' && base.status !== 'needs-you' ? best.open : base.open,
       key: id,
       status: best.status,
-      settledAt: best.settledAt,
-      doneAt: best.doneAt,
+      ...(best.settledAt !== undefined ? { settledAt: best.settledAt } : {}),
+      ...(best.doneAt !== undefined ? { doneAt: best.doneAt } : {}),
       updatedAt: Math.max(base.updatedAt, ...workers.map((w) => w.updatedAt)),
       workerCount: workers.length,
-      project: first?.project,
-      agent: first?.agent || base.agent
+      ...(first?.project ? { project: first.project } : {}),
+      ...(agent ? { agent } : {})
     })
   }
   return sortMail(result)

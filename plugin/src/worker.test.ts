@@ -1,3 +1,4 @@
+import { strictJson } from './strict-json.js'
 // Worker wiring tests: the real `activate` runs against a fake Orca host and fake I/O.
 // No `orca` process starts and no real Orca data is read.
 import { assert, test } from 'orca/testing'
@@ -17,8 +18,8 @@ function fakeOrca() {
   const storage = new Map<string, unknown>()
   const orca = {
     panels: {
-      handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, fn),
-      post: (name: string, payload: unknown) => posts.push({ name, payload })
+      handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))),
+      post: (name: string, payload: unknown) => posts.push({ name, payload: strictJson(payload) })
     },
     events: { on: () => undefined },
     host: {
@@ -30,7 +31,7 @@ function fakeOrca() {
     storage: {
       get: async (key: string) => storage.get(key) ?? null,
       set: async (key: string, value: unknown) => {
-        storage.set(key, value)
+        storage.set(key, strictJson(value))
       }
     },
     commands: { register: (id: string, fn: () => unknown) => commands.set(id, fn) },
@@ -190,4 +191,41 @@ test('an oversized picture is reported with its reason, so the panel can say why
   assert.equal(res.dataUrl, null)
   assert.equal(res.reason, 'too-large')
   dispose()
+})
+
+test('嚴格 JSON 檢查拒絕巢狀非 JSON 值', () => {
+  for (const value of [undefined, NaN, Infinity, -Infinity, new Map(), new Set(), new Date(), () => 1]) {
+    let rejected = false
+    try { strictJson({ rows: [{ value }] }) } catch { rejected = true }
+    assert.equal(rejected, true)
+  }
+})
+
+test('面板橋接接受合併、未合併、失敗及完成列，缺少專案與 agent 時也能傳送', async () => {
+  const f = fakeOrca()
+  const { io } = fakeIo({
+    readGroups: async () => ({ ok: true, rows: [], driver: 'node:sqlite', dispatches: new Map([['d', 'w']]) }),
+    cliAnswer(args) {
+      if (args[0] === 'agent') return ok({ agents: [
+        { orcaSessionId: 'w', state: 'waiting' },
+        { orcaSessionId: 'complete', state: 'done', updatedAt: Date.now() }
+      ] })
+      if (args[1] === 'item') return ok({ items: [
+        { uid: 'merged', status: 'in_progress', links: [{ kind: 'dispatch', ref: 'd' }] },
+        { uid: 'plain', status: 'in_progress' },
+        { uid: 'failure', status: 'planned', links: [{ kind: 'dispatch', ref: 'f', state: 'failed', settledAt: Date.now() }] }
+      ] })
+      if (args[0] === 'bot') return ok({ bots: [{ id: 'b1', name: 'Demo' }] })
+      return ok({ worktrees: [] })
+    }
+  })
+  const dispose = activate(f.orca, io, 0)
+  try {
+    await settle()
+    const snap = await f.call('captain.snapshot') as { mail: { status: string }[] }
+    assert.deepEqual(snap.mail.map(m => m.status), ['needs-you', 'failed', 'in-progress', 'done'])
+    assert.equal(f.posts.length > 0, true)
+  } finally {
+    dispose()
+  }
 })

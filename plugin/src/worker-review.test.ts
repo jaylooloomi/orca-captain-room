@@ -1,3 +1,4 @@
+import { strictJson } from './strict-json.js'
 // Worker answers that the review found wrong: a focus that did not happen, and a picture that is
 // missing for good. The worker runs with fake I/O and a fake host; no `orca` process is started.
 import { assert, test } from 'orca/testing'
@@ -12,7 +13,7 @@ function fakeOrca(focusResult: unknown = {}) {
   const handlers = new Map<string, (arg?: unknown) => unknown>()
   const hostCalls: { method: string; params: unknown }[] = []
   const orca = {
-    panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, fn), post: () => undefined },
+    panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))), post: (_name: string, payload: unknown) => strictJson(payload) },
     events: { on: () => undefined },
     host: {
       call: async (method: string, params: unknown) => {
@@ -21,7 +22,7 @@ function fakeOrca(focusResult: unknown = {}) {
         return method === 'workspace.list' ? { workspaces: [] } : {}
       }
     },
-    storage: { get: async () => null, set: async () => undefined },
+    storage: { get: async () => null, set: async (_key: string, value: unknown) => strictJson(value) },
     commands: { register: () => undefined },
     log: () => undefined
   }

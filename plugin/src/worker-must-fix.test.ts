@@ -1,3 +1,4 @@
+import { strictJson } from './strict-json.js'
 // Worker dispose: a pending agent-event timer must be cleared when the worker is disposed. Fake I/O and a
 // fake orca; the timers are captured, so no real 60-second wait happens and no `orca` process starts.
 import { assert, test } from 'orca/testing'
@@ -24,10 +25,10 @@ test('dispose clears a pending agent-event timer', async () => {
     const handlers = new Map<string, (arg?: unknown) => unknown>()
     const eventHandlers = new Map<string, () => void>()
     const orca = {
-      panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, fn), post: () => undefined },
+      panels: { handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))), post: (_name: string, payload: unknown) => strictJson(payload) },
       events: { on: (name: string, fn: () => void) => eventHandlers.set(name, fn) },
       host: { call: async () => ({}) },
-      storage: { get: async () => null, set: async () => undefined },
+      storage: { get: async () => null, set: async (_key: string, value: unknown) => strictJson(value) },
       commands: { register: () => undefined },
       log: () => undefined
     }

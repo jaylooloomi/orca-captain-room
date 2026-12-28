@@ -342,3 +342,9 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 - 唯讀抽查 21 筆未結案 dispatch 連結。ref 全部對上 dispatch_contexts.id，13 筆 latest 可對上，透過 assignee_orca_session_id 與 agent list 的 orcaSessionId 比對，兩種欄位各有 9 筆可對到當下清單。兩者均採精確比對並以 session 去重。只在既有唯讀連線讀取這兩欄，不讀派工狀態。缺欄、無對應或同一 worker 對應多項目時不猜測，保留原有同對話去重。
 - agent list 抽查 67 筆 done 和 6 筆 working 都有毫秒 updatedAt，代表 agent 紀錄更新，無法證明就是完成或進度改變的時刻。21 筆 Bot 項目也有毫秒 updatedAt，代表項目更新。失敗用項目更新時間，settledAt 只管七天期限。合併時取項目與相符 worker 最新的 updatedAt，缺值或零不拿讀取時間替代。時間單獨變動時更新時間欄，心跳沿用原排程。
 - 舊 lead 與 pins 依序去重遷移，保留既有顯示設定。storage 沒有跨鍵交易，重設先把已讀記號備份在 preferences，刪除 seen 後才刪 preferences。若中途失敗則回復，寫入也失敗時下次載入可從備份恢復。群組快取不受影響。
+
+### 面板橋接的嚴格 JSON 限制
+
+Orca 會在傳送 plugin.request 回覆前檢查整棵物件。即使只有一個巢狀欄位是 undefined，也會拒絕整份快照並回報 answered with a non-JSON value。合併列原本直接指定缺值的 settledAt、doneAt、project 與 agent，造成狀態列能更新但面板讀取失敗。現在只附上有值的選用欄位。
+
+原本的測試直接傳遞 JavaScript 物件，沒有模擬這道檢查。JSON.stringify 也會默默略過 undefined 或改寫非有限數字，不能用來驗證。worker 與無頭面板測試共用 strict-json.js，先檢查再傳遞。面板 API 無專用紀錄方法，讀取失敗時以 console.error 記錄來源、已知代碼和安全摘要，不輸出原始錯誤或資料。
