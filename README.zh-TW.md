@@ -78,8 +78,6 @@ orca plugin install jaylooloomi/orca-captain-room
 
 Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve <fingerprint>` 重跑的指令。請先看清楚外掛要求的權限（見[權限與隱私](#權限與隱私)），再核准。
 
-這個指令還沒有在乾淨的 Orca 上從頭到尾實際跑過。依 `orca plugin install` 的說明，它接受 GitHub 上的 `owner/repo` 來源。
-
 ## 使用
 
 1. 用「船長室：打開面板」指令，或點狀態列的項目，打開面板。
