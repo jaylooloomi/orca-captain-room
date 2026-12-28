@@ -225,29 +225,50 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   // A successful switch leaves one pending reveal until plugin open is actually issued.
   let revealPending = false
   let navigation = Promise.resolve()
+  let repairQueued = false
+  function repairLateSwitch() {
+    if (stopped) return
+    revealPending = true
+    if (repairQueued) return
+    repairQueued = true
+    const token = latest
+    navigation = navigation.then(async () => {
+      repairQueued = false
+      await revealIfNeeded(token)
+    })
+  }
+
+  async function revealIfNeeded(token: number) {
+    if (!stopped && revealPending && token === latest) {
+      try {
+        const shown = await showPanel(token)
+        if (!stopped && token === latest) fault('panel.open', shown.ok ? 'recovered' : 'request_failed')
+      } catch (error) {
+        if (!stopped) fault('panel.open', error === timeout ? 'timeout' : 'request_failed')
+      } finally {
+        // A failed key lookup ends this burst unless another click arrived during lookup.
+        if (token === latest && !repairQueued) revealPending = false
+      }
+    }
+  }
+
   orca.panels.handle('captain.open', (target: OpenTarget & { view?: PanelView }) => {
     const token = ++latest
     const task = navigation.then(async (): Promise<OpenResult> => {
       if (token !== latest) return { ok: false, message: '已改選其他目標' }
       const prior = view
       if (target.view) view = target.view
-      const result = await bounded(active => switchTarget(target, active)).catch(error =>
+      const result = await bounded(async active => {
+        const switched = await switchTarget(target, active)
+        if (!active() && switched.ok) repairLateSwitch()
+        return switched
+      }).catch(error =>
         error === timeout ? delayed : { ok: false, message: errorText(error, '打開失敗') }
       )
       if (stopped) return delayed
       if (result.ok) revealPending = true
       else view = prior
-      if (revealPending && token === latest) {
-        try {
-          const shown = await showPanel(token)
-          if (token === latest) fault('panel.open', shown.ok ? 'recovered' : 'request_failed')
-        } catch (error) {
-          if (!stopped) fault('panel.open', error === timeout ? 'timeout' : 'request_failed')
-        } finally {
-          // A failed key lookup ends this burst unless another click arrived during lookup.
-          if (token === latest) revealPending = false
-        }
-      }
+      await revealIfNeeded(token)
       return result
     })
     navigation = task.then(
@@ -312,8 +333,10 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     try {
       // `focused: false` means the host did not switch: the focus request was superseded or the window stayed put.
       const focus = (await orca.host.call('terminal.focus', { terminalId })) as { focused?: unknown } | null
-      if (!active()) return delayed
-      if (focus && focus.focused === false) return openWorkspaceOnly(plan.workspaceId, 'Orca 沒有把焦點切到這個終端機')
+      if (focus && focus.focused === false) {
+        if (!active()) return delayed
+        return openWorkspaceOnly(plan.workspaceId, 'Orca 沒有把焦點切到這個終端機')
+      }
       return { ok: true, message: '已切到這個 worker 的終端機' }
     } catch (error) {
       if (!active()) return delayed
@@ -330,7 +353,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       pluginKey = findPluginKey(list.result, COMMAND_OPEN)
       if (!pluginKey) return { ok: false, message: '查不到船長室外掛，請確認外掛已安裝並啟用' }
     }
-    if (token !== undefined && token !== latest) return { ok: false, message: '已改選其他目標' }
+    if (stopped || (token !== undefined && token !== latest)) return { ok: false, message: '已改選其他目標' }
     if (token !== undefined) revealPending = false
     const key = pluginKey
     const reveal = () => io.cli(['plugin', 'open', key, '--panel', PANEL_ID])

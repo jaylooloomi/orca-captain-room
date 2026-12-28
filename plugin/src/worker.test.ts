@@ -444,7 +444,10 @@ for (const [scenario, pause, late] of [
   ['重新顯示永不回傳', 'panel', false],
   ['切換永不回傳', 'switch', false],
   ['查詢金鑰逾時後才完成', 'lookup', true],
-  ['切換逾時後才完成', 'switch', true],
+  ['切換逾時後成功且已有新點擊', 'switch', true],
+  ['切換逾時後成功且沒有新點擊', 'alone', true],
+  ['切換逾時後失敗', 'failed', true],
+  ['停止後才成功', 'stopped', true],
   ['重新顯示逾時後才完成', 'panel', true],
   ['迴歸保護：慢三秒仍成功', 'slow', true],
   ['停止 worker 清除等待中的計時器', 'dispose', false]
@@ -473,6 +476,7 @@ for (const [scenario, pause, late] of [
     const f = fakeOrca()
     const lines: string[] = []
     const trace: string[] = []
+    const solo = ['alone', 'failed', 'stopped'].includes(pause)
     let blocked = false
     const { io } = fakeIo({
       cli: async args => {
@@ -480,9 +484,10 @@ for (const [scenario, pause, late] of [
           : args[2] === 'open' ? 'switch' : null
         if (!op) return ok({})
         trace.push(op === 'switch' ? args[3] : op)
-        if (!blocked && op === (pause === 'slow' || pause === 'dispose' ? 'panel' : pause)) {
+        if (!blocked && op === (solo ? 'switch' : pause === 'slow' || pause === 'dispose' ? 'panel' : pause)) {
           blocked = true
           await gate
+          if (pause === 'failed') throw new Error('failed')
         }
         return ok({ plugins: [{ pluginKey: 'demo', commands: [{ id: COMMAND_OPEN }] }] })
       }
@@ -503,6 +508,16 @@ for (const [scenario, pause, late] of [
         assert.equal(timers.size, 0)
         return
       }
+      if (solo) {
+        await advance(5000)
+        assert.deepEqual(replies, [{ ok: null, message: '切換較久，可能仍在進行' }])
+        if (pause === 'stopped') dispose()
+        release()
+        await advance(0)
+        assert.deepEqual(trace, pause === 'alone' ? ['A', 'lookup', 'panel'] : ['A'])
+        assert.equal(timers.size, 0)
+        return
+      }
       void click('B')
       await advance(pause === 'slow' ? 3000 : 4999)
       assert.equal(trace.includes('B'), false)
@@ -518,7 +533,7 @@ for (const [scenario, pause, late] of [
       const logs = [...lines]
       if (late) release()
       await advance(6000)
-      assert.deepEqual(trace, before)
+      assert.deepEqual(trace, late && pause === 'switch' ? [...before, 'panel'] : before)
       assert.deepEqual(lines, logs)
       const snap = await f.call('captain.snapshot') as { view: { activeId: string } }
       assert.equal(snap.view.activeId, 'B')
