@@ -1,0 +1,116 @@
+<h1 align="center">CaptainRoom 船長室</h1>
+
+<p align="center">
+  <b>船員去忙，你只做決定。</b><br>
+  Orca 的外掛，把 Bot、它們的工作，以及正在等你回覆的事項，集中在右側面板。少就是好。
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.3.8-informational" alt="version 0.3.8">
+  <img src="https://img.shields.io/badge/platform-windows-lightgrey" alt="platform windows">
+  <a href="README.md"><img src="https://img.shields.io/badge/lang-English-green" alt="lang English"></a>
+</p>
+
+<!-- 宣傳影片預留位置。之後換成動圖時，把下方圖片改為 docs/images/hero-zh.gif，
+     並把連結指向 docs/media/demo-zh.mp4（英文版對應 hero-en.gif 與 demo-en.mp4）。 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-departments-dark.png">
+    <img src="docs/images/zh-departments-light.png" width="900" alt="船長室在 Orca 右側欄的部門群組檢視。最上面是固定的 Bot，中間的部門卡片列出每位 Bot 目前的工作，右側是未分組卡片。底部信箱有全部、等我回覆（2）、失敗、進行中與剛完成等篩選，列出等你回覆、失敗與進行中的項目。">
+  </picture>
+</p>
+
+## 解決什麼問題
+
+同時有好幾個 Bot 在工作時，難的是看出哪一位在等你、哪一位失敗了、哪一位還在跑。船長室把這些放在同一個面板，就在對話旁邊，你只需要在有事時才回來做決定。
+
+## 功能
+
+- **三種檢視。** *部門群組* 把 Bot 依部門分卡片。*全員集合* 列出所有 Bot，有任務的排前面，其餘依名稱排序。*專案總覽* 依專案整理工作。
+- **固定的 Bot。** 最上面一列放常用的 Bot，點一下就切換到它的對話。
+- **信箱。** 篩選有全部、等我回覆、失敗、進行中與剛完成。剛完成列出 24 小時內完成的項目。在項目上點「等我回覆」，會以唯讀方式預覽問題。
+- **去回覆。** 打開 Orca 內建的項目頁，在那裡回答（Windows）。打不開時，面板會改為切換到對話。
+- **一眼看數量。** Orca 狀態列右下角顯示等你回覆的數量，信箱的「等我回覆」也顯示同一個數字。
+- **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
+- **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。只有中文與英文經過母語人士校對。
+- **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-everyone-dark.png">
+    <img src="docs/images/zh-everyone-light.png" width="440" alt="全員集合檢視：所有 Bot 列在同一份清單，有任務的排前面，每位都顯示專案與目前的工作。">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-projects-dark.png">
+    <img src="docs/images/zh-projects-light.png" width="440" alt="專案總覽檢視：Bot 依專案名稱分組，沒有進行中工作的專案列在下方。">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-settings-dark.png">
+    <img src="docs/images/zh-settings-light.png" width="440" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">
+  </picture>
+</p>
+
+## 需求
+
+- Windows 10
+- Orca 1.4.322。這是目前唯一測試過的版本。外掛清單宣告需要 `orca >= 1.4.259`，這個下限沒有驗證。
+- Git，用來 clone 這個儲存庫
+
+macOS 與 Linux 沒有驗證過，因此不宣稱支援。
+
+## 安裝
+
+儲存庫根目錄不是外掛。外掛在 `plugin/` 資料夾，清單 `orca-plugin.json` 也在那裡。所以下面這個指令行不通：
+
+```sh
+orca plugin install jaylooloomi/orca-captain-room   # 失敗：儲存庫根目錄沒有 orca-plugin.json
+```
+
+請先 clone，再用完整路徑安裝 `plugin` 資料夾：
+
+```sh
+git clone https://github.com/jaylooloomi/orca-captain-room.git
+orca plugin install <clone 的完整路徑>\plugin
+```
+
+Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve <fingerprint>` 重跑的指令。請先看清楚外掛要求的權限（見[權限與隱私](#權限與隱私)），再核准。
+
+外掛的安裝步驟已依 `orca plugin install` 的說明與 `orca plugin validate` 檢查過，但還沒有在乾淨的 Orca 上從頭到尾實際跑過。
+
+## 使用
+
+1. 用「船長室：打開面板」指令，或點狀態列的項目，打開面板。
+2. 第一次開啟時，勾選至少一位大副、選擇要顯示的部門，並選擇起始檢視。設定會立即儲存。
+3. 點 Bot、部門或工作者，切換到它的對話。點專案名稱，打開它的主要工作區。
+4. 留意「等我回覆」。先預覽問題，再按「去回覆」，在 Orca 裡回答。
+
+「重新設定」只會清除船長室自己的設定與已讀標記，不會改動 Orca 的 Bot、群組或項目。
+
+## 權限與隱私
+
+外掛要求四項權限：
+
+| 權限 | 用途 |
+|---|---|
+| `storage:own` | 保存船長室的設定、已看過的項目，以及上次成功讀到的群組名單。 |
+| `agent:read` | 接收 agent 狀態變更的事件。 |
+| `workspace:read` | 讀取專案與工作區名稱，並在點擊工作者時找到它的終端機。 |
+| `workspace:write` | 點群組、專案或工作者時，打開對應的工作區或終端機。 |
+
+背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。
+
+## 限制
+
+- 只在 Windows 10、Orca 1.4.322 上測試過。
+- 只有中文與英文經過母語人士校對，其他語言的翻譯尚未校對。
+- 外掛直接讀取 Orca 的本機資料檔，Orca 更新後可能改變這些資料。
+- 每位 Bot 只讀未結案項目的第一頁，最多 100 筆。資料超過時，面板會提示資料不完整。
+- 變更通常約一分鐘內顯示，視資料來源而定。
+
+## 更多
+
+- 技術細節、更新頻率、權限說明與回歸測試：[plugin/README.md](plugin/README.md)
+- 圖示授權：[plugin/ICON-LICENSES.md](plugin/ICON-LICENSES.md)。頭像來源：[plugin/MASCOTS.md](plugin/MASCOTS.md)
