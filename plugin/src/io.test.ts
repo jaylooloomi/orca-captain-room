@@ -85,7 +85,7 @@ test('reads bot_groups rows from a database file, read-only', async () => {
 test('a missing database is a reason, not an error', async () => {
   const res = await readGroupRowsFrom(join(scratch(), 'nope.db'))
   assert.equal(res.ok, false)
-  if (!res.ok) assert.equal(res.reason.includes('找不到'), true)
+  if (!res.ok) assert.equal(res.reason.includes('groupsNotFound'), true)
 })
 
 test('a damaged database gives a reason with the error code, and never the file path', async () => {
@@ -220,7 +220,7 @@ CREATE TABLE "item_links" (
       { uid: 'i', number: 1, owner: 'b', chat: 'c', title: '問題', updatedAt: 123, status: 'needs_you' }
     ])
     db.exec("UPDATE items SET title=''")
-    assert.equal((await readQuestions(path))?.[0].title, '（無內容）')
+    assert.equal((await readQuestions(path))?.[0].title, '')
     db.exec("INSERT INTO item_links VALUES ('i','dispatch','d',1)")
     db.exec("UPDATE items SET status='working'")
     assert.deepEqual((await readQuestions(path))?.[0].dispatchIds, ['d'])
@@ -232,7 +232,7 @@ CREATE TABLE "item_links" (
     db.exec(`UPDATE items SET closed_at=${Date.now()}`)
     assert.deepEqual((await readQuestions(path))?.[0].dispatchIds, ['d'])
     db.exec("DELETE FROM item_links")
-    assert.equal((await readQuestions(path))?.[0].status, 'done')
+    assert.deepEqual(await readQuestions(path), [])
     db.exec("UPDATE items SET closed_at=NULL,status='waiting'")
     assert.deepEqual(await readQuestions(path), [])
     db.exec('DROP TABLE items')

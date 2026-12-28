@@ -27,8 +27,8 @@ export interface SnapshotInput {
   now: number
 }
 
-export const NOTICE_GROUPS_UNAVAILABLE = '群組資料讀取失敗，目前沒有可用的部門名單'
-export const NOTICE_GROUPS_STALE = '群組資料讀取失敗，顯示上次成功讀到的名單'
+export const NOTICE_GROUPS_UNAVAILABLE = 'groupsMissing'
+export const NOTICE_GROUPS_STALE = 'groupsStale'
 
 
 /**
@@ -123,7 +123,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     members: g.memberBotIds.map((botId): BotCard => {
       const bot = botsById.get(botId)
       if (!bot) {
-        return { id: botId, name: '（不在 Bot 清單的成員）', avatarKey: null, reachable: false, workers: [] }
+        return { id: botId, name: '', avatarKey: null, reachable: false, workers: [] }
       }
       return {
         id: bot.id,
@@ -210,8 +210,8 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
   }
   for (const [id, rows] of items) {
     const workers = linked.get(id) ?? []
-    const candidates = [...rows.filter((r) => !r.linkedOnly && (r.status !== 'done' ||
-      (!r.dispatchIds?.length && input.now >= r.updatedAt && input.now - r.updatedAt < 86400000))), ...workers]
+    // A completed item supplies context only. Its agents supply all completion counts.
+    const candidates = [...rows.filter(r => !r.linkedOnly && r.status !== 'done'), ...workers]
     if (!candidates.length) continue
     const best = sortMail(candidates)[0]
     const base = rows.find((m) => m.key === id) ?? rows[0]
@@ -266,15 +266,12 @@ function recentMail(input: SnapshotInput, agents: MailItem[]): MailItem[] {
   }
   for (const [id, m] of items) {
     const rows = groups.get(id)
-    if (!rows) {
-      const at = m.doneAt ?? m.updatedAt
-      if (m.status === 'done' && !m.dispatchIds?.length && at <= input.now && input.now - at < 86400000)
-        result.push({ ...m, updatedAt: at, workerCount: 1 })
-      continue
-    }
+    if (!rows) continue
     const completions = rows.map(r => ({ at: r.doneAt!, agent: r.agent ?? '' })).sort((a,b) => b.at - a.at)
     const at = completions[0].at
+    const project = rows.find(r => r.project)?.project
     result.push({ ...m, key: id, status: 'done', updatedAt: at, doneAt: at, completions,
+      ...(project ? { project } : {}),
       workerCount: rows.length, agents: completions.map(c => c.agent), agent: completions[0].agent })
   }
   return sortMail(result)

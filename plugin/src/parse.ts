@@ -57,7 +57,7 @@ export function parseAgents(result: unknown, botByWorktree: Map<string, string>)
     const worktreeId = str(raw.worktreeId)
     rows.push({
       key: sessionId ?? `cli:${index}`,
-      title: str(raw.title) ?? str(raw.workspace) ?? '（無標題）',
+      title: str(raw.title) ?? str(raw.workspace) ?? '',
       state: normalizeState(raw.state),
       ...(str(raw.agent) ? { agent: str(raw.agent)! } : {}),
       ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
@@ -173,7 +173,7 @@ export function mailStatus(raw: unknown): MailStatus | null {
 /**
  * `orca bot item list --bot <name> --json` → result.items. Checked against the live CLI shape: `uid`
  * identifies the item, `chat.id` is its conversation (the same kind of id as an agent's
- * `orcaSessionId`), and `status` is one of Orca's statuses. A missing title becomes 「（無內容）」.
+ * `orcaSessionId`), and `status` is one of Orca's statuses. The panel localizes empty titles.
  */
 export function parseItems(result: unknown, botName: string): MailItem[] {
   const list = isObject(result) && Array.isArray(result.items) ? result.items : []
@@ -181,7 +181,7 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
   list.forEach((raw, index) => {
     if (!isObject(raw)) return
     const status = mailStatus(raw.status)
-    const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? '（無內容）'
+    const text = str(raw.title) ?? str(raw.subject) ?? str(raw.text) ?? str(raw.summary) ?? ''
     const updated = raw.updatedAt
     // Real shape (checked on the CLI): `uid` identifies the item; `chat.id` is the conversation,
     // the same kind of id as an agent's `orcaSessionId`.
@@ -307,7 +307,7 @@ export function parseGroupRows(rows: GroupRow[], strict = false): GroupRecord[] 
     }
     groups.push({
       id: str(row.id) ?? str(record.id) ?? '',
-      name: str(record.name) ?? str(row.id) ?? '（未命名部門）',
+      name: str(record.name) ?? str(row.id) ?? '',
       folderWorkspaceId: str(record.folderWorkspaceId),
       memberBotIds
     })

@@ -316,18 +316,29 @@
       header .top {height:28px;min-height:28px;margin:0;gap:3px}
       .chip, .mark, article {position:relative}
       .chip {max-width:100%}
-      .pins .chip button.flat, .mark::after {
-        position:absolute; right:-2px; top:-3px; width:16px; height:16px; min-height:0;
-        display:grid; place-items:center; padding:0; border-radius:50%; background:var(--bg);
-        border:1px solid currentColor; z-index:1; font-size:11px;
+      .pins .chip button.flat, .mark .corner {
+        position:absolute; right:-3px; top:-4px; z-index:1;
       }
+      .pins .chip button.flat {
+        display:grid; place-items:center; padding:0; width:24px; height:24px;
+        min-height:24px; border:0; background:transparent;
+      }
+      .corner {
+        display:grid; place-items:center; width:17px; height:17px; border-radius:50%;
+        color:white; background:color-mix(in srgb, var(--secondary) 72%, #383838);
+        pointer-events:none;
+      }
+      .corner svg {width:11px; height:11px; stroke-width:2.6}
       .mark {overflow:visible}
-      .mark::after {content:'';width:11px;height:11px;line-height:11px}
-      .mark[aria-pressed=true]::after {content:'✓';background:var(--fg);color:var(--bg)}
+      .mark::after {
+        content:''; position:absolute; width:24px; height:24px; top:-5px; right:-4px;
+      }
+      .mark[aria-pressed=false] .corner {background:color-mix(in srgb,var(--secondary) 48%,var(--bg))}
       .mark[aria-pressed=false], .dim {opacity:.58}
       .settingsButton.selected {background:var(--hover)}
-      .grouped article > .choice {position:absolute;right:5px;top:5px;padding:0}
-      .grouped .heading {padding-right:42px}
+      .grouped article > .choice {position:absolute;right:10px;top:8px;padding:0;min-height:28px}
+      .grouped .heading {padding-right:44px;height:28px}
+      header .breadcrumb {color:var(--secondary)}
       .list article {overflow-wrap:anywhere}
       .breadcrumb button { padding: 0 2px; min-height: 28px; }
       .breadcrumb .back { width: 28px; justify-content: center; }
@@ -538,8 +549,10 @@
         background: color-mix(in srgb, var(--fg) var(--tab-hover), var(--bg));
         color: var(--fg);
       }
-      button[aria-pressed='true'],
-      button:enabled[aria-pressed='true']:hover {
+      button[aria-pressed='true']:not(.mark),
+      button.mark.current,
+      button:enabled.mark.current:hover,
+      button:enabled[aria-pressed='true']:not(.mark):hover {
         background: color-mix(in srgb, var(--fg) 15%, var(--bg));
         color: var(--fg);
       }
@@ -740,9 +753,10 @@
       .actions button span, .list article button span, form button span, nav button span {
         white-space:normal; overflow-wrap:anywhere;
       }
-      main > nav button {padding-right:10px}
-      footer nav button.flat {padding-right:10px}
-      header .pins button[aria-pressed] {padding-right:13px}
+      main > nav button:not(:first-child), footer nav button:last-child {padding-right:17px}
+      nav button {min-height:28px}
+      footer nav button.flat:last-child {padding-right:17px}
+      header .pins button[aria-pressed] {padding-right:19px}
     </style>
   </head>
   <body>

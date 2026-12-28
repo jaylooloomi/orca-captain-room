@@ -130,7 +130,7 @@ function agentBadge(parent, row) {
     const name = agentNames.get(id) || (id ? id.replace(/(^|-)(.)/g, (_, sep, ch) => (sep ? ' ' : '') + ch.toUpperCase()) : t('Unknownagent'))
     return count > 1 ? name + ' ' + n : name
   })
-  const text = (count > 1 ? workerSummary(locale, count) : '') + names.join(t('separator'))
+  const text = (count > 1 ? workerSummary(locale, count) : '') + names.join(['zh','zh-Hant','ja'].includes(locale) ? '、' : ', ')
   badge.dataset.tip = text
   badge.setAttribute('role', 'img')
   badge.setAttribute('aria-label', text)
@@ -319,8 +319,7 @@ async function openTarget(target, m) {
   try {
     const r = await orca.plugin.request('captain.open', { ...target, view })
     if (token !== clickNumber) return
-    if (r.ok === null) return warn(traditional ? r.message : t(r.fallback ? 'SentRetryifneeded' : 'Switching'))
-    if (!r.ok) return warn(traditional ? r.message : t('Couldnotopenorsave'))
+    if (!r.ok) return warn(openMessage(r, target))
     active = target.kind === 'bot' ? target.botName : ''
     if (m?.status === 'done') {
       const recent = new Set(recentRows().map(stamp))
@@ -328,10 +327,7 @@ async function openTarget(target, m) {
       seen[stamp(m)] = true
       await orca.storage.set('seen', seen)
     }
-    problem = r.fallback ? traditional ? r.message : t('Usingconversation') :
-      r.code === 'workspace'
-        ? traditional ? r.message : t('Onlyworkspaceopened')
-        : ''
+    problem = r.fallback || r.code === 'workspace' ? openMessage(r, target) : ''
     render()
   } catch {
     warn(t('Couldnotopenorsave'))
@@ -481,7 +477,7 @@ function tasks(parent, rows) {
   for (const w of rows) {
     const task = btn(
       parent,
-      w.title,
+      w.title || missing('untitled'),
       () =>
         openTarget({
           kind: 'worker',
@@ -493,18 +489,12 @@ function tasks(parent, rows) {
     )
     task.prepend(glyph(w.state === 'working' ? 'circle-dashed' : 'circle'))
     const agent = agentBadge(task, w)
-    task.dataset.tip = [labels[w.state === 'working' ? 'in-progress' : 'needs-you'], w.title, agent].join(' · ')
+    task.dataset.tip = [labels[w.state === 'working' ? 'in-progress' : 'needs-you'], w.title || missing('untitled'), agent].join(' · ')
     task.setAttribute('aria-label', task.dataset.tip)
   }
 }
 function departmentCrest(parent, name) {
-  const kind = /開發|軟體|\bdev\b/i.test(name)
-    ? 'dev'
-    : /影音|影片|\bvideo\b/i.test(name)
-      ? 'video'
-      : /直播|\b(?:vtube|live)\b/i.test(name)
-        ? 'live'
-        : 'general'
+  const kind = crestKind(name)
   const badge = el('img', parent, 'crest')
   badge.dataset.crest = kind
   badge.alt = ''
@@ -875,7 +865,7 @@ function inbox() {
         render()
       },
       'flat',
-      filter === k
+      !editing && filter === k
     )
     if (!editing && k === 'done' && !prefs.done) n.style.visibility = 'hidden'
     if (editing && k === 'done') mark(n, 'done')
@@ -1122,7 +1112,7 @@ function departmentChoices(parent, options, change) {
       change({ ...current, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
     })
     departmentCrest(row, g.name)
-    const count = el('small', row, '', g.members.length + (locale === 'en' && g.members.length === 1 ? ' member' : t('members')))
+    const count = el('small', row, '', memberCount(locale, g.members.length))
     row.querySelector('input').before(count)
     const members = el('div', group, 'members')
     for (const member of g.members) {
@@ -1143,6 +1133,11 @@ function showSettings() {
 }
 function mark(n, key) {
   n.classList.add('mark')
+  n.setAttribute('aria-label', n.dataset.tip + ' · ' + t(prefs[key] ? 'visible' : 'hidden'))
+  n.classList.toggle('current', n.getAttribute('aria-pressed') === 'true' && key !== 'done')
+  const badge = el('i', n, 'corner')
+  badge.setAttribute('aria-hidden', 'true')
+  if (prefs[key]) badge.append(glyph('check'))
   n.setAttribute('aria-pressed', prefs[key])
   n.onclick = () => save({ ...prefs, [key]: !prefs[key] })
 }
@@ -1285,7 +1280,7 @@ function render() {
     'aside',
     root,
     'alert',
-    problem || (snap?.notice ? traditional ? snap.notice : t('Incompletedata') : '')
+    problem || noticeText(snap?.notice)
   ).setAttribute('role', 'status')
   if (!snap) {
     if (!problem) el('p', root, '', t('Loading'))
@@ -1321,7 +1316,7 @@ function render() {
       else label(chip, t('Missingbot'))
       if (editing) {
       const remove = btn(chip, '', () => toggleBot(id), 'flat')
-      remove.append(glyph('x'))
+      el('i', remove, 'corner').append(glyph('x'))
       remove.dataset.tip =
         b && available(prefs.pins).length === 1 ? lastReason : t('Remove') + (b?.name || 'Bot')
       remove.setAttribute('aria-label', remove.dataset.tip)
@@ -1366,7 +1361,7 @@ function backgroundRender() {
   if (!draft || !root.querySelector('form')) return render()
   pendingForm = true
   root.querySelector('aside').textContent =
-    problem || (snap?.notice ? traditional ? snap.notice : t('Incompletedata') : '')
+    problem || noticeText(snap?.notice)
   const form = root.querySelector('form')
   if (
     step === 1 &&
@@ -1455,6 +1450,10 @@ async function refresh() {
       return
     }
     snap = reply
+    for (const group of snap.groups) group.name ||= missing('unnamed')
+    for (const row of [...snap.mail, ...(snap.recent ?? [])]) {
+      row.text ||= missing(row.key.startsWith('agent:') ? 'untitled' : 'noContent')
+    }
     checkDetail?.()
     const key = JSON.stringify(
       [

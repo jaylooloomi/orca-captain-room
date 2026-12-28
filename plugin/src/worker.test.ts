@@ -161,7 +161,7 @@ test('when the plugin is not in `plugin list`, the command says so and opens not
   })
   const dispose = activate(f.orca, io, 0)
   const message = await f.commands.get(COMMAND_OPEN)?.()
-  assert.equal(typeof message === 'string' && message.includes('查不到'), true)
+  assert.equal(typeof message === 'string' && message.startsWith('CaptainRoom · '), true)
   assert.equal(
     cliCalls.some((c) => c.startsWith('plugin open')),
     false
@@ -351,7 +351,7 @@ for (const cold of [true, false]) {
       if (cold) {
         assert.equal(first.loading, true)
         assert.equal(first.countStatus, 'unknown')
-        assert.ok(first.notice.includes('尚未讀到'))
+        assert.ok(first.notice.includes('Loading'))
         assert.deepEqual(first.bots, [])
       } else assert.equal(first.bots[0].name, 'Before')
       release()
@@ -426,7 +426,7 @@ for (const [scenario, pauseAt, outcomes, expected, restored] of [
         replies,
         outcomes.map((success, i) => ({
           ok: success === true,
-          message: success === null ? '已改選其他目標' : success ? '已打開這個對話' : 'failed ' + ids[i]
+          message: success === null ? 'superseded' : success ? 'conversationOpened' : 'chatFailed'
         }))
       )
       assert.deepEqual(trace, expected)
@@ -510,7 +510,7 @@ for (const [scenario, pause, late] of [
       }
       if (solo) {
         await advance(5000)
-        assert.deepEqual(replies, [{ ok: null, message: '切換較久，可能仍在進行' }])
+        assert.deepEqual(replies, [{ ok: null, message: 'delayed' }])
         if (pause === 'stopped') dispose()
         release()
         await advance(0)
@@ -524,8 +524,8 @@ for (const [scenario, pause, late] of [
       if (pause === 'slow') release()
       await advance(pause === 'slow' ? 0 : 1)
       assert.ok(trace.includes('B'), '後續點擊不應等待舊指令')
-      const success = { ok: true, message: '已打開這個對話' }
-      assert.deepEqual(replies, [pause === 'switch' ? { ok: null, message: '切換較久，可能仍在進行' } : success, success])
+      const success = { ok: true, message: 'conversationOpened' }
+      assert.deepEqual(replies, [pause === 'switch' ? { ok: null, message: 'delayed' } : success, success])
       assert.equal(lines.filter(line => line.includes('panel.open timeout')).length,
         pause === 'panel' || pause === 'lookup' ? 1 : 0)
       assert.equal(timers.size, 0)
@@ -642,4 +642,28 @@ test('同修訂換圖淘汰舊快取，過時的要求不會取得另一張圖',
   } finally {
     dispose()
   }
+})
+
+test('重啟先用上次面板語言，讀寫失敗仍能切換', async () => {
+  const f = fakeOrca()
+  const { io } = fakeIo()
+  const status = () => (f.hostCalls.filter(c => c.method === 'statusBar.update').at(-1)?.params as {text:string}).text
+  let stop = activate(f.orca, io, 0)
+  await f.call('captain.snapshot', {locale:'zh-Hant'})
+  await settle()
+  assert.equal(await f.orca.storage.get('panelLanguage'), 'zh-Hant')
+  stop()
+  f.hostCalls.length = 0
+  stop = activate(f.orca, io, 0)
+  await settle()
+  assert.ok(status().startsWith('等你'))
+  stop()
+  const fail = () => { throw Error('storage unavailable') }
+  Object.assign(f.orca.storage, { get: fail, set: fail })
+  stop = activate(f.orca, io, 0)
+  await settle()
+  await f.call('captain.snapshot', {locale:'ja'})
+  await settle()
+  assert.ok(status().startsWith('要返信'))
+  stop()
 })

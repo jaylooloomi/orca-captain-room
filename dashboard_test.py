@@ -1,4 +1,14 @@
 from pathlib import Path
+import re
+
+# Translation catalogs and tests contain localized text. Runtime modules send codes.
+for source in [*Path('plugin/src').glob('*.ts'), Path('plugin/src/dashboard.js')]:
+    if source.name.endswith('.test.ts') or source.name == 'status-label.ts':
+        continue
+    for line in source.read_text(encoding='utf8').splitlines():
+        if not line.strip().startswith(('//','/*','*')):
+            assert not re.search('[一-鿿]',line.split('//')[0]), (source,line)
+
 from playwright.sync_api import sync_playwright
 import tempfile
 import subprocess
@@ -113,15 +123,35 @@ with sync_playwright() as engine:
         sample.wait_for_selector('.heading')
         assert sample.evaluate('document.documentElement.lang')==lang
         assert sample.evaluate('''()=>Object.values(messages).every(row=>row.length===11&&row.every(s=>
-          s.trim() && JSON.stringify(s.match(/[{][^}]+[}]/g))===JSON.stringify(row[0].match(/[{][^}]+[}]/g)))) &&
-          ['zh-TW','zh-Hant','zh-HK','zh-CN','zz'].map(language).join()==='zh-Hant,zh-Hant,zh-Hant,zh,en' &&
+          /\\p{L}/u.test(s) && JSON.stringify(s.match(/[{][^}]+[}]/g))===JSON.stringify(row[0].match(/[{][^}]+[}]/g)))) &&
+          ['zh-TW','zh-Hant','zh-HK','zh-MO','zh-Hans','zh-CN','zz'].map(language).join()==='zh-Hant,zh-Hant,zh-Hant,zh-Hant,zh,zh,en' &&
           Object.values(messages).every(row=>row.every((s,i)=>[1,2,4].includes(i)||!/[一-鿿]/.test(s)))''')
         for width in [320,700]:
             sample.set_viewport_size(dict(width=width,height=800))
             sample.locator('.settingsButton').click()
             assert sample.evaluate('''()=>[...document.querySelectorAll('nav,header,.list,nav button span,.actions button span')].every(n=>n.scrollWidth<=n.clientWidth+1)'''),(lang,width)
+            assert sample.evaluate('''()=>[...document.querySelectorAll('.corner')].every(icon=>{
+              const rect=icon.getBoundingClientRect(), button=icon.closest('button')
+              const label=button.closest('.chip')?.querySelector('button span:last-child') || button.querySelector('span:last-of-type')
+              return rect.width===17 && rect.height===17 && button.offsetHeight>=24 && button.offsetWidth>=24 &&
+                (!label || label.getBoundingClientRect().right<=rect.left+1)
+            }) && [...document.querySelectorAll('.grouped .choice input')].every(n=>{
+              const r=n.getBoundingClientRect(), card=n.closest('article'), h=card.querySelector('.heading').getBoundingClientRect()
+              return Math.abs((r.top+r.bottom-h.top-h.bottom)/2)<1 && Math.abs(card.getBoundingClientRect().right-r.right-11)<1
+            })'''),(lang,width)
             sample.screenshot(path=out/f'{lang}-{width}.png')
             sample.keyboard.press('Escape')
+        assert sample.evaluate('''async()=>{
+          const request=orca.plugin.request
+          for (const code of ['noHome','noWorkspace','cliTimeout']) {
+            orca.plugin.request=async(k,...args)=>k==='captain.open'?{ok:false,message:code}:request(k,...args)
+            await openTarget({kind:'bot',botName:'Demo'})
+            if(document.querySelector('aside').textContent!==messages[code][languages.indexOf(locale)])return false
+          }
+          data.notice='groupsStale'
+          await update()
+          return document.querySelector('aside').textContent===t('groupsStale')
+        }'''),lang
         sample.close()
     page.add_init_script(fixture)
     for locale,names in [("en-US",["Departments","Everyone","Projects"]),("zh-TW",["部門群組","全員集合","專案總覽"])]:

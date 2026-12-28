@@ -93,7 +93,7 @@ test('CLI agent rows get their bot from the worktree; folder chats are marked as
     isBotChat: false
   })
   assert.equal(rows[1].botName, null)
-  assert.equal(rows[1].title, '（無標題）')
+  assert.equal(rows[1].title, '')
   assert.equal(rows[2].isBotChat, true)
   assert.equal(rows[2].botName, 'bot-alpha')
   assert.equal(rows[3].state, 'done')
@@ -148,7 +148,7 @@ test('only needs-you and in-progress items are kept; other statuses are dropped'
   assert.equal(items[0].sessionId, 'orca_session_id:aaa')
   assert.equal(items[1].key, 'u3')
   assert.equal(items[1].updatedAt, 7)
-  assert.equal(items[2].text, '（無內容）')
+  assert.equal(items[2].text, '')
 })
 
 test('a blocked or waiting agent needs a reply; a working agent is in progress; done is neither', () => {
@@ -377,14 +377,14 @@ test('a group click opens its folder workspace with the folder: key; without one
   assert.deepEqual(planOpen({ kind: 'group', folderWorkspaceId: 'fw-1', name: 'Demo Group' }), {
     type: 'workspace',
     workspaceId: 'folder:fw-1',
-    note: '群組工作區'
+    note: 'groupWorkspace'
   })
   assert.equal(planOpen({ kind: 'group', folderWorkspaceId: null, name: 'Demo Group' }).type, 'none')
 })
 
 test('a worker opens by its session and worktree; the terminal is looked up when clicked', () => {
   const plan = planWorker({ kind: 'worker', sessionId: 'orca_session_id:aaa', worktreeId: 'wt-1', botName: null })
-  assert.deepEqual(plan, { type: 'worker', sessionId: 'orca_session_id:aaa', workspaceId: 'wt-1', note: '這個 worker' })
+  assert.deepEqual(plan, { type: 'worker', sessionId: 'orca_session_id:aaa', workspaceId: 'wt-1', note: 'worker' })
 })
 
 test('a worker with nothing to open refuses instead of guessing', () => {
@@ -412,13 +412,35 @@ test('混合派工在全部只有一列，進行中一人，剛完成兩人且�
   assert.equal(snap.recent?.[0].updatedAt, 95)
 })
 
-test('剛完成只額外計算無派工的近期完成項目，排除家目錄與過期資料', () => {
+test('剛完成只計家目錄外的 Agent，無派工完成項目不進任何清單', () => {
+  const a = worker({ key:'a', sessionId:'a', state:'done', completedAt:90 })
   const snap = buildSnapshot({
     bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now: 86400001,
-    agents: [worker({ state:'done', inBotHome:true, completedAt:90 })],
+    dispatches: new Map([['first','a'],['second','b']]),
+    agents: [a, worker({ key:'b', sessionId:'b', state:'done', completedAt:95 }),
+      worker({ key:'home', state:'done', inBotHome:true, completedAt:90 }),
+      worker({ key:'old', state:'done', completedAt:1 })],
     items: [item({ key:'solo', status:'done', updatedAt:95 }),
-      item({ key:'old', status:'done', updatedAt:1 }),
-      item({ key:'linked', status:'done', updatedAt:95, dispatchIds:['ref'] })]
+      item({ key:'working', status:'in-progress' }),
+      item({ key:'mixed', status:'in-progress', dispatchIds:['second'] }),
+      item({ key:'linked', status:'done', updatedAt:95, dispatchIds:['first'] })]
   })
-  assert.deepEqual(snap.recent?.map(m => m.key), ['solo'])
+  assert.deepEqual(snap.recent?.map(m => m.key), ['mixed','linked'])
+  assert.equal(snap.recent?.reduce((sum,m) => sum + (m.workerCount || 1), 0), 2)
+  assert.deepEqual(snap.mail.map(m => m.key).sort(), ['linked','mixed','working'])
+  assert.equal(snap.mail.find(m => m.key === 'working')?.workerCount, 1)
+})
+
+test('十七位完成 Agent 加六個無派工完成項目仍只計十七人', () => {
+  const agents = Array.from({ length: 17 }, (_, i) =>
+    worker({ key: 'agent'+i, sessionId: 'agent'+i, state:'done', completedAt: 90 }))
+  const snap = buildSnapshot({
+    bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now:100,
+    agents, dispatches: new Map([['ref','agent0']]),
+    items: [item({ key:'mixed', status:'in-progress', dispatchIds:['ref'] }),
+      ...Array.from({length:6}, (_,i) => item({key:'solo'+i, status:'done', updatedAt:95}))]
+  })
+  assert.equal(snap.recent?.reduce((sum,m) => sum + (m.workerCount || 1), 0), 17)
+  assert.equal(snap.mail.filter(m => m.status === 'done').length, 16)
+  assert.equal(snap.mail.filter(m => m.status === 'in-progress').length, 1)
 })

@@ -19,7 +19,7 @@ export type Plan =
  */
 export function planBot(botName: string): Plan {
   if (!botName.trim()) {
-    return { type: 'none', reason: '這一列沒有對應的 Bot，無法打開' }
+    return { type: 'none', reason: 'noBot' }
   }
   return { type: 'bot-home', botName }
 }
@@ -35,9 +35,9 @@ export function botChatOpenArgs(chatId: string, botName: string): string[] {
  */
 export function planGroup(target: Extract<OpenTarget, { kind: 'group' }>): Plan {
   if (!target.folderWorkspaceId) {
-    return { type: 'none', reason: `「${target.name}」沒有資料夾工作區，無法打開` }
+    return { type: 'none', reason: 'noFolder' }
   }
-  return { type: 'workspace', workspaceId: folderWorkspaceKey(target.folderWorkspaceId), note: '群組工作區' }
+  return { type: 'workspace', workspaceId: folderWorkspaceKey(target.folderWorkspaceId), note: 'groupWorkspace' }
 }
 
 /**
@@ -46,10 +46,10 @@ export function planGroup(target: Extract<OpenTarget, { kind: 'group' }>): Plan 
  */
 export function planWorker(target: Extract<OpenTarget, { kind: 'worker' }>): Plan {
   if (target.worktreeId?.startsWith('folder:')) {
-    return { type: 'workspace', workspaceId: target.worktreeId, note: '資料夾工作區（打開的是工作區，不是對話）' }
+    return { type: 'workspace', workspaceId: target.worktreeId, note: 'folderWorkspace' }
   }
-  if (target.worktreeId) return { type: 'worker', sessionId: target.sessionId, workspaceId: target.worktreeId, note: '這個 worker' }
-  return { type: 'none', reason: '這個 worker 查不到工作區，無法打開' }
+  if (target.worktreeId) return { type: 'worker', sessionId: target.sessionId, workspaceId: target.worktreeId, note: 'worker' }
+  return { type: 'none', reason: 'noWorkspace' }
 }
 
 export function planOpen(target: OpenTarget): Plan {
@@ -63,7 +63,7 @@ export function planOpen(target: OpenTarget): Plan {
       return planBot(target.botName)
     }
     case 'project':
-      return { type: 'workspace', workspaceId: target.workspaceId, note: '專案主要工作區' }
+      return { type: 'workspace', workspaceId: target.workspaceId, note: 'projectWorkspace' }
     case 'group':
       return planGroup(target)
     case 'worker':

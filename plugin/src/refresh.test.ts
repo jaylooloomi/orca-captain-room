@@ -65,6 +65,7 @@ function harness(overrides: Overrides = {}) {
     },
     post: (waiting) => posts.push(waiting),
     log: () => {},
+    locale: 'zh-Hant',
     now: () => t,
     setTimeout: (fn, ms) => {
       const timer = { fn, due: t + ms }
@@ -707,4 +708,21 @@ test('只有 CLI 時不標舊，同一項目下一次提問可再出現', async 
   await h.minutes(60)
   assert.equal(h.refresher.snapshot()?.waiting, 1)
   assert.equal(h.refresher.snapshot()?.countStatus, 'live')
+})
+
+test('完成時資料庫缺少派工連結，沿用命令列對應並保留專案', async () => {
+  const h = harness({
+    worktrees: [{worktreeId:'wt', repo:'Demo'}],
+    agents: [{ orcaSessionId:'s', worktreeId:'wt', state:'done', updatedAt:999_999_000 }],
+    dispatches: new Map([['d','s']]),
+    items: { 'bot-01': [{ uid:'i', status:'working', links:[{kind:'dispatch',ref:'d'}] }] },
+    readQuestions: async () => [{
+      uid:'i', owner:'id-0', chat:'home', title:'Demo', updatedAt:999_999_500, status:'done'
+    }]
+  })
+  await h.refresher.tick()
+  const recent = h.refresher.snapshot()?.recent
+  assert.equal(recent?.length, 1)
+  assert.equal(recent?.[0].key, 'i')
+  assert.equal(recent?.[0].project, 'Demo')
 })
