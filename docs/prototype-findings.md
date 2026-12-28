@@ -322,6 +322,12 @@ orca plugin install "<repo>/captain-prototype/plugin" --approve <指紋>
 ## 完整版補充（2026-12-28）
 
 - 使用者已確認試驗版能切到指定 Bot、群組與對話型 worker。終端機型仍待實測。
-- 逐 Bot 的預設 item 查詢只找到 20 筆 dispatch 連結，沒有 failed。加上 `--all --limit 1000` 後，已結案的項目也能讀到，觀察到 4 筆 failed。只取 `links[].kind=dispatch` 且 `state=failed`，用 ref 去重，保留 title、agent、settledAt，點開所屬項目的對話。stopped 不算失敗。唯讀資料庫 worker_dispatches 有 6 筆 failed，但缺少直接對應 Bot 項目對話的欄位，兩者涵蓋範圍不同。只使用 CLI 連結，不推測其他失敗。每個 Bot 只讀一頁，沒有連結或超出該頁的紀錄可能遺漏。
+- 初版調查（下方修正已取代此查詢）。逐 Bot 的預設 item 查詢只找到 20 筆 dispatch 連結，沒有 failed。加上 `--all --limit 1000` 後，已結案的項目也能讀到，觀察到 4 筆 failed。只取 `links[].kind=dispatch` 且 `state=failed`，用 ref 去重，保留 title、agent、settledAt，點開所屬項目的對話。stopped 不算失敗。唯讀資料庫 worker_dispatches 有 6 筆 failed，但缺少直接對應 Bot 項目對話的欄位，兩者涵蓋範圍不同。只使用 CLI 連結，不推測其他失敗。每個 Bot 只讀一頁，沒有連結或超出該頁的紀錄可能遺漏。
 - agent 狀態仍只取 agent list。只有明確 done 且 updatedAt 距現在未滿 24 小時才進剛完成。專案顯示 worktree ps 的 repo，無法連回工作樹的信件不猜專案。
 - 上游根目錄 LICENSE 為 MIT，20 款內建頭像對應 renderer 的 bot-mascots.ts 清單，使用 mobile/assets/bot-mascots 的透明 WebP 縮圖。未找到資產另訂條款。來源版本與原授權見 plugin/MASCOTS.md。
+
+### PR #2 複查後的規則
+
+- 唯讀比對 132 筆 latest 與 ref 不同的派工連結。逐一用 bot item show 與 bot item list 比對，state 全數相符。再用唯讀 worker_dispatches 核對，原派工 succeeded、後續 failed 的兩筆均顯示 failed，原派工 stopped、後續 succeeded 的一筆顯示 completed。故使用連結當下的 state，外掛不查 latest 或另讀派工表。
+- bot item list --help 明載預設只列未結案，每頁最多 100 筆。改用 --limit 100，不加 --all。回傳 nextCursor 時提示不完整並將計數標為未知，不加開程序。原先指定 1000 超過上限，不能視為保證讀到 1000 筆。
+- 排除結案、已重做與結算超過七天的失敗，無 settledAt 保留。背景每分鐘以快取檢查，面板心跳也獨立判斷。捲動區關閉瀏覽器自動捲動錨定，避免列高變動抵銷還原的位置。

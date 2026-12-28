@@ -90,6 +90,10 @@ export function createRefresher(deps: RefreshDeps) {
   let statusFails = 0
   let statusRetryAt = NEVER
   let bots: BotInfo[] = []
+  let botsReady = false
+  const incomplete = new Set<string>()
+  const expired = (m: MailItem) =>
+    m.status === 'failed' && m.settledAt !== undefined && deps.now() - m.settledAt > 7 * 86400000
   let projects = new Map<string, string>()
   let botByWorktree = new Map<string, string>()
   let folders: BotFolder[] = []
@@ -238,8 +242,10 @@ export function createRefresher(deps: RefreshDeps) {
     if (structureDue || itemsDue) {
       const res = await deps.cli(['bot', 'list'])
       if (res.ok) {
+        botsReady = true
         bots = parseBotList(res.result)
         const names = new Set(bots.map((b) => b.name))
+        for (const name of incomplete) if (!names.has(name)) incomplete.delete(name)
         for (const name of itemsByBot.keys()) if (!names.has(name)) itemsByBot.delete(name)
       } else {
         botsOk = false
@@ -276,9 +282,13 @@ export function createRefresher(deps: RefreshDeps) {
       const itemsStart = deps.now()
       let allOk = botsOk
       for (const bot of bots) {
-        const res = await deps.cli(['bot', 'item', 'list', '--all', '--limit', '1000', '--bot', bot.name])
-        if (res.ok) itemsByBot.set(bot.name, parseItems(res.result, bot.name))
-        else allOk = false
+        const res = await deps.cli(['bot', 'item', 'list', '--limit', '100', '--bot', bot.name])
+        if (res.ok) {
+          const page = res.result as { nextCursor?: unknown }
+          if (page?.nextCursor) incomplete.add(bot.name)
+          else incomplete.delete(bot.name)
+          itemsByBot.set(bot.name, parseItems(res.result, bot.name))
+        } else allOk = false
       }
       if (allOk) {
         itemsAt = deps.now()
@@ -294,6 +304,7 @@ export function createRefresher(deps: RefreshDeps) {
 
   function notices(): string[] {
     const out: string[] = []
+    if (incomplete.size) out.push('部分 Bot 超過 100 筆，只顯示第一頁，信箱與數量不完整')
     if (stale.structure) out.push(NOTICE_STRUCTURE_STALE)
     if (stale.agents) out.push(agentsAt === null ? NOTICE_AGENTS_UNKNOWN : NOTICE_AGENTS_STALE)
     if (stale.items) out.push(itemsAt === null ? NOTICE_ITEMS_UNKNOWN : NOTICE_ITEMS_STALE)
@@ -322,6 +333,7 @@ export function createRefresher(deps: RefreshDeps) {
     const now = deps.now()
     const next = buildSnapshot({
       bots,
+      botsReady,
       avatarKeys,
       groups: groupsRead,
       cachedGroups,
@@ -331,9 +343,9 @@ export function createRefresher(deps: RefreshDeps) {
           ? { ...a, botName: botByWorktree.get(a.worktreeId) ?? null, project: projects.get(a.worktreeId) ?? '' }
           : a
       ),
-      items: [...itemsByBot.values()].flat(),
+      items: [...itemsByBot.values()].flat().filter((m) => !expired(m)),
       notices: notices(),
-      itemsAt,
+      itemsAt: incomplete.size ? null : itemsAt,
       agentsAt,
       itemsStale: stale.items,
       agentsStale: stale.agents,
@@ -389,7 +401,7 @@ export function createRefresher(deps: RefreshDeps) {
     busy = (async () => {
       try {
         const changed = await cliPass()
-        if (changed || !snapshot) await publish()
+        if (changed || !snapshot || snapshot.mail.some(expired)) await publish()
         await syncStatus()
       } catch (error) {
         deps.log(`cli pass failed: ${errorText(error)}`)

@@ -8,6 +8,7 @@ const MINUTE = 60_000
 const BOT_NAMES = Array.from({ length: 13 }, (_, i) => `bot-${String(i + 1).padStart(2, '0')}`)
 
 interface Overrides {
+  nextCursor?: string
   cliFails?: (key: string) => boolean
   storageSetFails?: boolean
   items?: Record<string, unknown[]>
@@ -30,7 +31,7 @@ function harness(overrides: Overrides = {}) {
     if (key === 'agent list') return ok({ agents: [] })
     if (key.startsWith('bot item list')) {
       const bot = key.split(' ').pop() ?? ''
-      return ok({ items: overrides.items?.[bot] ?? [] })
+      return ok({ nextCursor: overrides.nextCursor, items: overrides.items?.[bot] ?? [] })
     }
     return ok({})
   }
@@ -105,7 +106,10 @@ test('a panel that sends heartbeats stays open past five minutes, so events stil
   const before = h.cliCalls.filter((c) => c === 'agent list').length
   h.refresher.onAgentEvent()
   await h.minutes(2, () => h.refresher.heartbeat())
-  assert.ok(h.cliCalls.filter((c) => c === 'agent list').length > before, 'an event after the idle period must bring a read')
+  assert.ok(
+    h.cliCalls.filter((c) => c === 'agent list').length > before,
+    'an event after the idle period must bring a read'
+  )
 })
 
 test('a heartbeat starts no CLI process', async () => {
@@ -211,6 +215,7 @@ test('stale mail is marked in the status bar, not shown as a live count', async 
   await h.minutes(1, () => h.refresher.heartbeat())
   failItems = true
   await h.minutes(31, () => h.refresher.heartbeat())
+  assert.equal(h.refresher.snapshot()?.countStatus, 'stale')
   assert.equal(h.statuses.at(-1), '等你 1（資料舊）')
 })
 
@@ -235,4 +240,32 @@ test('a failing storage write does not stop the snapshot from being published', 
 test('a row with no bot name never becomes a bot click target', async () => {
   const { planBot } = await import('./route')
   assert.equal(planBot('未標示 Bot').type, 'none')
+})
+test('未結案單頁上限與不完整提示', async () => {
+  const h = harness({ nextCursor: 'more' })
+  await h.refresher.runCli()
+  assert.equal(
+    h.cliCalls.some((k) => k.startsWith('bot item list --limit 100 --bot')),
+    true
+  )
+  assert.equal(h.refresher.snapshot()?.notice?.includes('100'), true)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
+})
+test('七天邊界後不必重查即移除失敗', async () => {
+  const h = harness({
+    items: { 'bot-01': [{ links: [{ kind: 'dispatch', state: 'failed', settledAt: 1000000000 - 604800000 }] }] }
+  })
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.mail.length, 1)
+  const n = h.cliCalls.length
+  await h.minutes(1)
+  assert.equal(h.cliCalls.length, n)
+  assert.equal(h.refresher.snapshot()?.mail.length, 0)
+})
+
+test('Bot 清單讀取失敗不代表大副被刪除', async () => {
+  const h = harness({ cliFails: (k) => k === 'bot list' })
+  await h.refresher.runCli()
+  assert.equal(h.refresher.snapshot()?.botsReady, false)
+  assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
 })

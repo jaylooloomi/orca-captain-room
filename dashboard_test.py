@@ -14,9 +14,17 @@ with sync_playwright() as engine:
     const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,botName:"bot",title:"測試工作 "+i,project:projects[i%5]}]}))
     const groups=["創意部","製作部","開發部"].map((name,i)=>({name,members:bots.slice(i*4,i*4+4)}))
     const mail=Array.from({length:20},(_,i)=>({key:"k"+i,botName:bots[i%13].name,text:i%3?"確認下一次更新內容":"測試超長內容".repeat(20),agent:"Agent",project:projects[i%5],status:i<2?"needs-you":i===2?"failed":i<17?"in-progress":"done",updatedAt:Date.now(),open:{kind:"bot",botName:bots[i%13].name}}))
-    window.data={projects,bots,mail,groups,unassigned:[]}
+    window.calls={};window.intervals=new Map();window.delays=new Map()
+    window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
+    window.clearInterval=id=>intervals.delete(id)
+    window.setTimeout=(fn,ms)=>{delays.set(fn,ms);return fn}
+    window.clearTimeout=id=>delays.delete(id)
+    window.data={botsReady:true,countStatus:"live",version:1,projects,bots,mail,groups,unassigned:[]}
     window.db={}
     window.orca={storage:{get:async k=>db[k],set:async(k,v)=>db[k]=structuredClone(v)},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    calls[k]=(calls[k]||0)+1
+    if(k==="captain.heartbeat")return {version:window.version||1}
+    if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     window.last=v;return {ok:true}
     }}}
@@ -28,6 +36,11 @@ with sync_playwright() as engine:
         assert page.evaluate("['body','main','header','section','.list','form'].every(s=>{const n=document.querySelector(s);return !n||n.scrollWidth<=n.clientWidth})"),name
         page.screenshot(path=out/(name+".png"))
     page.select_option("select","b0")
+    failures=[]
+    def check(name,expr):
+        if not page.evaluate(expr): failures.append(name)
+    stable="async()=>{const s=document.querySelector('select');s.focus();await update();return document.activeElement===s&&s.value==='b0'}"
+    check("引導焦點",stable)
     shot("guide1")
     click("下一步")
     shot("guide2")
@@ -39,6 +52,7 @@ with sync_playwright() as engine:
     click("設定")
     page.locator("input").nth(3).check()
     page.locator("input").nth(4).check()
+    check("設定焦點",stable)
     click("儲存")
     assert page.evaluate("db.preferences.pins.length")==2
     assert page.locator(".row").count()==20
@@ -62,14 +76,34 @@ with sync_playwright() as engine:
     assert page.locator(".row.muted").count()==1 and page.locator(".row").count()==3
     click("全部")
     click("群組模式")
-    page.evaluate("async()=>{data.notice='資料已過期，顯示上次結果';await update()}")
+    check("即時紅圈","document.querySelector('footer b')?.textContent==='2'")
+    check("捲動","async()=>{document.querySelector('.list').scrollTop=120;await update();return document.querySelector('.list').scrollTop===120}")
+    check("捲動錨點","async()=>{const list=document.querySelector('.list');list.scrollTop=120;await update();const n=document.querySelector('.list');void n.offsetHeight;n.firstChild.style.height='18px';void n.offsetHeight;const y=n.scrollTop;n.firstChild.style.height='';return y===120}")
+    check("心跳版本","async()=>{const beat=[...intervals.keys()][0],n=calls['captain.snapshot'];await beat();if(calls['captain.snapshot']!==n)return false;window.version=2;await beat();window.version=1;return calls['captain.snapshot']===n+1}")
+    check("頭像重試與去重","async()=>{data.bots[0].avatarKey='upload:1';await update();await update();await update();return calls['captain.avatar']===2}")
+    check("過期失敗","async()=>{data.mail[2].settledAt=Date.now()-604800001;await [...intervals.keys()][0]();return !document.querySelector('.failed')}")
+    page.evaluate("async()=>{data.countStatus='stale';data.notice='資料已過期，顯示上次結果';await update()}")
     shot("stale")
+    check("舊數字","!document.querySelector('footer b')&&document.querySelector('footer nav').innerText.includes('舊')")
+    page.evaluate("async()=>{data.notice='';data.bots=data.bots.slice(1);data.botsReady=false;await update()}")
+    check("尚未讀到 Bot","!document.querySelector('header').innerText.includes('重新選擇')")
+    page.evaluate("async()=>{data.botsReady=true;data.countStatus='live';await update()}")
+    shot("missing")
+    check("大副遺失","document.querySelector('header').innerText.includes('重新選擇')")
+    page.evaluate("async()=>{data.mail=[];data.countStatus='unknown';await update()}")
+    shot("unknown")
+    check("未知","document.querySelector('footer nav').innerText.includes('?')&&document.querySelector('.list').innerText.includes('尚未讀到')")
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
-    page.evaluate("async()=>{data={groups:[],bots:[],unassigned:[],mail:[]};await update()}")
+    page.evaluate("async()=>{data={countStatus:'live',groups:[],bots:[],unassigned:[],mail:[]};await update()}")
     shot("empty")
+    check("空清單內距","document.querySelector('.list p').getBoundingClientRect().left>0")
     page.evaluate("async()=>{data=null;await update()}")
     shot("error")
+    check("退避","async()=>{for(const ms of [5000,10000,20000,40000,60000,60000]){const [fn,d]=[...delays][0]||[];if(d!==ms)return false;delays.delete(fn);await fn()}return true}")
+    check("隱藏","()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));return !intervals.size&&!delays.size}")
+    page.evaluate("async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await Promise.resolve()}")
+    check("卸載","()=>{dispatchEvent(new Event('pagehide'));return !intervals.size&&!delays.size}")
     english=browser.new_page(locale="en-US",viewport={"width":320,"height":680})
     english.add_init_script("window.orca={storage:{get:async()=>null},plugin:{on(){},request:async()=>({bots:[],groups:[],mail:[],unassigned:[]})}}")
     english.goto(page.url)
@@ -77,3 +111,4 @@ with sync_playwright() as engine:
     page.set_viewport_size(dict(width=320,height=680))
     assert page.locator("body").evaluate("n=>n.scrollWidth===320")
     browser.close()
+    assert not failures,failures

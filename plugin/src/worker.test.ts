@@ -73,7 +73,12 @@ test('the panel heartbeat keeps the worker in open mode and starts no process', 
   const dispose = activate(f.orca, io, 0)
   await settle()
   const before = cliCalls.length
-  for (let i = 0; i < 5; i++) f.call('captain.heartbeat')
+  const snapshot = await f.call('captain.snapshot') as {version:number}
+  for (let i = 0; i < 5; i++) {
+    const pulse = await f.call('captain.heartbeat') as {version:number}
+    assert.equal(typeof pulse.version,'number')
+    assert.equal(pulse.version,snapshot.version)
+  }
   await settle()
   assert.equal(cliCalls.length, before, 'a heartbeat must not start any orca process')
   dispose()

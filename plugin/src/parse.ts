@@ -166,9 +166,16 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
     // the same kind of id as an agent's `orcaSessionId`.
     const chat = isObject(raw.chat) ? raw.chat : null
     const chatId = chat ? str(chat.id) : null
-    if (Array.isArray(raw.links))
-      raw.links.forEach((link, i) => {
+    const links = Array.isArray(raw.links) ? raw.links.filter((l) => isObject(l) && l.kind === 'dispatch') : []
+    if (raw.status !== 'done' && raw.status !== 'canceled' && raw.closedAt == null)
+      links.forEach((link, i) => {
         if (!isObject(link) || link.kind !== 'dispatch' || link.state !== 'failed') return
+        const start = link.startedAt
+        if (
+          typeof start === 'number' &&
+          links.some((other) => typeof other.startedAt === 'number' && other.startedAt > start)
+        )
+          return
         items.push({
           key: 'failure:' + (str(link.ref) ?? JSON.stringify([botName, raw.uid ?? index, i])),
           botName,
@@ -176,6 +183,7 @@ export function parseItems(result: unknown, botName: string): MailItem[] {
           agent: str(link.agent) ?? '',
           status: 'failed',
           updatedAt: typeof link.settledAt === 'number' ? link.settledAt : 0,
+          ...(typeof link.settledAt === 'number' ? { settledAt: link.settledAt } : {}),
           sessionId: chatId,
           open: { kind: 'bot', botName, chatId }
         })

@@ -2,7 +2,7 @@
 
 第一次開啟先選大副、確認 Orca 群組，再進入面板。沒有群組時請先在 Orca 建立。大副固定在最前面，齒輪可改選大副與其他固定 Bot。預設使用群組模式，信箱顯示等我回覆、失敗（有才顯示）與進行中。引導最後一步可選「全部顯示」，也能在設定分別開啟全員模式、專案模式與剛完成。
 
-點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。專案名稱只作分類。信箱的等我回覆依來源更新，點開不會清掉。剛完成保留未滿 24 小時的 done，點過會變淡。失敗只列每個 Bot 一頁（要求上限 1000 筆）的項目所連結的 failed 派工，可能漏掉更舊或無連結的失敗。Agent 或專案不明時顯示破折號。
+點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。專案名稱只作分類。信箱的等我回覆依來源更新，點開不會清掉。剛完成保留未滿 24 小時的 done，點過會變淡。每個 Bot 只讀未結案項目的第一頁，最多 100 筆。有下一頁時提示資料不完整，等我回覆顯示問號。失敗只列未結案、沒有較晚啟動派工的 failed 連結，結算超過七天即移除，無結算時間則保留。Agent 或專案不明時顯示破折號。
 
 上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](MASCOTS.md)。找不到圖片時顯示中性圖示。面板依瀏覽器系統語言顯示繁中或英文，沿用 Orca 主題。
 
@@ -58,3 +58,16 @@ orca plugin inspect plugin --json
 `test` 與 `check` 在本機執行程式碼，未經沙箱（`orca plugin test` 的說明）。只對自己信任的程式碼執行。
 
 在儲存庫根目錄執行 `python dashboard_test.py` 可用 Python Playwright 與無頭 Edge 檢查 HTML 互動並產生假資料截圖。Orca 的 check 不會操作 HTML 畫面。完整版尚未安裝實測，macOS 尚未測試，外掛本身的授權待定。
+
+## 面板回歸測試
+
+在儲存庫根目錄執行 `orca plugin test plugin --json`，再用裝有 Playwright 的 Python 與 Edge 執行 `python dashboard_test.py`。後者只載入本機 HTML 和假資料，輸出目錄會印在第一行。HTML 的 DOM、捲動、瀏覽器事件及計時器需要瀏覽器，Orca 的元件測試工具無法掛載它。
+
+| 行為 | Orca 測試 | 瀏覽器測試 |
+|---|---|---|
+| 未知與過期數字 | refresh.test.ts 檢查來源、分頁與 countStatus | 問號、舊數字、即時紅圈與空清單 |
+| 讀取失敗退避 | refresh-backoff.test.ts 檢查背景退避 | 快照依序等待 5、10、20、40、60 秒，持續失敗維持 60 秒 |
+| 心跳補抓 | worker.test.ts 比對版本與程序數 | 同版不補抓，異版補抓 |
+| 同一頭像只讀一次、暫時失敗重試 | worker.test.ts 驗證頭像讀取與重試 | 多處引用同圖，首次失敗、再次成功、後續不重抓 |
+| 隱藏與卸載 | worker.test.ts 檢查背景計時器清理 | visibilitychange、pagehide 清空心跳與重試 |
+| 點擊目標 | worker-click.test.ts、logic.test.ts、dashboard.test.ts 驗證路由與信件 | 點 Bot、群組、worker，切換篩選及已讀 |

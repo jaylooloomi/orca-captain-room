@@ -31,6 +31,9 @@ let snap,
   timer,
   busy = false,
   again = false
+let beat,
+  hidden = false,
+  pendingForm = false
 function el(tag, parent, cls = '', text = '') {
   const n = document.createElement(tag)
   n.className = cls
@@ -201,7 +204,10 @@ function inbox() {
   const foot = el('footer', root),
     nav = el('nav', foot),
     list = el('div', foot, 'list')
-  const mail = snap.mail.filter((m) => m.status !== 'done' || (prefs.done && Date.now() - m.updatedAt < 86400000))
+  const mail = snap.mail.filter((m) => {
+    if (m.status === 'failed') return m.settledAt == null || Date.now() - m.settledAt <= 604800000
+    return m.status !== 'done' || (prefs.done && Date.now() - m.updatedAt < 86400000)
+  })
   if (filter === 'failed' && !mail.some((m) => m.status === 'failed')) filter = 'all'
   for (const [k, title] of Object.entries(labels)) {
     const count = mail.filter((m) => m.status === k).length
@@ -217,7 +223,11 @@ function inbox() {
       'flat',
       filter === k
     )
-    if (count) el(k === 'needs-you' ? 'b' : 'span', n, '', count)
+    if (k === 'needs-you' && snap.countStatus !== 'live') {
+      const value = snap.countStatus === 'stale' ? count + t(' 舊', ' old') : '?'
+      el('span', n, '', value)
+      n.setAttribute('aria-description', value)
+    } else if (count) el(k === 'needs-you' ? 'b' : 'span', n, '', count)
   }
   for (const m of mail) {
     if (filter !== 'all' && filter !== m.status) continue
@@ -238,9 +248,11 @@ function inbox() {
     label(row, m.project || '—', 'meta')
     label(row, m.agent || '—', 'meta')
   }
-  if (!list.childElementCount) el('p', list, '', empty)
+  if (!list.childElementCount)
+    el('p', list, '', snap.countStatus === 'unknown' ? t('尚未讀到完整資料', 'Complete data not yet available') : empty)
 }
 function setup() {
+  pendingForm = false
   const f = el('form', root)
   f.onsubmit = (e) => e.preventDefault()
   const names = [
@@ -272,7 +284,10 @@ function setup() {
       c = el('input', l)
     c.type = 'checkbox'
     c.checked = value
-    c.onchange = () => change(c.checked)
+    c.onchange = () => {
+      change(c.checked)
+      if (pendingForm) render()
+    }
     if (b) avatar(l, b)
     label(l, name)
   }
@@ -309,6 +324,11 @@ function setup() {
     f,
     !step ? t('儲存', 'Save') : step === 3 ? names[3] : t('下一步', 'Next'),
     async () => {
+      if (!bots.some((b) => b.id === draft.lead)) {
+        if (step) step = 1
+        render()
+        return
+      }
       if (step && step < 3) {
         step++
         render()
@@ -350,6 +370,13 @@ function render() {
     const h = el('header', root)
     el('small', h, '', t('固定在最上面（自己勾選）', 'Pinned bots'))
     const pins = el('div', h, 'pins')
+    if (snap.botsReady && !bots.some((b) => b.id === prefs.lead)) {
+      btn(pins, t('找不到大副，重新選擇', 'First mate missing. Choose again'), () => {
+        draft = structuredClone(prefs)
+        step = 0
+        render()
+      })
+    }
     for (const id of new Set([prefs.lead, ...prefs.pins])) {
       const b = bots.find((b) => b.id === id)
       if (b) person(pins, b, true)
@@ -388,13 +415,27 @@ function render() {
   root.querySelectorAll('section,.list,form,header').forEach((n, i) => (n.scrollTop = old[i] || 0))
   root.querySelectorAll('button,select,input')[index]?.focus({ preventScroll: true })
 }
+function backgroundRender() {
+  if (!draft || !root.querySelector('form')) return render()
+  pendingForm = true
+  root.querySelector('aside').textContent =
+    problem || (snap?.notice ? t(snap.notice, 'Some data is unavailable or out of date') : '')
+  // A failed first read can leave an empty selector. Let the user request fresh options.
+  const form = root.querySelector('form')
+  if (
+    !form.querySelector('.reload') &&
+    bots.some((b) => ![...form.querySelectorAll('option')].some((o) => o.value === b.id)) &&
+    form.querySelector('select')
+  )
+    btn(form, t('更新名單', 'Update list'), render, 'reload')
+}
 async function refresh() {
+  if (hidden || timer != null) return
   if (busy) {
     again = true
     return
   }
   busy = true
-  clearTimeout(timer)
   try {
     if (!prefs && !draft) {
       prefs = await orca.storage.get('preferences')
@@ -414,12 +455,19 @@ async function refresh() {
       active = bots.find((b) => b.id === prefs.lead)?.name || ''
     problem = ''
     retry = 0
-    render()
+    backgroundRender()
     void photos()
   } catch {
     problem = t('讀取失敗，稍後重試', 'Read failed, retrying')
-    render()
-    timer = setTimeout(refresh, Math.min(60000, 2000 * 2 ** retry++))
+    backgroundRender()
+    if (!hidden)
+      timer = setTimeout(
+        () => {
+          timer = null
+          return refresh()
+        },
+        Math.min(60000, 5000 * 2 ** retry++)
+      )
   } finally {
     busy = false
     if (again) {
@@ -429,16 +477,34 @@ async function refresh() {
   }
 }
 orca.plugin.on('captain.changed', refresh)
-setInterval(async () => {
+async function heartbeat() {
+  if (hidden) return
+  if (!draft && snap?.mail.some((m) => m.status === 'done' || m.status === 'failed')) render()
   try {
     const r = await orca.plugin.request('captain.heartbeat')
-    if (problem || !snap || snap.version !== r.version) void refresh()
+    if (problem || !snap || snap.version !== r.version) return refresh()
     else {
       void photos()
-      if (!draft && snap.mail.some((m) => m.status === 'done')) render()
     }
   } catch {
     warn(t('連線中斷，資料可能已過期', 'Disconnected, data may be stale'))
   }
-}, 60000)
-void refresh()
+}
+function pause() {
+  hidden = true
+  clearInterval(beat)
+  clearTimeout(timer)
+  timer = null
+}
+function resume() {
+  if (!hidden && beat) return
+  hidden = false
+  beat = setInterval(heartbeat, 60000)
+  void refresh()
+}
+window.addEventListener('pagehide', pause)
+window.addEventListener('pageshow', () => {
+  if (!document.hidden) resume()
+})
+document.addEventListener('visibilitychange', () => (document.hidden ? pause() : resume()))
+if (!document.hidden) resume()

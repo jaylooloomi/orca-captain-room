@@ -47,6 +47,7 @@ export type CountStatus = 'live' | 'stale' | 'unknown'
 
 /** One line of the mail-style list. */
 export interface MailItem {
+  settledAt?: number
   project?: string
   agent?: string
   key: string
@@ -61,6 +62,7 @@ export interface MailItem {
 }
 
 export interface Snapshot {
+  botsReady?: boolean
   bots?: BotCard[]
   projects?: string[]
   groups: GroupCard[]

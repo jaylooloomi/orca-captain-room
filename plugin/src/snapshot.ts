@@ -3,6 +3,7 @@ import type { BotCard, CountStatus, GroupCard, MailItem, MailStatus, OpenTarget,
 import { sortMail, sortWorkers, type BotInfo, type GroupRecord } from './parse'
 
 export interface SnapshotInput {
+  botsReady?: boolean
   projects?: string[]
   bots: BotInfo[]
   /** botId → `<botId>:<avatarRevision>`, for bots with an uploaded picture. */
@@ -144,6 +145,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   )
   return {
     projects: input.projects ?? [],
+    botsReady: input.botsReady??false,
     bots: input.bots.map((b) => ({
       id: b.id,
       name: b.name,
