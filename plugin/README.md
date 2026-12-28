@@ -1,39 +1,39 @@
 # CaptainRoom 船長室
 
-第一次開啟先依序勾選一位以上的大副、選擇要顯示的部門，再選顯示模式。沒有群組時請先在 Orca 建立。預設只開群組模式，可分別開啟全員與專案模式。剛完成預設開啟，既有選擇不變。
+第一次開啟先依序勾選一位以上的大副、選擇要顯示的部門，再選顯示模式。沒有群組時請先在 Orca 建立。預設只開部門群組，可分別開啟全員集合與專案總覽。剛完成預設開啟，既有選擇不變。
 
 固定列和設定共用「＋」清單，按勾選順序排列。按 Esc、再按「＋」或點外面即可關閉。舊版的大副會排在原固定名單最前面。設定立即儲存，開關可分別調整模式和信箱。重新設定需再次確認，只清除外掛的 preferences 和 seen，不變更 Orca 資料。
 
 同一項目與可唯一對應的派工 worker 合為一列，狀態優先順序為等我回覆、失敗、進行中、剛完成。多位 worker 顯示數量。只有 worker 等回覆時，點信件會開啟最近更新的待回覆 worker；項目本身在等回覆時先顯示預覽，其餘項目開啟對話。點上方 worker 仍可直接開啟。信箱紅圈和狀態列都計算合併後的待回覆列數。右側為最近更新時間，滑過可看完整時間，缺值顯示破折號。
 
-點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。點專案名稱開啟主要工作區，找不到時停用並提示。信箱的等我回覆依來源更新，點開不會清掉。剛完成排除 Bot 自己的資料夾對話，保留未滿 24 小時的 done，點過會變淡。每個 Bot 只讀未結案項目的第一頁，最多 100 筆。有下一頁時提示資料不完整，等我回覆顯示問號。失敗只列未結案、沒有較晚啟動派工的 failed 連結，結算超過七天即移除，無結算時間則保留。Agent 或專案不明時顯示破折號。
+點 Bot、群組或 worker 切換對話。找不到 worker 終端機時會嘗試開啟工作區。點專案名稱開啟主要工作區，找不到時停用並提示。信箱的進行中、失敗和剛完成各自加總與列狀態相同的 worker 人數，沒有符合的 worker 時該列算一人。等我回覆以工作列計數，依來源更新，點開不會清掉。剛完成排除 Bot 自己的資料夾對話，保留未滿 24 小時的 done，點過會變淡。每個 Bot 只讀未結案項目的第一頁，最多 100 筆。有下一頁時提示資料不完整，等我回覆顯示問號。失敗只列未結案、沒有較晚啟動派工的 failed 連結，結算超過七天即移除，無結算時間則保留。Agent 或專案不明時顯示破折號。
 
-上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](MASCOTS.md)。操作圖示與 Agent 圖示隨外掛附帶，來源及授權見 [ICON-LICENSES.md](ICON-LICENSES.md)。滑過 Agent 圖示或用鍵盤聚焦工作列可查看完整名稱。合併列顯示最多三種圖示、其餘種類數與工作總數。找不到圖片時顯示中性圖示。面板依瀏覽器系統語言顯示繁中或英文，沿用 Orca 主題。
+上傳圖片由背景程式讀取。內建頭像來源與 MIT 授權見 [MASCOTS.md](MASCOTS.md)。操作圖示與 Agent 圖示隨外掛附帶，來源及授權見 [ICON-LICENSES.md](ICON-LICENSES.md)。滑過 Agent 圖示或用鍵盤聚焦工作列可查看完整名稱。合併列依人數顯示前三種 Agent 與各自人數（窄面板前兩種），其餘以 +N 表示剩餘人數。找不到圖片時顯示中性圖示。面板依瀏覽器系統語言顯示繁中或英文，沿用 Orca 主題。
 
-## 0.3.4 操作
+## 0.3.5 操作
 
 設定和引導頁會隨面板調整寬度。「工作檢視」的模式開關和「顯示的部門」以分隔線區分。模式、信箱分類和固定列以柔和底色標示選取。原有設定與四項權限不變。
 
-群組模式從 620 像素起，左欄依指定順序列出部門，右欄依序列出未分組、自由船員。右欄空白時部門使用全寬。較窄時改為單欄，部門在前。拖曳標題或按 Alt 加上下方向鍵可調整部門順序。全員和專案模式沿用原排法。
+部門群組從 620 像素起，左欄依指定順序列出部門，右欄依序列出未分組、自由船員。右欄空白時部門使用全寬。較窄時改為單欄，部門在前。拖曳標題或按 Alt 加上下方向鍵可調整部門順序。全員集合和專案總覽沿用原排法。
 
 「自由船員」是沒有 Bot 負責的 Agent。三種模式和信箱以水手圖示標示。
 
 - 「未分組」列出還沒加入任何群組的 Bot，包含已固定的 Bot。隱藏部門不會改變歸屬。資料過期或無法確認成員時暫不顯示這張卡。可在卡內拖曳、用鍵盤換順序或恢復自動排序。
-- 在主畫面的固定列拖動 Bot。在群組模式拖部門標題調整部門順序，拖成員只能移到同部門。移動滿 5 像素才開始拖曳，放開就存。靠近上下邊緣會自動捲動。拖動卡片或分隔線時按 Esc 可取消。設定頁的「顯示的部門」可恢復部門原本順序。鍵盤可聚焦後按 Alt 加方向鍵。手動排過的部門可按「恢復自動排序」，讓沒在工作的 Bot 排到後面。設定只存識別碼，沿用舊固定列，沒有自訂順序的清單沿用原排序。
+- 在主畫面的固定列拖動 Bot。在部門群組拖部門標題調整部門順序，拖成員只能移到同部門。移動滿 5 像素才開始拖曳，放開就存。靠近上下邊緣會自動捲動。拖動卡片或分隔線時按 Esc 可取消。設定頁的「顯示的部門」可恢復部門原本順序。鍵盤可聚焦後按 Alt 加方向鍵。手動排過的部門可按「恢復自動排序」，讓沒在工作的 Bot 排到後面。設定只存識別碼，沿用舊固定列，沒有自訂順序的清單沿用原排序。
 - 設定依序是固定在最上面的 Bot、工作檢視和信箱。「信箱顯示『剛完成』」列出 24 小時內做完的工作。
 - 非 Windows 平台不直接讀取項目資料庫，使用 CLI 更新，面板開啟時每 30 分鐘、關閉時每 60 分鐘一次。平台限制本身不會讓信箱標記為資料舊。
 - Windows 上面板開啟和關閉都每 60 秒在背景程序內唯讀查詢 bot-items.sqlite。待答與進行中項目以資料庫為準，結案後從這兩類移除。確認已回覆時，同一 Bot 對話的快取等待會一併移除，獨立工作不受影響。背景程式在最小間隔允許時補查一次 Agent 清單。回覆後五分鐘內，同對話的等待必須有晚於回覆的更新時間才顯示。若已恢復工作或有新提問則正常顯示。五分鐘後依下一次正常清單更新，不額外啟動程序。空白標題顯示「（無內容）」。新 Bot 要等 Bot 清單更新才會顯示，不影響其他 Bot。派工以精確識別碼合併，失敗資訊沿用 CLI，「剛完成」沿用 agent 清單。小視窗查到已回覆或不存在時立刻移除。相同或更舊的待答紀錄不會重新出現，直到項目離開待答或有更新時間較晚的提問。欄位不符或讀取失敗時顯示舊資料提示，改用原排程的 CLI 快取（開啟 30 分鐘，關閉 60 分鐘），每分鐘再試資料庫。獨立的 agent 狀態仍按下表更新。以 13 個 Bot 計，每小時程序數仍為 16／59／89，未計回覆後補查、手動開啟詳情、重試及名單變動。
 
 ## 0.3.2 操作
 
-- 引導第二步和設定共用部門清單。只影響群組模式。預設全開，設定立即儲存，寫入失敗還原。全部關閉時可按「去設定」。
+- 引導第二步和設定共用部門清單。只影響部門群組。預設全開，設定立即儲存，寫入失敗還原。全部關閉時可按「去設定」。
 - 拖動信箱上方分隔線，放開後記住比例。也可聚焦後按上下鍵、Home 或 End。雙擊恢復六成。重新設定會一併清除比例與隱藏名單。
 - 點項目本身的「等我回覆」才執行一次唯讀的 `orca bot item show`。只顯示目前問題與選項，附件僅顯示數量。按「關閉」、Esc 或點外面取消。按「去回覆」時，Windows 背景程式會透過作業系統打開 `orca://` 連結，讓 Orca 內建項目頁取代船長室，可在該頁選答案。缺少有效編號、系統無法送出連結或其他平台會提示原因並改開對話。若送出逾時，頁面可能已開啟，因此只提示重試，不切換對話。系統接收連結後，外掛無法確認頁面是否載入。外掛不送出答案。
 - 專案列表依現有工作樹資料產生，可能包含側欄已隱藏的專案。未傳回主要工作區時無法開啟。
 
 ### English
 
-Choose departments during setup or in Settings. This affects Groups only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
+Choose departments during setup or in Settings. This affects Departments only. Drag the divider or use the arrow keys, Home and End. Double-click to reset it. Select a project to open its main workspace. For an item marked Needs me, review the read-only preview and choose Go to reply to answer in the conversation. Worker requests still open directly. Recent excludes completed bot home chats. Avatar changes appear automatically within about a minute. The previous picture stays visible while the next one loads.
 
 ## 檔案
 

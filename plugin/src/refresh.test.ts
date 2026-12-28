@@ -287,7 +287,7 @@ test('Bot 清單讀取失敗不代表大副被刪除', async () => {
   assert.equal(h.refresher.snapshot()?.countStatus, 'unknown')
 })
 
-async function linkedMail(status: string) {
+async function linkedMail(status: string, mixed = false) {
   const h = harness({
     dispatches: new Map([
       ['d', 's'],
@@ -296,9 +296,9 @@ async function linkedMail(status: string) {
     ]),
     agents: ['s', 't', 'u', 'v'].map((orcaSessionId, index) => ({
       orcaSessionId,
-      updatedAt: 12345 + index,
-      state: orcaSessionId === 'v' ? 'working' : 'blocked',
-      agent: 'Demo',
+      updatedAt: (mixed ? 999_990_000 : 12345) + index,
+      state: orcaSessionId === 'v' ? 'working' : mixed ? 'done' : 'blocked',
+      agent: mixed && orcaSessionId === 'v' ? 'Active' : 'Demo',
       title: 'Same'
     })),
     items: {
@@ -309,7 +309,7 @@ async function linkedMail(status: string) {
           status,
           chat: { id: 'home' },
           links: [
-            { kind: 'dispatch', ref: 'old', latest: 'd', state: 'failed' },
+            { kind: 'dispatch', ref: 'old', latest: 'd', state: mixed ? 'done' : 'failed' },
             { kind: 'dispatch', ref: 'e' },
             { kind: 'dispatch', ref: 'f' }
           ]
@@ -327,8 +327,8 @@ test('只有 worker 等回覆時，開啟最近更新的待回覆 worker，略�
   const { row } = await linkedMail('in_progress')
   assert.equal(row.updatedAt, 12348)
   assert.equal(row.status, 'needs-you')
-  assert.equal(row.workerCount, 3)
-  assert.deepEqual(row.agents, ['Demo'])
+  assert.equal(row.workerCount, 2)
+  assert.deepEqual(row.agents, ['Demo', 'Demo'])
   assert.deepEqual(row.open, { kind: 'worker', sessionId: 't', worktreeId: null, botName: null })
 })
 
@@ -339,6 +339,14 @@ test('項目與 worker 都等回覆時開項目對話，狀態列與信箱同時
   assert.equal(snap.mail.filter((m) => m.status === 'needs-you').length, 2)
   assert.equal(snap.waiting, 2)
   assert.equal(statusText, '等你 2')
+})
+
+test('進行中的合併列只計入仍在工作的 worker', async () => {
+  const { row } = await linkedMail('in_progress', true)
+  assert.equal(row.status, 'in-progress')
+  assert.equal(row.workerCount, 1)
+  assert.equal(row.agent, 'Active')
+  assert.equal(row.agents, undefined)
 })
 
 function renameFixture() {

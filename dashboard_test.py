@@ -61,7 +61,7 @@ with sync_playwright() as engine:
       return host
     }
     """
-    page.add_init_script(bridge+"""
+    fixture=bridge+"""
     const projects=Array.from({length:6},(_,i)=>"Project "+(i+1))
     const bots=Array.from({length:13},(_,i)=>({id:"b"+i,name:i===4?"04 特別長的測試名稱".repeat(6):"0"+i+" "+["設計","編輯","工程","企劃"][i%4],reachable:true,avatarKey:"mascot:"+["A1","B1","D1","E1","F1","G1","H1"][i%7],workers:i%2?[]:[{state:"working",agent:"Agent",sessionId:"s"+i,worktreeId:null,botName:"bot",title:"測試工作 "+i,projectId:"p"+i%5,project:projects[i%5]}]}))
     const groups=["Demo Live","Demo Video","Demo Dev"].map((name,i)=>({id:"g"+i,name,folderWorkspaceId:null,members:bots.slice(i*4,i*4+4)}))
@@ -105,7 +105,42 @@ with sync_playwright() as engine:
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     window.last=v;return {ok:true}
     }}})
-    """)
+    """
+    page.add_init_script(fixture)
+    for locale,names in [("en-US",["Departments","Everyone","Projects"]),("zh-TW",["部門群組","全員集合","專案總覽"])]:
+        narrow=browser.new_page(locale=locale,viewport={"width":320,"height":800})
+        narrow.add_init_script(fixture+"""
+        Object.assign(db.preferences,{everyone:true,projects:true,hiddenGroups:["g1"],groupOrder:["g2","g1","g0"]})
+        Object.assign(data.mail[2],{agents:["claude","claude"],workerCount:2})
+        Object.assign(data.mail[3],{agents:["","codex",""],workerCount:3})
+        const types=["gemini","codex","claude","pi"]
+        Object.assign(data.mail[4],{agents:types.concat(types),workerCount:8})
+        """)
+        narrow.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri()+"#saved")
+        narrow.wait_for_selector(".heading")
+        assert [n.splitlines()[0] for n in narrow.locator(".heading").all_inner_texts()][:2]==["Demo Dev","Demo Live"]
+        for name in names:
+            assert narrow.get_by_text(name,exact=True).evaluate("n=>n.scrollWidth<=n.clientWidth && n.getBoundingClientRect().right<=320 && n.offsetHeight<=32")
+        badges=narrow.locator(".row .agent")
+        assert badges.nth(0).inner_text()==""
+        assert badges.nth(2).inner_text()=="x2"
+        assert badges.nth(3).locator("svg[data-icon=bot]").count()==1
+        if locale=="en-US":
+            assert badges.nth(3).get_attribute("aria-label")=="3 workers: Unknown agent 2, Codex 1"
+        assert badges.nth(4).locator(".more").inner_text()=="+4"
+        assert badges.nth(4).evaluate("n=>n.previousElementSibling.previousElementSibling.offsetWidth>=48")
+        narrow.set_viewport_size({"width":700,"height":800})
+        narrow.wait_for_function("document.querySelectorAll('.row .agent')[4].innerText.includes('+2')")
+        narrow.evaluate("""async()=>{
+          data.mail=data.mail.slice(3,9).map((m,i)=>({...m,agents:i?[]:["claude","claude"],workerCount:i===0?2:i===1?0:1}))
+          await update()
+        }""")
+        working=narrow.get_by_role("button",name="Working" if locale=="en-US" else "進行中",exact=True)
+        assert working.inner_text().endswith("7")
+        assert working.get_attribute("data-tip")==("7 workers, 6 tasks" if locale=="en-US" else "7 位 worker，6 項工作")
+        working.click()
+        assert badges.count()==6
+        narrow.close()
     page.add_init_script("window.coldStart=true;window.details="+details)
     page.goto((Path(__file__).parent/"plugin/src/dashboard.html").resolve().as_uri())
     page.add_style_tag(content=".dark{--orca-background:#0a0a0a;--orca-card:#171717;--orca-foreground:#f0f0f0;--orca-muted-foreground:#acacac}")
@@ -183,15 +218,15 @@ with sync_playwright() as engine:
     assert page.evaluate("db.preferences.pins.join() === 'b2,b0' && db.preferences.done")
     check_crests(".heading")
     agents=page.locator(".row .agent")
-    assert agents.nth(1).get_attribute("aria-label")=="3 位 worker：Claude、Codex"
-    assert agents.nth(1).inner_text()=="3"
+    assert agents.nth(1).get_attribute("aria-label")=="3 位 worker：Codex 2、Claude 1"
+    assert agents.nth(1).locator(".workerCount").all_text_contents()==["x2","x1"]
     assert agents.nth(1).locator("svg").count()==2
     assert agents.nth(2).locator("svg[data-icon=bot]").count()==1
-    assert agents.nth(5).locator("span").all_text_contents()==["+1","4"]
+    assert agents.nth(5).locator(".more").inner_text()=="+1"
     assert page.locator(".task .agent").count()>0
     page.locator(".row").first.focus()
     page.keyboard.press("Tab")
-    assert page.locator(".tip").inner_text()=="3 位 worker：Claude、Codex"
+    assert page.locator(".tip").inner_text()=="3 位 worker：Codex 2、Claude 1"
     page.keyboard.press("Escape")
     tools=page.locator(".pins .iconButton")
     assert tools.count()==2
@@ -210,11 +245,12 @@ with sync_playwright() as engine:
             assert page.evaluate("getComputedStyle(document.body).backgroundColor==='rgb(23, 23, 23)'")
         shot("icons-main-"+theme)
         agents.nth(1).hover()
-        assert page.locator(".tip").inner_text()=="3 位 worker：Claude、Codex"
+        assert page.locator(".tip").inner_text()=="3 位 worker：Codex 2、Claude 1"
         for w in [320,700,1200]:
             page.set_viewport_size(dict(width=w,height=900))
             assert agents.nth(1).is_visible()
             assert agents.nth(3).locator("img").evaluate("n=>n.complete && n.naturalWidth>0")
+            assert agents.nth(5).locator(".more").inner_text()==("+2" if w==320 else "+1")
             shot(f"agents-{w}-{theme}")
         page.set_viewport_size(dict(width=700,height=800))
         tools.last.hover()
@@ -320,7 +356,7 @@ with sync_playwright() as engine:
     page.evaluate("async()=>{data.groups[0].members.splice(1);await update()}")
     assert page.locator(".row .crewIcon").count()==1
     assert page.locator(".row").nth(1).locator(".icon").count()==1
-    for mode in ["群組模式","全員模式","專案模式"]:
+    for mode in ["部門群組","全員集合","專案總覽"]:
         click(mode)
         crew=page.locator("section .crewIcon")
         assert crew.count()==1 and crew.evaluate("n=>n.complete&&n.naturalWidth>0")
@@ -329,7 +365,7 @@ with sync_playwright() as engine:
             crew.hover()
             assert page.locator(".tip").inner_text()=="沒有 Bot 負責的 Agent"
             page.screenshot(path=out/("crew-"+mode+"-"+theme+".png"))
-    click("群組模式")
+    click("部門群組")
     page.evaluate("async()=>{data=originalData;await update()}")
     for width in [360,700]:
         page.set_viewport_size(dict(width=width,height=800))
@@ -472,7 +508,7 @@ with sync_playwright() as engine:
         page.set_viewport_size(dict(width=width,height=800))
         for theme in ["light","dark"]:
             page.evaluate("x=>document.documentElement.className=x",theme)
-            for i,name in enumerate(["群組模式","全員模式","專案模式"]):
+            for i,name in enumerate(["部門群組","全員集合","專案總覽"]):
                 click(name)
                 assert page.locator(".crest").count()==(4 if i==0 else 0)
                 shot(f"{width}-{theme}-{i}")
@@ -481,7 +517,7 @@ with sync_playwright() as engine:
             assert page.evaluate("last.workspaceId==='main5'")
             page.locator(".projectLink.heading").first.click()
             assert page.evaluate("last.workspaceId==='main0'")
-    click("群組模式")
+    click("部門群組")
     page.set_viewport_size(dict(width=320,height=680))
     page.evaluate("window.detail='waiting'")
     page.locator(".row").nth(1).click()
@@ -603,13 +639,13 @@ with sync_playwright() as engine:
         assert page.evaluate("last.kind")==kind
     click("等我回覆")
     page.locator(".row").first.click()
-    click("專案模式")
+    click("專案總覽")
     assert page.locator(".row").count()==2
     click("剛完成")
     page.locator(".row").first.click()
     assert page.locator(".row.muted").count()==1 and page.locator(".row").count()==3
     click("全部")
-    click("群組模式")
+    click("部門群組")
     def check_waiting(state):
         page.locator(".list").evaluate("n=>n.scrollTop=0")
         shot(state)

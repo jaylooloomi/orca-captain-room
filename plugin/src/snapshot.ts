@@ -177,7 +177,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }
 }
 
-// Both the inbox and the status bar count the merged rows.
+// Waiting counts use merged rows. Agent badges describe workers in the winning status.
 function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
   const items = new Map<string, MailItem[]>()
   const owners = new Map<string, Set<string>>()
@@ -213,7 +213,8 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
     const best = sortMail(candidates)[0]
     const base = rows.find((m) => m.key === id) ?? rows[0]
     const first = workers[0] ?? originals.get(base.key)
-    const agent = first?.agent || base.agent
+    const matching = workers.filter(w => w.status === best.status)
+    const agent = matching.length ? matching[0].agent : first?.agent || base.agent
     // Orca rejects the entire reply if an optional field is present with value undefined.
     const { settledAt, doneAt, project, agent: itemAgent, ...item } = base
     result.push({
@@ -224,8 +225,8 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
       ...(best.settledAt !== undefined ? { settledAt: best.settledAt } : {}),
       ...(best.doneAt !== undefined ? { doneAt: best.doneAt } : {}),
       updatedAt: Math.max(base.updatedAt, ...workers.map((w) => w.updatedAt)),
-      workerCount: workers.length,
-      ...(workers.length > 1 ? { agents: [...new Set(workers.map(w => w.agent || ''))] } : {}),
+      workerCount: matching.length || 1,
+      ...(matching.length > 1 ? { agents: matching.map(w => w.agent || '') } : {}),
       ...(first?.project ? { project: first.project } : {}),
       ...(agent ? { agent } : {})
     })
