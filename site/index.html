@@ -1,63 +1,108 @@
 ﻿<!doctype html>
-<html lang="zh-Hant">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>船長室 · CaptainRoom</title>
-<link rel="stylesheet" href="style.css">
-<header>
- <strong><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M17 2 3 23h14zm3 5v16h12zM3 26h30l-6 6H10z"/></svg> CaptainRoom</strong>
- <button id="language">EN</button>
- <button id="theme" aria-label="深色模式" data-label="Dark mode">◐</button>
- <a href="https://github.com/jaylooloomi/orca-captain-room">GitHub ↗</a>
-</header>
-<main>
- <section class="hero">
-  <div>
-   <b data-en="CaptainRoom · Orca plugin">船長室 · Orca 外掛</b>
-   <h1 data-en="Crew at work.|You decide.">船員去忙，|你只做決定。</h1>
-   <p data-en="Check Needs me to see who’s waiting. Preview the question and choose Go to reply to answer on Orca’s native item page.">打開「等我回覆」，看看誰在等你拍板。預覽項目問題，按「去回覆」到 Orca 原生項目頁作答。</p>
-   <a class="cta" href="#install" data-en="Install CaptainRoom ↓">安裝船長室 ↓</a>
-   <svg class="sea" viewBox="0 0 320 80" fill="none" stroke="currentColor" aria-hidden="true">
-    <circle cx="235" cy="31" r="18" fill="#ed945b" stroke="none"/>
-    <path d="M0 44Q40 28 80 44T160 44T240 44T320 44M0 54Q40 38 80 54T160 54T240 54T320 54M0 64Q40 48 80 64T160 64T240 64T320 64M110 14q7 -2 10 5q4 -7 11 -6m12 13q5 -2 7 3q3 -5 8 -4"/>
-   </svg>
-  </div>
-  <figure>
-   <div class="switch">
-    <button data-en="Departments">部門群組</button>
-    <button data-en="Everyone">全員集合</button>
-    <button data-en="Projects">專案總覽</button>
-   </div>
-   <a class="zoom" href="zh-0-light.png"><img width="1320" height="1200" alt="部門群組" src="zh-0-light.png"></a>
-   <figcaption aria-live="polite"></figcaption>
-  </figure>
- </section>
- <section class="features">
-  <article><h2 data-en="One inbox">一個信箱</h2><p data-en="Filter by All, Needs me, Failed, Working or Recent (last 24 hours). The bottom-right count shows requests awaiting you. Worker questions open the chat directly.">切換全部、等我回覆、失敗、進行中或剛完成（24 小時內）。右下角顯示待回數。派工提問直接開啟對話。</p></article>
-  <article><h2 data-en="Your crew">常用船員放上面</h2><p data-en="Click a pinned Bot to switch chats. Edit in place with the gear. Drag to reorder or use Alt and the arrow keys.">點固定的 Bot 切換對話。按齒輪原地編輯，拖曳或用 Alt 加方向鍵調整順序。</p></article>
-  <article><h2 data-en="At home in Orca">跟隨 Orca</h2><p data-en="The panel follows Orca’s light or dark theme and language. It supports 11 languages. Languages other than Chinese and English have not been reviewed by native speakers.">面板跟隨 Orca 深淺色與語言。支援 11 種語言，中文、英文以外未經母語人士校對。</p></article>
- </section>
- <section id="install">
-  <h2 data-en="Install CaptainRoom">安裝船長室</h2>
-  <p data-en="Verified only on Windows 10 with Orca 1.4.322. Run this command and approve the prompts.">僅在 Windows 10、Orca 1.4.322 驗證。執行以下指令，依提示核准。</p>
-  <pre><code id="command">orca plugin install jaylooloomi/orca-captain-room</code><button id="copy" data-en="Copy" aria-live="polite">複製</button></pre>
- </section>
- <section>
-  <h2 data-en="Permissions and local data">權限與本機資料</h2>
-  <p data-en="The background process runs as your user account. It reads Orca data in read-only mode and makes no external network requests.">背景程式以你的使用者帳號執行，唯讀查詢 Orca 資料，不連外。</p>
-  <dl>
-   <dt>storage:own</dt><dd data-en="Save plugin preferences, language, seen items and cached groups.">儲存外掛設定、語言、已讀紀錄與群組快取。</dd>
-   <dt>agent:read</dt><dd data-en="Receive Agent status changes and locate a worker’s terminal.">接收 Agent 狀態變更，查找派工的終端機。</dd>
-   <dt>workspace:read</dt><dd data-en="Receive workspace changes to refresh the panel.">接收工作區變更事件以更新面板。</dd>
-   <dt>workspace:write</dt><dd data-en="Open workspaces and focus terminals when you navigate. The plugin never submits answers.">點選時開啟工作區、聚焦終端機。外掛不代送答案。</dd>
-  </dl>
- </section>
-</main>
-<footer>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/docs/plugin-details.md" data-en="Plugin details">外掛詳情</a>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/LICENSE" data-en="MIT License">MIT 授權</a>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/ICON-LICENSES.md" data-en="Icon credits">圖示來源</a>
- <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/MASCOTS.md" data-en="Mascot credits">頭像來源</a>
-</footer>
-<script src="site.js"></script>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CaptainRoom · One person. One company.</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <meta property="og:title" content="CaptainRoom · One person. One company." />
+  <meta
+    property="og:description"
+    content="Lead your AI teams in Orca. See what’s in progress, preview questions and jump to the conversations that need you."
+  />
+  <meta property="og:image" content="https://jaylooloomi.github.io/orca-captain-room/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta
+    property="og:image:alt"
+    content="CaptainRoom · One person. One company. A captain directs a fleet on a nautical chart."
+  />
+  <link rel="stylesheet" href="style.css" />
+  <header>
+    <a class="brand" href="#top"
+      ><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <path fill="currentColor" d="M17 2 3 23h14zm3 5v16h12zM3 26h30l-6 6H10z" />
+      </svg>
+      CaptainRoom</a
+    >
+    <nav>
+      <a href="#demo" data-i="2"></a><a href="#install" data-i="3"></a><a href="#permissions" data-i="4"></a>
+    </nav>
+    <select aria-label="Language"></select
+    ><button id="theme" aria-label="Theme"></button>
+  </header>
+  <main id="top">
+    <section class="hero">
+      <div class="intro">
+        <h1>One person. One company.</h1>
+        <h2 data-i="0"></h2>
+        <p data-i="1"></p>
+        <a class="cta" href="#install" data-i="3"></a>
+      </div>
+      <iframe id="demo" title="CaptainRoom · Orca"></iframe>
+    </section>
+    <div class="content">
+      <section class="features">
+        <article>
+          <div>
+            <small>01</small>
+            <h2 data-i="5"></h2>
+            <p data-i="6"></p>
+          </div>
+          <img loading="lazy" decoding="async" alt="" width="450" height="270" />
+        </article>
+        <article>
+          <div>
+            <small>02</small>
+            <h2 data-i="7"></h2>
+            <p data-i="8"></p>
+          </div>
+          <img loading="lazy" decoding="async" alt="" width="450" height="456" />
+        </article>
+        <article>
+          <div>
+            <small>03</small>
+            <h2 data-i="9"></h2>
+            <p data-i="10"></p>
+          </div>
+          <img loading="lazy" decoding="async" alt="" width="450" height="352" />
+        </article>
+      </section>
+      <video controls hidden preload="none"></video>
+      <section id="install">
+        <h2 data-i="11"></h2>
+        <p data-i="12"></p>
+        <div class="cmd">
+          <code>orca plugin install jaylooloomi/orca-captain-room</code
+          ><button id="copy" data-i="13" aria-live="polite"></button>
+        </div>
+      </section>
+      <section id="permissions">
+        <h2 data-i="15"></h2>
+        <p data-i="16"></p>
+        <dl>
+          <dt>storage:own</dt>
+          <dd data-i="17"></dd>
+          <dt>agent:read</dt>
+          <dd data-i="18"></dd>
+          <dt>workspace:read</dt>
+          <dd data-i="19"></dd>
+          <dt>workspace:write</dt>
+          <dd data-i="20"></dd>
+        </dl>
+        <p data-i="21"></p>
+      </section>
+      <footer>
+        <a
+          href="https://github.com/jaylooloomi/orca-captain-room/blob/main/docs/plugin-details.md"
+          data-i="22"
+        ></a>
+        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/LICENSE">MIT</a>
+        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/ICON-LICENSES.md" data-i="23"></a>
+        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/MASCOTS.md" data-i="24"></a>
+        <a href="credits.txt">Orca · Lucide · GPT Image</a>
+      </footer>
+    </div>
+  </main>
+  <script src="copy.js"></script>
+  <script src="site.js"></script>
 </html>
