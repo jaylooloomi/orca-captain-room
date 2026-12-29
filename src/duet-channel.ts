@@ -21,6 +21,9 @@ export const DUET_KEY = 'duet.terminal'
 const WORKSPACE_KEY = 'duet.workspace'
 const DIR_KEY = 'duet.guardDir'
 const PENDING_KEY = 'duet.pendingDirs'
+/** The folder of a terminal.create that did not answer in time. Its terminal may still open, so the folder is kept
+ *  until the late answer, or the person's close, decides what happens. It is never removed on restart. */
+const CREATE_KEY = 'duet.pendingCreate'
 const MATE_KEY = 'duet.firstMate'
 /** Every guard folder starts with this, and is made directly inside the system temp folder. */
 export const GUARD_PREFIX = 'orca-duet-'
@@ -185,18 +188,24 @@ export function createDuetChannel(host: DuetHost) {
   /** Operations that change the saved channel run one at a time, in order. */
   let chain: Promise<unknown> = Promise.resolve()
   let inFlight = 0
+  /** The create that timed out and has not answered yet, with whether the person has asked to close it meanwhile. */
+  let pendingCreate: { dir: string; closeRequested: boolean } | null = null
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const removeFolder = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
   const callMs = host.callTimeoutMs ?? CALL_MS
 
-  /** Every host call waits at most callMs. A call that does not answer in time rejects with CallTimeout. The call
-   *  itself may still finish later, so a caller that creates something checks what exists before it decides. */
-  function call(method: string, params?: unknown): Promise<unknown> {
+  /** Waits at most `ms` for `answer`. The answer itself is not cancelled: it may still arrive later. */
+  function withTimeout(answer: Promise<unknown>, ms: number): Promise<unknown> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new CallTimeout(method + ' did not answer')), callMs)
+      timer = setTimeout(() => reject(new CallTimeout('the host did not answer in time')), ms)
     })
-    return Promise.race([host.call(method, params), late]).finally(() => clearTimeout(timer))
+    return Promise.race([answer, late]).finally(() => clearTimeout(timer))
+  }
+
+  /** Every host call waits at most callMs. A call that does not answer in time rejects with CallTimeout. */
+  function call(method: string, params?: unknown): Promise<unknown> {
+    return withTimeout(host.call(method, params), callMs)
   }
 
   interface Result {
@@ -359,21 +368,56 @@ export function createDuetChannel(host: DuetHost) {
     }
   }
 
-  /** The ids of the terminals in a workspace, or null when the list cannot be read or is cut short. */
-  async function terminalIds(workspace: string): Promise<string[] | null> {
-    try {
-      const { terminals, truncated } = (await call('terminal.list', { workspaceId: workspace })) as {
-        terminals: { id: string }[]
-        truncated: boolean
+  /** Ends a pending create: its folder goes to the removal queue. Call only when the folder is no longer in use. */
+  async function clearPending(dir: string) {
+    pendingCreate = null
+    await host.storageDelete(CREATE_KEY).catch(() => undefined)
+    await host.storageSet(PENDING_KEY, [...(await pendingDirs()), dir]).catch(() => undefined)
+    await sweep().catch(() => undefined)
+  }
+
+  /** The timed-out create answered after all. Only the terminal id that create returned is used. If the person has
+   *  asked to close meanwhile, or another channel is recorded, that terminal is closed, and its folder is removed
+   *  only after the close succeeds. Otherwise the terminal is adopted as this channel. */
+  function lateCreated(terminalId: string, dir: string, workspace: string): Promise<unknown> {
+    return serial(async () => {
+      const closeAsked = pendingCreate !== null && pendingCreate.dir === dir && pendingCreate.closeRequested
+      pendingCreate = null
+      const newer = (await host.storageGet(DUET_KEY)) != null
+      if (closeAsked || newer) {
+        try {
+          await call('terminal.close', { terminalId })
+        } catch {
+          // The terminal may still be running, so its folder and the pending record are kept. Closing again
+          // (with the record kept) is the person's choice, after checking Orca.
+          host.log('duet: a late terminal could not be closed; it may still be running')
+          return
+        }
+        await clearPending(dir)
+        return
       }
-      return truncated ? null : terminals.map((t) => t.id)
-    } catch {
-      return null
-    }
+      await host.storageSet(DIR_KEY, dir)
+      await host.storageSet(DUET_KEY, terminalId)
+      await host.storageSet(WORKSPACE_KEY, workspace)
+      await host.storageDelete(CREATE_KEY).catch(() => undefined)
+      set('starting')
+      void watch(terminalId, dir)
+    }).catch((error) => {
+      host.log('duet: a late terminal.create answer could not be handled: ' + String(error))
+    })
+  }
+
+  /** The timed-out create failed after all, so nothing opened: its folder is removed. */
+  function lateFailed(dir: string): Promise<unknown> {
+    return serial(() => clearPending(dir))
   }
 
   async function openOnce(firstMate: string): Promise<Result> {
     try {
+      // A create that is still unconfirmed blocks a second open: its terminal may still be opening.
+      if (pendingCreate !== null || typeof (await host.storageGet(CREATE_KEY)) === 'string') {
+        throw new DuetError('createUnknown')
+      }
       const running = await saved()
       if (running) {
         const stale = running.lines ? readDuetState(running.lines) : null
@@ -418,36 +462,36 @@ export function createDuetChannel(host: DuetHost) {
         }
         throw error
       }
-      const before = await terminalIds(target)
       let terminalId: string
+      let raw: Promise<unknown> | null = null
       try {
-        ;({ terminalId } = (await call('terminal.create', {
+        raw = host.call('terminal.create', {
           workspaceId: target,
           title: 'Duet',
           command: channelCommand(String(cfg[DUET_SETTINGS.sessionName] ?? ''), guard.settings)
-        })) as { terminalId: string })
+        })
+        ;({ terminalId } = (await withTimeout(raw, callMs)) as { terminalId: string })
       } catch (error) {
-        if (!(error instanceof CallTimeout)) {
+        if (!(error instanceof CallTimeout) || raw === null) {
           await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
           await sweep()
           throw error
         }
-        // The create did not answer in time, but the terminal may have opened. A terminal that is new in this
-        // workspace is the one this open made, so it is tracked. If none is new and the list could be read, nothing
-        // opened and the folder is removed. Otherwise the state is unknown: the folder stays, because a terminal may
-        // be using it, and the person is told to check.
-        const after = await terminalIds(target)
-        const fresh = before && after ? after.filter((id) => !before.includes(id)) : null
-        if (fresh?.length === 1) {
-          terminalId = fresh[0]
-          host.log('duet: terminal.create did not answer in time; tracking the new terminal ' + terminalId)
-        } else if (fresh?.length === 0) {
-          await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
-          await sweep()
-          throw error
-        } else {
-          throw new DuetError('createUnknown')
-        }
+        // No answer yet, so it is not known whether a terminal opened. The folder stays and the open is pending.
+        // Only the late answer of this same create decides the next step (lateCreated, lateFailed). The list of
+        // terminals is never used to claim a terminal, because another terminal may have been opened meanwhile.
+        pendingCreate = { dir: guard.dir, closeRequested: false }
+        await host.storageSet(CREATE_KEY, guard.dir).catch(() => undefined)
+        raw.then(
+          (answer) => {
+            const id = (answer as { terminalId?: unknown } | null)?.terminalId
+            // Without an id there is no terminal to act on, so the folder is kept and the record stays.
+            if (typeof id !== 'string' || id === '') return host.log('duet: a late terminal.create answer had no terminal id')
+            return lateCreated(id, guard.dir, target)
+          },
+          () => lateFailed(guard.dir)
+        )
+        throw new DuetError('createUnknown')
       }
       try {
         await host.storageSet(DIR_KEY, guard.dir)
@@ -502,6 +546,20 @@ export function createDuetChannel(host: DuetHost) {
     // A close asked for now runs before any open asked later, so a later open does not share an earlier open's result.
     opening = null
     return serial(async (): Promise<Result> => {
+      if (pendingCreate !== null) {
+        // The create has not answered. Its terminal, if it opens, is closed when the answer comes (lateCreated).
+        pendingCreate.closeRequested = true
+        set('off')
+        return { ok: true, message: 'closed', state }
+      }
+      const persisted = await host.storageGet(CREATE_KEY)
+      if (typeof persisted === 'string') {
+        // Left by an unconfirmed create before a restart. The person closes it after checking Orca, so its folder
+        // is removed now. A terminal that did open is then not tracked and has to be closed in Orca.
+        await clearPending(persisted)
+        set('off')
+        return { ok: true, message: 'closed', state }
+      }
       const running = await saved()
       if (running) {
         try {

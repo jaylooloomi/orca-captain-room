@@ -19,7 +19,7 @@ function scripted(callTimeoutMs?: number) {
   const waits: Array<() => void> = []
   let next = 0
   let gateRead: Promise<void> | null = null
-  let gateCreate: { gate: Promise<void>; opens: boolean } | null = null
+  let gateCreate: { gate: Promise<void>; opens: boolean; fails: boolean } | null = null
   const host: DuetHost = {
     callTimeoutMs,
     call: async (method, params) => {
@@ -30,13 +30,14 @@ function scripted(callTimeoutMs?: number) {
         const id = 't' + ++next
         if (gateCreate) {
           // A held create either opens its terminal before it answers (opens) or never opens one.
-          const { gate, opens } = gateCreate
+          const { gate, opens, fails } = gateCreate
           gateCreate = null
           if (opens) {
             live.add(id)
             created.push(id)
           }
           await gate
+          if (fails) throw new Error('create refused')
           return { terminalId: id }
         }
         live.add(id)
@@ -101,14 +102,14 @@ function scripted(callTimeoutMs?: number) {
       })
       return () => release()
     },
-    /** The next terminal create waits until the returned function is called. With opens, the terminal is running
-     *  while the create is still waiting, as when Orca is slow to answer. */
-    holdNextCreate(opens = true): () => void {
+    /** The next terminal create waits until the returned function is called. By default the terminal is running
+     *  while the create is still waiting (Orca is slow to answer). fails makes the late answer an error. */
+    holdNextCreate(options: { opens?: boolean; fails?: boolean } = {}): () => void {
       let release: () => void = () => undefined
       const gate = new Promise<void>((resolve) => {
         release = () => resolve()
       })
-      gateCreate = { gate, opens }
+      gateCreate = { gate, opens: options.opens ?? true, fails: options.fails ?? false }
       return () => release()
     }
   }
@@ -236,27 +237,86 @@ test('Duet 連點兩次開啟仍只開一個終端機（R1 小修 2）', async (
   await duet.close()
 })
 
-test('Duet terminal.create 不回應，但終端機其實已開：找回這個終端機並追蹤，之後仍可關閉（小修 3）', async () => {
+test('Duet terminal.create 不回應：確認前保留資料夾、不再開第二個；晚到成功且沒有更新的通道時接手追蹤（小修 3，第二次修正）', async () => {
   const h = scripted(20)
   const duet = createDuetChannel(h.host)
-  h.holdNextCreate(true)
-  const opened = await duet.open('Boss')
-  assert.equal(opened.message, 'starting', 'the open recovers the terminal that opened')
-  assert.equal(h.store.get('duet.terminal'), 't1', 'the recovered terminal is tracked')
-  assert.equal(h.live.has('t1'), true)
-  assert.equal((await duet.close()).message, 'closed', 'a later close still works')
-  assert.deepEqual(h.closed, ['t1'])
-  assert.equal(h.live.size, 0)
+  const release = h.holdNextCreate()
+  assert.equal((await duet.open('Boss')).message, 'createUnknown', 'the timed-out open is reported, not failed')
+  assert.equal(h.removed.length, 0, 'the folder is kept while the create is unconfirmed')
+  const dir = h.store.get('duet.pendingCreate') as string
+  assert.equal(existsSync(dir), true)
+  assert.equal((await duet.open('Boss')).message, 'createUnknown', 'a second open waits for the first create')
+  assert.deepEqual(h.created, ['t1'], 'only one terminal so far')
+  release()
+  await h.flush()
+  assert.equal(h.store.get('duet.terminal'), 't1', 'the late terminal is adopted, using the id the create returned')
+  assert.equal(h.store.get('duet.guardDir'), dir)
+  assert.equal(h.store.get('duet.pendingCreate'), undefined)
+  assert.deepEqual(h.closed, [], 'nothing is closed')
+  assert.equal(duet.state(), 'starting')
+  assert.equal((await duet.open('Boss')).message, 'shown')
+  await duet.close()
 })
 
-test('Duet terminal.create 不回應且終端機沒開：逾時後不卡住，之後的關閉仍會執行，資料夾被移除（小修 3）', async () => {
+test('Duet 待確認時按關閉，晚到成功就把晚到的終端機關掉，關成功後才清它的資料夾（小修 3，第二次修正）', async () => {
   const h = scripted(20)
   const duet = createDuetChannel(h.host)
-  const release = h.holdNextCreate(false)
-  const opened = await duet.open('Boss')
-  assert.equal(opened.ok, false, 'the open fails with a message, it does not hang')
-  assert.equal(opened.message, 'openFailed')
-  assert.equal(h.removed.length, 1, 'the folder of the create that never opened is removed')
-  assert.equal((await duet.close()).message, 'closed', 'the close after the stuck create still runs')
+  const release = h.holdNextCreate()
+  assert.equal((await duet.open('Boss')).message, 'createUnknown')
+  const dir = h.store.get('duet.pendingCreate') as string
+  assert.equal((await duet.close()).message, 'closed')
+  assert.equal(h.removed.includes(dir), false, 'the folder is still there before the late terminal is closed')
   release()
+  await h.flush()
+  assert.deepEqual(h.closed, ['t1'], 'the late terminal is closed')
+  assert.equal(h.live.size, 0)
+  assert.equal(h.removed.includes(dir), true, 'the folder is removed after the close succeeded')
+  assert.equal(h.store.get('duet.terminal'), undefined)
+  assert.equal(h.store.get('duet.pendingCreate'), undefined)
+})
+
+test('Duet 待確認時，晚到成功但已有更新的通道：晚到的終端機被關掉，更新的通道不動（小修 3，第二次修正）', async () => {
+  const h = scripted(20)
+  const duet = createDuetChannel(h.host)
+  const release = h.holdNextCreate()
+  assert.equal((await duet.open('Boss')).message, 'createUnknown')
+  const dir = h.store.get('duet.pendingCreate') as string
+  h.store.set('duet.terminal', 't9')
+  release()
+  await h.flush()
+  assert.deepEqual(h.closed, ['t1'], 'the late terminal is closed')
+  assert.equal(h.store.get('duet.terminal'), 't9', 'the newer channel is not touched')
+  assert.equal(h.removed.includes(dir), true, 'the late folder is removed after its close succeeded')
+  assert.equal(h.store.get('duet.pendingCreate'), undefined)
+})
+
+test('Duet 待確認時，晚到失敗：確定沒有開，資料夾才移除（小修 3，第二次修正）', async () => {
+  const h = scripted(20)
+  const duet = createDuetChannel(h.host)
+  const release = h.holdNextCreate({ opens: false, fails: true })
+  assert.equal((await duet.open('Boss')).message, 'createUnknown')
+  const dir = h.store.get('duet.pendingCreate') as string
+  release()
+  await h.flush()
+  assert.equal(h.removed.includes(dir), true, 'the folder is removed after an explicit failure')
+  assert.equal(h.store.get('duet.pendingCreate'), undefined)
+  assert.equal(h.store.get('duet.terminal'), undefined)
+  assert.deepEqual(h.closed, [])
+  assert.equal((await duet.open('Boss')).message, 'starting', 'a later open works again')
+  await duet.close()
+})
+
+test('Duet 重啟後遇到待確認的資料夾：不自動刪、不再開第二個，資料夾仍在（小修 3，第二次修正）', async () => {
+  const h = scripted(20)
+  const first = createDuetChannel(h.host)
+  h.holdNextCreate()
+  assert.equal((await first.open('Boss')).message, 'createUnknown')
+  const dir = h.store.get('duet.pendingCreate') as string
+  // A new channel instance over the same saved state, as after a plugin restart.
+  const restarted = createDuetChannel(h.host)
+  assert.equal((await restarted.open('Boss')).message, 'createUnknown', 'the restarted open waits for the record')
+  assert.equal(h.created.length, 1, 'no second terminal')
+  assert.equal(existsSync(dir), true, 'the folder is not removed automatically')
+  assert.equal(h.removed.length, 0)
+  assert.equal(h.store.get('duet.pendingCreate'), dir, 'the record is kept')
 })
