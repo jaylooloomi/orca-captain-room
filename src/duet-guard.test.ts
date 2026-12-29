@@ -15,7 +15,7 @@ function scriptFile(name: string, text: string): string {
   return path
 }
 
-function runHook(hook: string, mode: 'pre' | 'session' | 'skill', input: string) {
+function runHook(hook: string, mode: string, input: string) {
   return spawnSync(process.execPath, [hook, mode], { input, encoding: 'utf8', timeout: 20000 })
 }
 
@@ -175,7 +175,7 @@ test('Duet hook 的 session 模式把包裝程式路徑告訴通道裡的 Claude
 test('Duet 包裝程式固定老闆與 --type question、--environment local，並清掉連線環境變數', () => {
   const { result: ok, record } = runRecorded(BOSS, ['ask', '標題', '內容'], { ORCA_ENVIRONMENT: 'prod', ORCA_PAIRING_CODE: 'orca://pair?x' })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.deepEqual(record.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '標題', '--body', ASK_PREFIX + '\n內容', '--environment', 'local'])
+  assert.deepEqual(record.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '[Duet] 標題', '--body', ASK_PREFIX + '\n內容', '--environment', 'local'])
   assert.equal(record.env, null)
   assert.equal(record.pairing, null)
   assert.equal(runRecorded(BOSS, ['check', '--timeout-ms', '5000']).result.status, 0)

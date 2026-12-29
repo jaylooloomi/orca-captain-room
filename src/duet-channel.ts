@@ -172,8 +172,12 @@ export function isGuardFolder(path: unknown): boolean {
 
 export function createDuetChannel(host: DuetHost) {
   let state: DuetState = 'off'
-  let watching = false
   let opening: Promise<Result> | null = null
+  /** The newest watch. A watch loop stops at its next step once a newer watch or a close has replaced it. */
+  let generation = 0
+  /** Operations that change the saved channel run one at a time, in order. */
+  let chain: Promise<unknown> = Promise.resolve()
+  let inFlight = 0
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const removeFolder = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
 
@@ -187,6 +191,22 @@ export function createDuetChannel(host: DuetHost) {
     if (next === state) return
     state = next
     host.post(next)
+  }
+
+  /** Runs one operation at a time, in order. A call made while another runs waits for it, so a close that comes
+   *  during an open is applied after that open. */
+  function serial<T>(run: () => Promise<T>): Promise<T> {
+    inFlight++
+    const result = chain.then(run)
+    const settled = result.then(
+      () => undefined,
+      () => undefined
+    )
+    chain = settled
+    void settled.then(() => {
+      inFlight--
+    })
+    return result
   }
 
   async function settings(): Promise<Record<string, unknown>> {
@@ -250,20 +270,26 @@ export function createDuetChannel(host: DuetHost) {
     else await host.storageDelete(PENDING_KEY).catch(() => undefined)
   }
 
-  /** Forgets the saved terminal, queues its guard folder for removal, and tries the queue now. */
-  async function forget() {
+  /** Clears the saved record and queues its folder for removal, but only when the saved terminal is `terminalId`
+   *  (null means none is saved) and, when `dir` is given, the saved folder is `dir`. Anything else belongs to
+   *  another channel and is left alone. Call only inside serial(), or from open and close, which already are. */
+  async function forgetRecordNow(terminalId: string | null, dir?: string): Promise<boolean> {
+    if (((await host.storageGet(DUET_KEY)) ?? null) !== terminalId) return false
+    const savedDir = (await host.storageGet(DIR_KEY)) ?? null
+    if (dir !== undefined && savedDir !== dir) return false
     const list = await pendingDirs()
-    const dir = await host.storageGet(DIR_KEY)
-    if (typeof dir === 'string' && !list.includes(dir)) list.push(dir)
+    if (typeof savedDir === 'string' && !list.includes(savedDir)) list.push(savedDir)
     if (list.length) await host.storageSet(PENDING_KEY, list)
     await host.storageDelete(DIR_KEY).catch(() => undefined)
     await host.storageDelete(WORKSPACE_KEY).catch(() => undefined)
     await host.storageDelete(DUET_KEY).catch(() => undefined)
     await sweep()
+    return true
   }
 
-  /** The saved terminal and its newest output. A failed read is not proof the terminal is gone:
-   *  lines is null and the channel stays tracked until the workspace list shows it is gone. */
+  /** The saved terminal and its newest output, or null when none is saved. A failed read is not proof the terminal
+   *  is gone: lines is null and the channel stays tracked until the workspace list shows it is gone. Call only
+   *  inside serial(). */
   async function saved(): Promise<{ terminalId: string; lines: string[] | null } | null> {
     const value = await host.storageGet(DUET_KEY)
     if (typeof value !== 'string') return null
@@ -272,41 +298,43 @@ export function createDuetChannel(host: DuetHost) {
       return { terminalId: value, lines }
     } catch {
       if (await provenGone(value)) {
-        await forget()
+        await forgetRecordNow(value)
         return null
       }
       return { terminalId: value, lines: null }
     }
   }
 
-  async function watch(terminalId: string) {
-    if (watching) return
-    watching = true
+  /** Watches a new terminal until it is ready, missing or old. Every step checks that this watch is still the newest,
+   *  so a stale loop never changes the light or clears a newer channel's record. */
+  async function watch(terminalId: string, dir?: string) {
+    const mine = ++generation
+    const current = () => mine === generation
     let asked: DuetState | '' = ''
-    try {
-      for (let i = 0; i < WATCH_TRIES; i++) {
-        await wait(WATCH_MS)
-        let lines: string[] | null = null
-        try {
-          ;({ lines } = (await host.call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
-        } catch {
-          if (await provenGone(terminalId)) {
-            await forget()
-            set('off')
-            return
-          }
-          continue
+    for (let i = 0; i < WATCH_TRIES; i++) {
+      await wait(WATCH_MS)
+      if (!current()) return
+      let lines: string[]
+      try {
+        ;({ lines } = (await host.call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
+      } catch {
+        if (!current()) return
+        if (await provenGone(terminalId)) {
+          await serial(() => forgetRecordNow(terminalId, dir))
+          if (current()) set('off')
+          return
         }
-        const next = readDuetState(lines)
-        set(next)
-        if (DUET_ASKS.includes(next) && asked !== next) {
-          asked = next
-          await host.call('terminal.focus', { terminalId }).catch(() => undefined)
-        }
-        if (next === 'ready' || next === 'missing' || next === 'old') return
+        continue
       }
-    } finally {
-      watching = false
+      if (!current()) return
+      const next = readDuetState(lines)
+      set(next)
+      if (DUET_ASKS.includes(next) && asked !== next) {
+        asked = next
+        await host.call('terminal.focus', { terminalId }).catch(() => undefined)
+      }
+      if (!current()) return
+      if (next === 'ready' || next === 'missing' || next === 'old') return
     }
   }
 
@@ -327,7 +355,8 @@ export function createDuetChannel(host: DuetHost) {
         } catch {
           if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
         }
-        await forget()
+        generation++
+        await forgetRecordNow(running.terminalId)
       }
       const cfg = await settings()
       const target = await workspaceId(String(cfg[DUET_SETTINGS.workspace] ?? ''))
@@ -340,9 +369,9 @@ export function createDuetChannel(host: DuetHost) {
         boss = validBoss(firstMate) || validBoss(await host.storageGet(MATE_KEY))
       }
       if (!boss) throw new DuetError('noBoss')
-      // A folder left from an earlier channel goes to the removal queue first, so it is not lost.
-      if ((await host.storageGet(DIR_KEY)) !== null) await forget()
-      else await sweep()
+      // A folder left from an earlier channel, with no terminal saved, goes to the removal queue first.
+      if (!running) await forgetRecordNow(null)
+      await sweep()
       const orca = host.orcaPath ? host.orcaPath() : resolveOrca()
       let guard: { dir: string; settings: string }
       try {
@@ -388,7 +417,7 @@ export function createDuetChannel(host: DuetHost) {
       }
       set('starting')
       await host.call('terminal.focus', { terminalId }).catch(() => undefined)
-      void watch(terminalId)
+      void watch(terminalId, guard.dir)
       return { ok: true, message: 'starting', state }
     } catch (error) {
       const code = error instanceof DuetError ? error.message : 'openFailed'
@@ -401,7 +430,7 @@ export function createDuetChannel(host: DuetHost) {
    *  The boss bot is the setting, else `firstMate`, else the first mate remembered by the panel. */
   function open(firstMate = ''): Promise<Result> {
     if (opening) return opening
-    opening = openOnce(firstMate).finally(() => {
+    opening = serial(() => openOnce(firstMate)).finally(() => {
       opening = null
     })
     return opening
@@ -413,27 +442,52 @@ export function createDuetChannel(host: DuetHost) {
     if (boss) void host.storageSet(MATE_KEY, boss)
   }
 
-  async function close(): Promise<Result> {
-    const running = await saved()
-    if (running) {
-      try {
-        await host.call('terminal.close', { terminalId: running.terminalId })
-      } catch {
-        if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
+  /** Closes the saved terminal. It waits for an open that is still running, so the terminal that open creates is
+   *  closed too. A watch of the closed terminal is stopped before its record is cleared. */
+  function close(): Promise<Result> {
+    return serial(async (): Promise<Result> => {
+      const running = await saved()
+      if (running) {
+        try {
+          await host.call('terminal.close', { terminalId: running.terminalId })
+        } catch {
+          if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
+        }
+        generation++
+        await forgetRecordNow(running.terminalId)
+      } else {
+        generation++
+        await forgetRecordNow(null)
       }
-    }
-    await forget()
-    set('off')
-    return { ok: true, message: 'closed', state }
+      await sweep()
+      set('off')
+      return { ok: true, message: 'closed', state }
+    })
   }
 
-  /** Checks that the saved terminal is still there, so the light does not lie. A failed read keeps the
-   *  last light instead of turning it off. */
+  /** Checks that the saved terminal is still there, so the light does not lie. A failed read keeps the last light
+   *  instead of turning it off. It never clears a record that belongs to another channel: it reads the saved
+   *  terminal first, and when the record has changed meanwhile it does nothing. */
   async function refresh(): Promise<DuetState> {
-    if (watching) return state
-    const running = await saved().catch(() => null)
-    if (!running) set('off')
-    else if (running.lines) set(readDuetState(running.lines))
+    if (inFlight > 0) return state
+    const terminalId = await host.storageGet(DUET_KEY)
+    if (typeof terminalId !== 'string') {
+      if (inFlight === 0) set('off')
+      return state
+    }
+    const dirValue = await host.storageGet(DIR_KEY)
+    const dir = typeof dirValue === 'string' ? dirValue : undefined
+    let lines: string[]
+    try {
+      ;({ lines } = (await host.call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
+    } catch {
+      if (!(await provenGone(terminalId))) return state
+      await serial(() => forgetRecordNow(terminalId, dir))
+      if (inFlight === 0 && ((await host.storageGet(DUET_KEY)) ?? null) === null) set('off')
+      return state
+    }
+    if (inFlight > 0 || (await host.storageGet(DUET_KEY)) !== terminalId) return state
+    set(readDuetState(lines))
     return state
   }
 

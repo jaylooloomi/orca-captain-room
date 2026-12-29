@@ -116,6 +116,7 @@ with sync_playwright() as engine:
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
+    if(k==="captain.duet.open"&&window.duetReply)return window.duetReply;
     if(k.startsWith("captain.duet."))return {ok:true};
     window.last=v;return {ok:true}
     }}})
@@ -1169,6 +1170,41 @@ with sync_playwright() as engine:
     page.locator(".pins button").first.click()
     page.wait_for_function("window.last?.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
     assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
+    # The light's failure reason: shown beside the light (role=status), nothing else moves, long text wraps on a
+    # narrow panel, and success or a light change clears it. The first press has no workspace, so it fails.
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=700,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:'REASON-NO-WORKSPACE-測試',state:'off'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetButton")
+    boxes=lambda: duet.evaluate("()=>[...document.querySelectorAll('.pins button:not(.duetButton),.pins .chip,section,.duetButton')].map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})")
+    before=boxes()
+    assert duet.locator(".duetReason").count()==1
+    assert duet.locator(".duetReason").get_attribute("role")=="status"
+    assert duet.locator(".duetReason").is_hidden()
+    duet.locator(".duetButton").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='REASON-NO-WORKSPACE-測試'")
+    assert duet.locator(".duetReason").is_visible()
+    assert duet.locator(".chip .duetReason").count()==1
+    assert duet.locator(".duetButton").first.get_attribute("aria-label")
+    assert boxes()==before,"another element moved when the reason appeared"
+    duet.evaluate("document.activeElement?.blur()")
+    duet.locator(".duetButton").first.focus()
+    assert duet.locator(".duetReason").is_visible()
+    duet.set_viewport_size({"width":320,"height":800})
+    duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'很長的原因'.repeat(40),state:'off'}")
+    duet.locator(".duetButton").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>200")
+    assert duet.locator(".duetReason").evaluate("n=>{const r=n.getBoundingClientRect();return n.scrollWidth<=n.clientWidth+1&&r.left>=-1&&r.right<=innerWidth+1}")
+    duet.evaluate("window.duetReply={ok:true,state:'starting'}")
+    duet.locator(".duetButton").first.click()
+    duet.wait_for_function("!document.querySelector('.duetReason').textContent")
+    assert duet.locator(".duetReason").is_hidden()
+    duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'再次失敗',state:'off'}")
+    duet.locator(".duetButton").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='再次失敗'")
+    duet.evaluate("otherListeners['captain.duet']({state:'starting'})")
+    duet.wait_for_function("!document.querySelector('.duetReason').textContent")
+    duet.close()
     browser.close()
     assert not failures,failures
     print("PASS")

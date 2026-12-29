@@ -54,17 +54,18 @@ const duetLook = (s) =>
       : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
         : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
           : ['off', 'DuetOff']
-// The reason a click could not open the channel (for example, no workspace set). It is shown in the same tip
-// as the light, and it is cleared when the light changes, so an old reason does not stay up.
+// The reason a click could not open the channel (for example, no workspace set). It is shown beside the light in
+// a live region (.duetReason), and it is cleared when the light changes or the next click succeeds.
 let duetFailure = ''
 function paintDuet(n) {
   const [look, key] = duetLook(duetState)
   n.dataset.duet = look
-  n.dataset.tip = duetFailure || t(key)
+  n.dataset.tip = t(key)
   n.setAttribute('aria-label', n.dataset.tip)
 }
 function repaintDuet() {
   for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
+  for (const note of document.querySelectorAll('.duetReason')) note.textContent = duetFailure
 }
 function setDuet(state) {
   if (typeof state !== 'string') return
@@ -94,6 +95,10 @@ function duetButton(parent, firstMate) {
   }, 'duetButton')
   n.append(glyph('claude'))
   el('i', n, 'duetDot')
+  // Beside the light, not in the flow of the chip, so no other element moves. role=status makes a screen reader
+  // announce a new reason; a reason that is already there when the panel is drawn again is shown again.
+  const reason = el('small', parent, 'duetReason alert', duetFailure)
+  reason.setAttribute('role', 'status')
   paintDuet(n)
   return n
 }
