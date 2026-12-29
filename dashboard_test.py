@@ -99,7 +99,7 @@ with sync_playwright() as engine:
       db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
       data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
     }
-    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>{if(k==="captain.changed")window.update=f;else(window.otherListeners=window.otherListeners||{})[k]=f},request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
     if(k==="captain.detail"){
       if(window.details[window.detail])return {...window.details[window.detail],updatedAt:Date.now()}
@@ -114,6 +114,10 @@ with sync_playwright() as engine:
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
+    if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
+    if(k==="captain.duet.state")return {state:"off"};
+    if(k==="captain.duet.open"&&window.duetReply){window.duetOpenCalls=(window.duetOpenCalls||0)+1;return window.duetReply}
+    if(k.startsWith("captain.duet."))return {ok:true};
     window.last=v;return {ok:true}
     }}})
     """
@@ -1160,11 +1164,243 @@ with sync_playwright() as engine:
     page.wait_for_selector(".row")
     assert page.locator(".list").evaluate("n=>n.scrollTop")==52
     assert page.locator("section").evaluate("n=>n.scrollTop")==40
-    assert page.locator(".pins button").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.locator(".pins button:not(.duetBadge)").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.evaluate("typeof window.duetMate==='string' && window.duetMate.length>0 && !!document.querySelector('.pins .chip .duetBadge')")
     assert page.locator(".row.in-progress").count()==14
     page.locator(".pins button").first.click()
     page.wait_for_function("window.last?.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
     assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
+    # The badge's failure reason: a row under the header (role=status, always present, no height while empty). For
+    # every language's own no-workspace text, at a narrow and a wide panel, the reason must be inside the window and
+    # between the header and the nav, must not be clipped by any ancestor, and must not move the header, pins, badge
+    # or settings button. Success, a badge change and the next click clear or replace it.
+    reasons = json.loads(subprocess.check_output([node, "--input-type=module", "-"], input=r"""
+import { duetText } from './src/status-label.ts'
+const locales = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
+""", encoding="utf8", cwd=str(Path(__file__).parent)))
+    assert len(reasons)==11 and all(reasons),reasons
+    FIT="n=>{const r=n.getBoundingClientRect();const h=document.querySelector('header').getBoundingClientRect();const nav=document.querySelector('nav').getBoundingClientRect();if(!(r.top>=h.bottom-0.5&&r.bottom<=nav.top+0.5))return 'outside header and nav';if(r.left<-0.5||r.right>innerWidth+0.5||r.bottom>innerHeight)return 'outside window';if(n.scrollWidth>n.clientWidth+1)return 'text cut';let p=n.parentElement;while(p&&p!==document.body){if(getComputedStyle(p).overflow!=='visible'){const b=p.getBoundingClientRect();if(r.left<b.left-0.5||r.right>b.right+0.5||r.top<b.top-0.5||r.bottom>b.bottom+0.5)return 'clipped by '+p.tagName}p=p.parentElement}return ''}"
+    boxes=lambda: duet.evaluate("()=>[...document.querySelectorAll('header,.pins button:not(.duetBadge),.pins .chip,.duetBadge,.settingsButton')].map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})")
+    for width in (320, 900):
+        for text in reasons:
+            duet=browser.new_page(locale="zh-TW",viewport=dict(width=width,height=800))
+            duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:"+json.dumps(text)+",state:'off'}")
+            duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+            duet.wait_for_selector(".duetBadge")
+            before=boxes()
+            status=duet.locator(".duetReason")
+            assert status.count()==1 and status.get_attribute("role")=="status",(width,text)
+            assert duet.evaluate("document.querySelector('.duetReason').getBoundingClientRect().height")==0,(width,text)
+            duet.locator(".duetBadge").first.click()
+            duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>0")
+            assert status.is_visible(),(width,text)
+            assert status.evaluate(FIT)=="",(width,text,status.evaluate(FIT))
+            assert boxes()==before,("another element moved",width,text,before,boxes())
+            duet.close()
+    # The badge hangs on the first mate's avatar. A click on the avatar away from the badge still opens the first mate
+    # and never the channel; a click on the badge only opens the channel; in edit mode (where the badge is not shown)
+    # the remove button is the element under the pointer and removes the first mate.
+    for width in (320, 900):
+        duet=browser.new_page(locale="zh-TW",viewport=dict(width=width,height=800))
+        duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+        duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+        duet.wait_for_selector(".duetBadge")
+        # The badge hangs on the avatar image's lower-right corner. The button is wider (it holds the name), so measure the image.
+        avatar=duet.locator(".pins .chip > button:not(.duetBadge) img, .pins .chip > button:not(.duetBadge) .icon").first
+        badge=duet.locator(".chip > .duetBadge").first
+        ab=avatar.bounding_box(); bb=badge.bounding_box()
+        assert ab and bb,(width,ab,bb)
+        assert bb["x"]+bb["width"]>ab["x"]+ab["width"]-2 and bb["y"]+bb["height"]>ab["y"]+ab["height"]/2,("badge not on the lower-right corner",width,ab,bb)
+        # The badge must not cover the avatar's centre: that click opens the first mate, never the channel.
+        ax,ay=ab["x"]+ab["width"]/2,ab["y"]+ab["height"]/2
+        assert not (bb["x"]<=ax<=bb["x"]+bb["width"] and bb["y"]<=ay<=bb["y"]+bb["height"]),("badge covers the avatar centre",width,ab,bb)
+        topmost=lambda x,y,sel: duet.evaluate("([x,y,s])=>{const e=document.elementFromPoint(x,y);return !!e&&!!e.closest(s)}",[x,y,sel])
+        assert topmost(ax,ay,'.pins .chip > button:not(.duetBadge)'),("avatar centre not reachable",width)
+        duet.evaluate("()=>{window.__last=window.last;window.__opens=window.duetOpenCalls||0}")
+        duet.mouse.click(ax,ay)
+        duet.wait_for_function("window.last&&window.last!==window.__last")
+        assert duet.evaluate("window.last.kind==='bot'"),("avatar click did not open the first mate",width)
+        assert duet.evaluate("(window.duetOpenCalls||0)===window.__opens"),("avatar click opened the channel",width)
+        cx,cy=bb["x"]+bb["width"]/2,bb["y"]+bb["height"]/2
+        assert topmost(cx,cy,'.duetBadge'),("badge centre is covered by something else",width)
+        duet.evaluate("()=>{window.__last=window.last;window.__opens=window.duetOpenCalls||0}")
+        duet.mouse.click(cx,cy)
+        duet.wait_for_function("(window.duetOpenCalls||0)===window.__opens+1")
+        assert duet.evaluate("window.last===window.__last"),("badge click also opened the first mate",width)
+        duet.locator(".settingsButton").click()
+        duet.wait_for_selector(".pins .chip .flat")
+        assert duet.locator(".chip > .duetBadge").count()==0,("badge shown in edit mode",width)
+        remove=duet.locator(".pins .chip .flat").first
+        rb=remove.bounding_box()
+        assert rb and topmost(rb["x"]+rb["width"]/2,rb["y"]+rb["height"]/2,'.pins .chip .flat'),("remove button not reachable in edit mode",width,rb)
+        before=duet.evaluate("db.preferences.pins.length")
+        if before>1:
+            remove.click()
+            duet.wait_for_function(f"db.preferences.pins.length==={before-1}")
+        duet.close()
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=320,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:'REASON-NO-WORKSPACE-測試',state:'off'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetBadge")
+    duet.locator(".duetBadge").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='REASON-NO-WORKSPACE-測試'")
+    duet.evaluate("document.activeElement?.blur()")
+    duet.locator(".duetBadge").first.focus()
+    assert duet.locator(".duetReason").is_visible()
+    duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'很長的原因'.repeat(40),state:'off'}")
+    duet.locator(".duetBadge").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>=200")
+    assert duet.locator(".duetReason").evaluate(FIT)=="",duet.locator(".duetReason").evaluate(FIT)
+    duet.evaluate("window.duetReply={ok:true,state:'starting'}")
+    duet.locator(".duetBadge").first.click()
+    duet.wait_for_function("!document.querySelector('.duetReason').textContent")
+    assert duet.locator(".duetReason").is_hidden()
+    assert duet.evaluate("document.querySelector('.duetReason').getBoundingClientRect().height")==0
+    duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'再次失敗',state:'off'}")
+    duet.locator(".duetBadge").first.click()
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='再次失敗'")
+    duet.evaluate("otherListeners['captain.duet']({state:'starting'})")
+    duet.wait_for_function("!document.querySelector('.duetReason').textContent")
+    # An empty reason row must not stay visible: no text, no button, no child, not visible.
+    duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    assert not duet.locator(".duetReason").is_visible(),"empty reason row stays visible"
+    assert duet.evaluate("document.querySelector('.duetReason').children.length")==0,"empty reason row keeps a child"
+    # The confirm button in the reason row shows its own focus ring, normally and in forced colours.
+    duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
+    duet.wait_for_selector(".duetReason button")
+    duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    # Reopening the dashboard must not show an off badge before the first snapshot.
+    waiting=browser.new_page(locale='zh-TW',viewport=dict(width=320,height=800))
+    waiting.add_init_script(fixture.replace('if(k==="captain.duet.state")return {state:"off"};',
+        'if(k==="captain.duet.state")return new Promise(resolve=>window.resumeDuet=resolve);'))
+    waiting.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    waiting.wait_for_selector(".duetBadge")
+    assert waiting.locator('.duetBadge').first.get_attribute('data-duet')=='starting'
+    waiting.evaluate("resumeDuet({state:'off'})")
+    waiting.wait_for_selector('.duetBadge[data-duet="off"]')
+    waiting.close()
+    # Drive the real channel with a local host and replay its events in publication order.
+    import subprocess
+    events,normal=json.loads(subprocess.check_output([node,"--no-warnings","--input-type=module","-e",r'''
+      import {registerHooks} from 'node:module'
+      registerHooks({resolve(specifier,context,next){
+        return next(['./duet-state','./duet-guard'].includes(specifier)?specifier+'.ts':specifier,context)
+      }})
+      const {createDuetChannel}=await import('./src/duet-channel.ts')
+      const events=[], normal=[]
+      let line='', closed=false
+      const c=createDuetChannel({
+        storageGet:async()=>null,storageSet:async()=>{},post:p=>events.push(p),
+        orcaPath:()=>'/fake',writeGuard:()=>({dir:'virtual',settings:'virtual/settings.json'}),
+        wait:()=>new Promise(()=>{}),
+        call:async m=>({
+          'settings.get':{settings:{duetWorkspace:'w',duetBossBot:'example'}},
+          'workspace.list':{workspaces:[{id:'1',name:'w'}]},
+          'terminal.list':{terminals:[{id:'1'}],truncated:false},
+          'terminal.read':{lines:[line]},
+          'terminal.create':{terminalId:'1'},'terminal.close':{closed}
+        })[m]
+      })
+      const snapshot=async()=>normal.push({state:await c.refresh(),...await c.panelNow()})
+      await snapshot()
+      await c.open()
+      await snapshot()
+      line='Trust project? [y/N]'
+      await snapshot()
+      line='https://claude.ai/code/live'
+      await snapshot()
+      closed=true
+      await c.close()
+      await snapshot()
+      events.length=0
+      closed=false
+      await c.open()
+      await c.close()
+      console.log(JSON.stringify([events,normal]))
+    '''],cwd=Path(__file__).parent))
+    assert len(normal)==5
+    for theme in ['light','dark']:
+        duet.evaluate('v=>document.documentElement.className=v',theme)
+        colors=[]
+        for i,(event,look,text) in enumerate(zip(normal,['off','starting','waiting','ready','off'],
+                ['未開','啟動中','等你回答','已連線','未開'])):
+            duet.evaluate("p=>otherListeners['captain.duet'](p)",event)
+            badge=duet.locator('.duetBadge').first
+            assert badge.get_attribute('data-duet')==look
+            assert text in badge.get_attribute('aria-label')
+            color=badge.locator('.duetDot').evaluate('n=>getComputedStyle(n).backgroundColor')
+            colors.append(color)
+            reason=duet.locator('.duetReason')
+            assert reason.locator('.duetConfirm,.duetConfirmNote').count()==0
+            assert reason.inner_text().strip()==('' if look=='off' else '關閉')
+            assert reason.locator('.duetClose').count()==int(look!='off')
+            assert not reason.evaluate("n=>n.classList.contains('alert')")
+            duet.screenshot(path=out/f'duet-{theme}-{i}-{look}.png')
+        assert len(set(colors))==4 and colors[0]==colors[-1],colors
+        assert colors[2:4]==['rgb(216, 150, 20)','rgb(46, 158, 91)'],colors
+    duet.evaluate("window.duetReply={ok:false,text:'PREVIOUS-CLOSED',state:'off',canClose:false,notice:null,confirm:null}")
+    duet.locator('.duetBadge').first.click()
+    duet.wait_for_function("document.querySelector('.duetReason').innerText.includes('PREVIOUS-CLOSED')")
+    duet.evaluate("p=>otherListeners['captain.duet'](p)",normal[1])
+    assert 'PREVIOUS-CLOSED' not in duet.locator('.duetReason').inner_text()
+    assert events[-1]['notice']=='closeFailed'
+    for event in events:
+        duet.evaluate("p=>otherListeners['captain.duet'](p)",event)
+        if event['notice']=='closing':
+            reason=duet.locator('.duetReason')
+            assert '正在關閉' in reason.inner_text()
+            assert not reason.evaluate("n=>n.classList.contains('alert')")
+            assert reason.locator('.duetConfirm,.duetConfirmNote').count()==0
+            duet.evaluate("duetFailure='STALE';repaintDuet()")
+    assert duet.locator('.duetReason').evaluate("n=>n.classList.contains('alert')")
+    duet.locator('.duetConfirm').focus()
+    duet.evaluate("p=>otherListeners['captain.duet'](p)",events[-1])
+    assert duet.evaluate("document.activeElement.classList.contains('duetConfirm')")
+    assert 'STALE' not in duet.locator('.duetReason').inner_text()
+    assert duet.locator('.duetClose').is_visible()
+    assert duet.locator('.duetBadge').first.get_attribute('data-duet')=='failed'
+    duet.close()
+    # Drag-sort: a pin released over the first mate's badge completes the sort and does not open the channel.
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=900,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetBadge")
+    assert duet.locator(".pins .chip").count()>=2,"drag test needs two pins"
+    dragged=duet.locator(".pins .chip").nth(1).locator("button").first
+    badge=duet.locator(".chip > .duetBadge").first
+    before=duet.evaluate("db.preferences.pins.slice()")
+    s=dragged.bounding_box(); d=badge.bounding_box()
+    sx,sy=s["x"]+s["width"]/2,s["y"]+s["height"]/2
+    dx,dy=d["x"]+d["width"]/2,d["y"]+d["height"]/2
+    duet.mouse.move(sx,sy); duet.mouse.down()
+    duet.mouse.move(sx+6,sy+6,steps=2)
+    duet.mouse.move(dx,dy,steps=12)
+    duet.mouse.up()
+    duet.wait_for_function("db.preferences.pins[0]==="+json.dumps(before[1]),timeout=10000)
+    assert duet.evaluate("(window.duetOpenCalls||0)===0"),"release over the badge opened the channel"
+    duet.close()
+    # Focus ring on the badge, with and without forced colours. The keypress makes :focus-visible apply.
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=900,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetBadge")
+    ring="()=>{const n=document.activeElement;const s=getComputedStyle(n);return [n.matches(':focus-visible'),s.outlineStyle,s.outlineWidth]}"
+    for forced in ("none","active"):
+        duet.emulate_media(forced_colors=forced)
+        duet.keyboard.press("Shift")
+        duet.locator(".duetBadge").first.focus()
+        look=duet.evaluate(ring)
+        assert look[0] and look[1]!='none' and look[2]!='0px',("badge focus ring missing",forced,look)
+        duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
+        duet.wait_for_selector(".duetReason button")
+        duet.keyboard.press("Shift")
+        duet.locator(".duetReason button").first.focus()
+        look=duet.evaluate(ring)
+        assert look[0] and look[1]!='none' and look[2]!='0px',("reason button focus ring missing",forced,look)
+        duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    duet.emulate_media(forced_colors="none")
+    duet.close()
     browser.close()
     assert not failures,failures
     print("PASS")

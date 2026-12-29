@@ -70,7 +70,7 @@ export async function runOrca(
 
 // ---- group database (read-only) -----------------------------------------------------------------
 interface SqliteStatement {
-  all(): { id: string; record: string }[]
+  all(...params: unknown[]): { id: string; record: string }[]
 }
 interface SqliteDatabase {
   prepare(sql: string): SqliteStatement

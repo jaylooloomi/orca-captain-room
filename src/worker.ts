@@ -1,4 +1,5 @@
-import { commandText, statusAction, startupLanguage, supportedLanguage } from './status-label'
+import { commandText, duetText, statusAction, startupLanguage, supportedLanguage } from './status-label'
+import { createDuetChannel } from './duet-channel'
 import type { PanelView } from './protocol'
 // CaptainRoom worker: wires the real CLI, host API, storage and timers into the refresher
 // (src/refresh.ts), and answers the panel's requests. `activate` takes its I/O as a parameter so
@@ -27,6 +28,8 @@ import type { Plan } from './route'
 
 const TICK_MS = 60_000
 export const COMMAND_OPEN = 'captain-room.open'
+export const COMMAND_DUET_OPEN = 'captain-room.duet.open'
+export const COMMAND_DUET_CLOSE = 'captain-room.duet.close'
 export const PANEL_ID = 'captain-room'
 
 function cliFailure(code: string, fallback: string) {
@@ -468,12 +471,54 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     return 'CaptainRoom · ' + commandText(panelLanguage, result.message)
   })
 
+  // Duet channel: a terminal running `claude remote-control`; the panel shows its light beside the
+  // first mate. See src/duet-channel.ts.
+  const duet = createDuetChannel({
+    call: (method, params) => orca.host.call(method as never, (params ?? {}) as never),
+    storageGet: (key) => orca.storage.get(key),
+    storageSet: (key, value) => orca.storage.set(key, value as never),
+    storageDelete: (key) => orca.storage.delete(key),
+    post: (panel) => orca.panels.post('captain.duet', panel),
+    log: (message) => orca.log(message),
+    text: (code) => duetText(panelLanguage, code)
+  })
+  orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh(), ...(await duet.panelNow()) }))
+  orca.panels.handle('captain.duet.firstMate', ({ firstMate }: { firstMate?: string }) => {
+    duet.rememberFirstMate(firstMate ?? '')
+    return { ok: true }
+  })
+  orca.panels.handle('captain.duet.open', async ({ firstMate }: { firstMate?: string }) => {
+    duet.rememberFirstMate(firstMate ?? '')
+    const result = await duet.open(firstMate ?? '')
+    // The panel shows the reason next to the light, in the panel's language.
+    return { ...result, text: duetText(panelLanguage, result.message) }
+  })
+  orca.panels.handle('captain.duet.close', async () => {
+    const result = await duet.close()
+    return { ...result, text: duetText(panelLanguage, result.message) }
+  })
+  orca.panels.handle('captain.duet.confirmClosed', async () => {
+    const result = await duet.confirmClosed()
+    return { ...result, text: duetText(panelLanguage, result.message) }
+  })
+  orca.commands.register(COMMAND_DUET_OPEN, async () => {
+    const result = await duet.open()
+    return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)
+  })
+  orca.commands.register(COMMAND_DUET_CLOSE, async () => {
+    const result = await duet.close()
+    return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)
+  })
+  // tickMs of 0 starts no interval, as for the timer above (tests).
+  const duetTimer = tickMs > 0 ? setInterval(() => void duet.refresh().catch(() => undefined), tickMs) : null
+
   return () => {
     stopped = true
     for (const read of reads.values()) read.abort()
     for (const handle of pendingTimers) clearTimeout(handle)
     pendingTimers.clear()
     if (timer !== null) clearInterval(timer)
+    if (duetTimer !== null) clearInterval(duetTimer)
     refresher.dispose()
   }
 }
