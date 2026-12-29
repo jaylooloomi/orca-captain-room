@@ -1,0 +1,84 @@
+// Worker wiring for the Duet channel: the command and panel texts come from the panel language (not raw codes),
+// and no timer is started when tickMs is 0. Fake I/O and a fake orca; no `orca` process starts.
+import { strictJson } from './strict-json.js'
+import { assert, test } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { activate, COMMAND_DUET_OPEN, type WorkerIo } from './worker'
+import { duetText } from './status-label'
+import type { Envelope } from './parse'
+
+const LOCALES = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+const ok = (result: unknown): Envelope => ({ ok: true, result })
+
+const io: WorkerIo = {
+  cli: async () => ok({ bots: [], agents: [] }),
+  readGroups: async () => ({ ok: true, rows: [], driver: 'node:sqlite' }),
+  scanFolders: () => ({ ok: true, folders: [] }),
+  readAvatar: () => ({ ok: false, reason: 'missing' })
+}
+
+/** A fake orca that records its panel handlers and commands. Settings are empty, so no workspace is set. */
+function fakeOrca() {
+  const handlers = new Map<string, (arg?: unknown) => unknown>()
+  const commands = new Map<string, () => unknown>()
+  const orca = {
+    panels: {
+      handle: (name: string, fn: (arg?: unknown) => unknown) => handlers.set(name, async (arg) => strictJson(await fn(arg))),
+      post: (_name: string, payload: unknown) => strictJson(payload)
+    },
+    events: { on: () => undefined },
+    host: { call: async () => ({}) },
+    storage: {
+      get: async () => null,
+      set: async (_key: string, value: unknown) => strictJson(value),
+      delete: async () => undefined
+    },
+    commands: { register: (name: string, fn: () => unknown) => commands.set(name, fn) },
+    log: () => undefined
+  }
+  return { orca, handlers, commands }
+}
+
+test('Duet 命令在沒有工作區時回報用面板語言寫的提示，不是原始代碼（小修 4）', async () => {
+  const { orca, commands } = fakeOrca()
+  const dispose = activate(orca as unknown as OrcaWorkerApi, io, 0)
+  const run = commands.get(COMMAND_DUET_OPEN)
+  assert.ok(run, 'the open command is registered')
+  const out = String(await run())
+  const match = LOCALES.find((locale) => out === duetText(locale, 'title') + ' · ' + duetText(locale, 'noWorkspace'))
+  assert.ok(match, out)
+  assert.equal(out.includes('noWorkspace'), false)
+  dispose()
+})
+
+test('Duet 面板的開啟按鈕回傳 text（面板語言的提示），沒有工作區時 ok 為 false（小修 1、4）', async () => {
+  const { orca, handlers } = fakeOrca()
+  const dispose = activate(orca as unknown as OrcaWorkerApi, io, 0)
+  const handle = handlers.get('captain.duet.open')
+  assert.ok(handle, 'the open handler is registered')
+  const result = (await handle({ firstMate: '大副甲' })) as { ok: boolean; message: string; text: string }
+  assert.equal(result.ok, false)
+  assert.equal(result.message, 'noWorkspace')
+  assert.ok(LOCALES.some((locale) => result.text === duetText(locale, 'noWorkspace')), result.text)
+  dispose()
+})
+
+test('Duet 計時器：tickMs 為 0 時不啟動任何 setInterval（小修 6）', () => {
+  const realSet = globalThis.setInterval
+  const realClear = globalThis.clearInterval
+  const intervals: number[] = []
+  globalThis.setInterval = ((_fn: () => void, ms: number) => {
+    intervals.push(ms)
+    return {} as ReturnType<typeof setInterval>
+  }) as typeof setInterval
+  globalThis.clearInterval = (() => undefined) as typeof clearInterval
+  try {
+    const { orca } = fakeOrca()
+    const dispose = activate(orca as unknown as OrcaWorkerApi, io, 0)
+    assert.equal(intervals.length, 0, 'no interval for tickMs 0')
+    dispose()
+  } finally {
+    globalThis.setInterval = realSet
+    globalThis.clearInterval = realClear
+  }
+})

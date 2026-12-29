@@ -1,9 +1,9 @@
 import { assert, test } from 'orca/testing'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { guardSettings, hookSource, validBoss, wrapperSource } from './duet-guard'
+import { ASK_PREFIX, BODY_MAX, guardSettings, hookSource, validBoss, wrapperSource } from './duet-guard'
 
 const BOSS = '00-老闆'
 
@@ -15,9 +15,44 @@ function scriptFile(name: string, text: string): string {
   return path
 }
 
-function runHook(hook: string, mode: 'pre' | 'session', input: string) {
+function runHook(hook: string, mode: 'pre' | 'session' | 'skill', input: string) {
   return spawnSync(process.execPath, [hook, mode], { input, encoding: 'utf8', timeout: 20000 })
 }
+
+/** A fake orca that records its argv and the orca variables it saw in ARGV_OUT, then prints a valid status answer. */
+const RECORD_FAKE = `
+const fs = require('fs')
+fs.writeFileSync(process.env.ARGV_OUT, JSON.stringify({ argv: process.argv.slice(2), env: process.env.ORCA_ENVIRONMENT || null, pairing: process.env.ORCA_PAIRING_CODE || null }))
+process.stdout.write(JSON.stringify({ ok: true, result: { app: { running: true }, runtime: { reachable: true } } }))
+`
+
+/** Runs the wrapper with the recording fake. When the fake was never called, `record.argv` is empty. */
+function runRecorded(boss: string, args: string[], env: Record<string, string> = {}) {
+  const out = join(mkdtempSync(join(tmpdir(), 'duet-rec-')), 'argv.json')
+  const fake = scriptFile('fake-orca.js', RECORD_FAKE)
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(boss, { orca: process.execPath, pre: [fake] }))
+  const result = spawnSync(process.execPath, [wrapper, ...args], { encoding: 'utf8', env: { ...process.env, ...env, ARGV_OUT: out } })
+  const record: { argv: string[]; env: string | null; pairing: string | null } = existsSync(out)
+    ? JSON.parse(readFileSync(out, 'utf8'))
+    : { argv: [], env: null, pairing: null }
+  return { result, record }
+}
+
+/** Runs the wrapper with a fake orca that prints the file FAKE_ANSWER points to, exactly as given. */
+function runView(args: string[], body: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'duet-view-'))
+  const data = join(dir, 'answer.txt')
+  writeFileSync(data, body)
+  const fake = scriptFile('fake-orca.js', "process.stdout.write(require('fs').readFileSync(process.env.FAKE_ANSWER));")
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
+  return spawnSync(process.execPath, [wrapper, ...args], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, FAKE_ANSWER: data }
+  })
+}
+
+const answer = (result: unknown) => JSON.stringify({ id: 'answer-id-1', ok: true, result, _meta: { v: 1 } })
 
 test('Duet 老闆名稱原樣接受一般可見字元，只拒絕空值、控制字元、換行與過長', () => {
   const names = ['Boss Bot', '老闆 (Boss)', '老闆', '🚀 Captain 🚀', 'say "hi"', "it's", 'cost $5', 'a\\b', '-leading', '00-老闆', 'x'.repeat(128)]
@@ -29,35 +64,43 @@ test('Duet 老闆名稱原樣接受一般可見字元，只拒絕空值、控制
 
 test('Duet 老闆名稱原樣進入包裝程式，寫進設定與腳本後不會變成程式碼', () => {
   const tricky = 'Boss "x" $(touch PWNED) `id` \\ 老闆 (Boss) 🚀 \'q\' ; && | > <'
-  const fake = scriptFile('fake-orca.js', "process.stdout.write(JSON.stringify(process.argv.slice(2)));")
-  const wrapper = scriptFile('duet-orca.js', wrapperSource(tricky, { orca: process.execPath, pre: [fake] }))
-  const out = spawnSync(process.execPath, [wrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
-  assert.equal(out.status, 0, out.stderr)
-  const argv = JSON.parse(out.stdout) as string[]
+  const { result, record } = runRecorded(tricky, ['ask', 'Hi', 'Hello'])
+  assert.equal(result.status, 0, result.stderr)
+  const argv = record.argv
   assert.equal(argv[argv.indexOf('--to') + 1], 'bot:' + tricky)
   assert.equal(argv[argv.indexOf('--type') + 1], 'question')
   // The generated scripts parse, and the name never ran: no marker file is written in the test folder.
   const hook = scriptFile('duet-guard.js', hookSource(tricky, 'C:/T/duet-x/duet-orca.js'))
   assert.equal(spawnSync(process.execPath, ['--check', hook], { encoding: 'utf8' }).status, 0)
-  assert.equal(spawnSync(process.execPath, ['--check', wrapper], { encoding: 'utf8' }).status, 0)
   assert.equal(guardSettings('C:/T/duet-x', tricky).json.includes('PWNED'), false)
   assert.equal(existsSync(join(process.cwd(), 'PWNED')), false)
 })
 
-test('Duet 權限只允許包裝程式，拒絕讀寫、MCP、代理人與直接的 orca 指令', () => {
-  const dir = 'C:/T/duet-x'
-  const g = guardSettings(dir, BOSS)
+test('Duet 權限只允許包裝程式，拒絕讀寫、MCP、代理人與直接的 orca 指令；disableBypassPermissionsMode 在 permissions 底下', () => {
+  const g = guardSettings('C:/T/duet-x', BOSS)
   const s = JSON.parse(g.json)
   assert.equal(s.permissions.defaultMode, 'dontAsk')
-  assert.equal(s.disableAllHooks, false)
-  assert.equal(s.disableBypassPermissionsMode, 'disable')
+  assert.equal(s.permissions.disableBypassPermissionsMode, 'disable')
+  assert.equal('disableBypassPermissionsMode' in s, false)
   assert.equal(s.disableAutoMode, 'disable')
+  assert.equal(s.disableAllHooks, false)
+  assert.equal(s.env.CLAUDE_CODE_DISABLE_FILE_MENTIONS, '1')
   for (const rule of s.permissions.allow) assert.ok(rule.startsWith('Bash(node "' + g.wrapper + '" '), rule)
-  for (const tool of ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'PowerShell', 'Agent', 'Task', 'mcp__*', 'Bash(orca:*)', 'Bash(cat:*)', 'Bash(node -e:*)']) {
-    assert.ok(s.permissions.deny.includes(tool), tool)
-  }
-  assert.ok(s.hooks.PreToolUse[0].hooks[0].command.endsWith(' pre || exit 2'))
-  assert.ok(s.hooks.SessionStart[0].hooks[0].command.endsWith(' session || exit 2'))
+  const deny = s.permissions.deny as string[]
+  const denied = [
+    'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'PowerShell', 'Agent', 'Task', 'WebFetch', 'WebSearch',
+    'SendUserFile', 'Workflow', 'Monitor', 'ToolSearch', 'mcp__*', 'Bash(orca:*)', 'Bash(cat:*)', 'Bash(node -e:*)',
+    'Bash(wc:*)', 'Bash(diff:*)', 'Bash(echo:*)'
+  ]
+  for (const tool of denied) assert.ok(deny.includes(tool), tool)
+  const pre = s.hooks.PreToolUse[0].hooks[0]
+  assert.ok(pre.command.endsWith(' pre || exit 2'))
+  assert.equal(pre.onFailure, 'block')
+  const skill = s.hooks.PreSkillShellCommand[0].hooks[0]
+  assert.ok(skill.command.endsWith(' skill || exit 2'))
+  assert.equal(skill.onFailure, 'block')
+  const start = s.hooks.SessionStart[0].hooks[0]
+  assert.ok(start.command.endsWith(' session || exit 2'))
 })
 
 test('Duet hook：只放行格式完全正確的包裝程式指令，其他一律以 2 拒絕', () => {
@@ -72,7 +115,8 @@ test('Duet hook：只放行格式完全正確的包裝程式指令，其他一�
     W + ' bot-list',
     W + ' worktree-ps',
     W + ' check',
-    W + ' check --timeout-ms 5000'
+    W + ' check --timeout-ms 5000',
+    W + ' check --timeout-ms 100000'
   ]
   for (const command of allowed) assert.equal(runHook(hook, 'pre', bash(command)).status, 0, command)
   const denied = [
@@ -92,6 +136,8 @@ test('Duet hook：只放行格式完全正確的包裝程式指令，其他一�
     W + ' status --environment prod',
     W + ' check --ack abc',
     W + ' check --timeout-ms abc',
+    W + ' check --timeout-ms 100001',
+    W + ' check --timeout-ms 999999999',
     W + ' send',
     'node C:/T/other.js status',
     'node -e "console.log(1)"',
@@ -109,6 +155,13 @@ test('Duet hook：只放行格式完全正確的包裝程式指令，其他一�
   assert.equal(runHook(hook, 'nope', bash(W + ' status')).status, 2)
 })
 
+test('Duet hook 的 skill 模式一律拒絕，即使指令是包裝程式（PreSkillShellCommand 不開放）', () => {
+  const wrapper = 'C:/T/duet-x/duet-orca.js'
+  const hook = scriptFile('duet-guard.js', hookSource(BOSS, wrapper))
+  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'node "' + wrapper + '" status' } })
+  assert.equal(runHook(hook, 'skill', input).status, 2)
+})
+
 test('Duet hook 的 session 模式把包裝程式路徑告訴通道裡的 Claude，並寫明範例', () => {
   const wrapper = 'C:/T/duet-x/duet-orca.js'
   const hook = scriptFile('duet-guard.js', hookSource(BOSS, wrapper))
@@ -120,29 +173,50 @@ test('Duet hook 的 session 模式把包裝程式路徑告訴通道裡的 Claude
 })
 
 test('Duet 包裝程式固定老闆與 --type question、--environment local，並清掉連線環境變數', () => {
-  const fake = scriptFile('fake-orca.js', "process.stdout.write(JSON.stringify({ argv: process.argv.slice(2), env: process.env.ORCA_ENVIRONMENT || null, pairing: process.env.ORCA_PAIRING_CODE || null }));")
-  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
-  const run = (args: string[]) =>
-    spawnSync(process.execPath, [wrapper, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, ORCA_ENVIRONMENT: 'prod', ORCA_PAIRING_CODE: 'orca://pair?x' }
-    })
-  const ok = run(['ask', '標題', '內容'])
+  const { result: ok, record } = runRecorded(BOSS, ['ask', '標題', '內容'], { ORCA_ENVIRONMENT: 'prod', ORCA_PAIRING_CODE: 'orca://pair?x' })
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.deepEqual(record.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '標題', '--body', ASK_PREFIX + '\n內容', '--environment', 'local'])
+  assert.equal(record.env, null)
+  assert.equal(record.pairing, null)
+  assert.equal(runRecorded(BOSS, ['check', '--timeout-ms', '5000']).result.status, 0)
+})
+
+test('Duet ask 的內容前面一定加上固定提醒，超過上限（含提醒）就拒絕', () => {
+  const { result, record } = runRecorded(BOSS, ['ask', '標題', '內容'])
+  assert.equal(result.status, 0, result.stderr)
+  const sent = record.argv[record.argv.indexOf('--body') + 1]
+  assert.ok(sent.startsWith(ASK_PREFIX + '\n'), sent)
+  assert.ok(sent.endsWith('內容'), sent)
+  const room = BODY_MAX - ASK_PREFIX.length - 1
+  assert.equal(runRecorded(BOSS, ['ask', 'T', 'x'.repeat(room)]).result.status, 0)
+  assert.equal(runRecorded(BOSS, ['ask', 'T', 'x'.repeat(room + 1)]).result.status, 2)
+})
+
+test('Duet ask 只輸出固定訊息，Orca 的 stdout 與 stderr 不外露（成功與失敗都一樣）', () => {
+  const secret = 'C:/Users/example/secret-path/PRIVATE-ID'
+  const failing = scriptFile('fake-orca.js', `process.stdout.write(${JSON.stringify(secret)}); process.stderr.write(${JSON.stringify(secret)}); process.exit(1)`)
+  const badWrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [failing] }))
+  const bad = spawnSync(process.execPath, [badWrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
+  assert.equal(bad.status, 2)
+  assert.equal(bad.stderr, 'duet-orca: the question was not sent\n')
+  assert.equal(bad.stdout.includes('PRIVATE'), false)
+  assert.equal(bad.stderr.includes('PRIVATE'), false)
+  const passing = scriptFile('fake-orca.js', `process.stdout.write(${JSON.stringify(secret)}); process.stderr.write(${JSON.stringify(secret)})`)
+  const okWrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [passing] }))
+  const ok = spawnSync(process.execPath, [okWrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
   assert.equal(ok.status, 0)
-  const got = JSON.parse(ok.stdout)
-  assert.deepEqual(got.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '標題', '--body', '內容', '--environment', 'local'])
-  assert.equal(got.env, null)
-  assert.equal(got.pairing, null)
-  assert.equal(run(['check', '--timeout-ms', '5000']).status, 0)
+  assert.equal(ok.stdout, 'duet-orca: question sent to the boss bot\n')
+  assert.equal(ok.stderr, '')
 })
 
 test('Duet 包裝程式自己也拒絕壞參數，且不呼叫 orca', () => {
   const marker = join(mkdtempSync(join(tmpdir(), 'duet-guard-mark-')), 'called.txt')
-  const fake = scriptFile('fake-orca.js', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x'); process.stdout.write(JSON.stringify({ ok: true, result: {} }));`)
+  const fake = scriptFile('fake-orca.js', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x'); process.stdout.write(${JSON.stringify(answer({ app: { running: true }, runtime: { reachable: true } }))});`)
   const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
   const bad: string[][] = [
     ['ask', '--body-file', 'C:/x'],
     ['ask', 'Hi'],
+    ['ask', 'Hi', 'a', 'b'],
     ['ask', 'Hi', '@C:/x'],
     ['ask', '-x', 'y'],
     ['ask', 'x'.repeat(201), 'y'],
@@ -150,14 +224,17 @@ test('Duet 包裝程式自己也拒絕壞參數，且不呼叫 orca', () => {
     ['bot-list', '--environment', 'prod'],
     ['check', '--ack', 'x'],
     ['check', '--timeout-ms', '999999999'],
+    ['check', '--timeout-ms', '100001'],
     ['send', 'x'],
     []
   ]
   for (const args of bad) {
     assert.equal(spawnSync(process.execPath, [wrapper, ...args], { encoding: 'utf8' }).status, 2, args.join(' '))
   }
-  assert.equal(spawnSync(process.execPath, [wrapper, 'status'], { encoding: 'utf8' }).status, 0)
-  // The fake orca wrote its marker only for the one valid call above.
+  assert.equal(existsSync(marker), false)
+  const good = spawnSync(process.execPath, [wrapper, 'status'], { encoding: 'utf8' })
+  assert.equal(good.status, 0, good.stderr)
+  // The fake orca was called only for the one valid call above.
   assert.ok(existsSync(marker))
 })
 
@@ -170,22 +247,6 @@ test('Duet 包裝程式與 hook 腳本的檔案可以被 node 解析', () => {
     assert.equal(spawnSync(process.execPath, ['--check', path], { encoding: 'utf8' }).status, 0)
   }
 })
-
-/** Runs the wrapper with a fake orca that prints the file FAKE_ANSWER points to, exactly as given. */
-function runView(args: string[], body: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'duet-view-'))
-  const data = join(dir, 'answer.txt')
-  writeFileSync(data, body)
-  const fake = scriptFile('fake-orca.js', "process.stdout.write(require('fs').readFileSync(process.env.FAKE_ANSWER));")
-  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
-  return spawnSync(process.execPath, [wrapper, ...args], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, FAKE_ANSWER: data }
-  })
-}
-
-const answer = (result: unknown) => JSON.stringify({ id: 'answer-id-1', ok: true, result, _meta: { v: 1 } })
 
 test('Duet worktree-ps 只輸出允許清單欄位（Orca 1.4.322 的欄位名稱）：會外洩的欄位都不出現', () => {
   const leaks = ['SECRET-PROMPT', 'SECRET-ASSISTANT', 'SECRET-TASK-TITLE', 'SECRET-CONVERSATION', 'SECRET-AGENT-DISPLAY', 'SECRET-TOOL-NAME', 'SECRET-TOOL-INPUT', 'SECRET-ACTIVITY-TITLE', 'SECRET-BOT-REQUEST', 'SECRET-PREVIEW', 'SECRET-COMMENT', 'C:/Users/example/private', 'wt-id-123', 'bot-home-path', 'branch-secret', 'session-secret', 'term_abc123', 'PID-4242', 'XYZ-UNKNOWN']
@@ -349,9 +410,11 @@ test('Duet 查詢輸出很大時仍完整寫完；超過緩衝上限就報錯，
   assert.ok(huge.stderr.includes('too large'), huge.stderr)
 })
 
-test('Duet check 原樣輸出信件內容，因為收回信就是它的功能', () => {
+test('Duet check 原樣輸出信件內容，因為收回信就是它的功能；等待上限 100000 毫秒', () => {
   const mail = '{"messages":[{"subject":"回覆","body":"老闆說：好"}]}'
   const out = runView(['check'], mail)
   assert.equal(out.status, 0, out.stderr)
   assert.equal(out.stdout, mail)
+  assert.equal(runView(['check', '--timeout-ms', '100000'], mail).status, 0)
+  assert.equal(runView(['check', '--timeout-ms', '100001'], mail).status, 2)
 })

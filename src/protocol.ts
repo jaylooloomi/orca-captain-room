@@ -32,9 +32,12 @@ declare module 'orca' {
     'captain.avatar': { input: { botId: string; key?: string; reload?: boolean }; output: AvatarResult }
     /** The Duet channel's state, after checking that its terminal is still there. */
     'captain.duet.state': { output: { state: DuetState } }
-    /** Opens the Duet channel, or shows its terminal. `firstMate` is the default boss bot. */
-    'captain.duet.open': { input: { firstMate?: string }; output: { ok: boolean; message: string; state: DuetState } }
+    /** Opens the Duet channel, or shows its terminal. `firstMate` is the default boss bot. `text` is the reason
+     *  in the panel's language, for the light's tooltip when it failed. */
+    'captain.duet.open': { input: { firstMate?: string }; output: { ok: boolean; message: string; text: string; state: DuetState } }
     'captain.duet.close': { output: { ok: boolean; message: string; state: DuetState } }
+    /** Remembers the first mate the panel shows, so the command palette can use it. */
+    'captain.duet.firstMate': { input: { firstMate: string }; output: { ok: boolean } }
   }
   interface PluginPanelEvents {
     /** Posted after each refresh; the panel asks for a new snapshot. */

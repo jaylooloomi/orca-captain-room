@@ -54,16 +54,23 @@ const duetLook = (s) =>
       : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
         : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
           : ['off', 'DuetOff']
+// The reason a click could not open the channel (for example, no workspace set). It is shown in the same tip
+// as the light, and it is cleared when the light changes, so an old reason does not stay up.
+let duetFailure = ''
 function paintDuet(n) {
   const [look, key] = duetLook(duetState)
   n.dataset.duet = look
-  n.dataset.tip = t(key)
+  n.dataset.tip = duetFailure || t(key)
   n.setAttribute('aria-label', n.dataset.tip)
+}
+function repaintDuet() {
+  for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
 }
 function setDuet(state) {
   if (typeof state !== 'string') return
+  if (state !== duetState) duetFailure = ''
   duetState = state
-  for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
+  repaintDuet()
 }
 // The worker remembers the first mate, so the command palette can open the channel with the same boss bot.
 let duetRememberedMate = ''
@@ -78,7 +85,10 @@ function duetButton(parent, firstMate) {
     try {
       const r = await orca.plugin.request('captain.duet.open', { firstMate })
       setDuet(r?.state)
+      duetFailure = r && r.ok === false && typeof r.text === 'string' ? r.text : ''
+      repaintDuet()
     } catch {
+      duetFailure = ''
       setDuet('missing')
     }
   }, 'duetButton')

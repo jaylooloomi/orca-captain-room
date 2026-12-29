@@ -10,7 +10,7 @@
 // sendText refuses terminals outside the focused workspace.
 // The terminal outlives the idle worker: Orca reaps an idle worker after 5 minutes but keeps the
 // terminals a plugin opened until the plugin is disabled or removed (plugin-opened-terminals.ts).
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
@@ -45,23 +45,56 @@ export function channelCommand(sessionName: string, settingsPath: string): strin
   return ['claude', 'remote-control', '--name', `"${name}"`, '--spawn', 'same-dir', '--settings', `"${settingsPath.replace(/["`$]/g, '')}"`].join(' ')
 }
 
-/** What the terminal's output says about the channel. */
+const STATE_MARKS: ReadonlyArray<readonly [DuetState, RegExp]> = [
+  ['trust', /Trust .*\[y\/N\]/i],
+  ['consent', /Enable Remote Control\?/i],
+  ['spawn', /Spawn mode for this project/i],
+  ['missing', /not recognized|command not found|\u7121\u6cd5\u8fa8\u8b58/i],
+  ['old', /unknown option/i],
+  ['ready', /https:\/\/claude\.ai\/code\S*/]
+]
+
+/** What the terminal's output says about the channel. The newest matching line decides, so a trust prompt that
+ *  was answered and followed by the session URL reads as ready. Lines are in order, oldest first. */
 export function readDuetState(lines: string[]): DuetState {
-  const text = lines.join('\n')
-  if (/Trust .*\[y\/N\]/i.test(text)) return 'trust'
-  if (/Enable Remote Control\?/i.test(text)) return 'consent'
-  if (/Spawn mode for this project/i.test(text)) return 'spawn'
-  if (/not recognized|command not found|\u7121\u6cd5\u8fa8\u8b58/i.test(text)) return 'missing'
-  if (/unknown option/i.test(text)) return 'old'
-  if (/https:\/\/claude\.ai\/code\S*/.test(text)) return 'ready'
-  return 'starting'
+  let state: DuetState = 'starting'
+  let at = -1
+  lines.forEach((line, index) => {
+    for (const [name, mark] of STATE_MARKS) {
+      if (mark.test(line) && index >= at) {
+        state = name
+        at = index
+      }
+    }
+  })
+  return state
+}
+
+/** Finds the orca program by absolute path, never from the working folder. ORCA_CLI_COMMAND wins when it is an
+ *  absolute path to an existing file; otherwise each PATH folder that is absolute is searched. */
+export function resolveOrca(env: Record<string, string | undefined> = process.env, exists: (path: string) => boolean = existsSync): string {
+  const names = process.platform === 'win32' ? ['orca.exe', 'orca'] : ['orca']
+  const override = env.ORCA_CLI_COMMAND
+  if (override && isAbsolute(override) && exists(override)) return slash(override)
+  const delimiter = process.platform === 'win32' ? ';' : ':'
+  for (const folder of String(env.PATH ?? env.Path ?? '').split(delimiter)) {
+    if (!folder || !isAbsolute(folder)) continue
+    for (const name of names) {
+      const candidate = join(folder, name)
+      if (exists(candidate)) return slash(candidate)
+    }
+  }
+  throw new DuetError('openFailed')
 }
 
 /** The states that need the person at the terminal; status-label.ts has their text. */
 export const DUET_ASKS: readonly DuetState[] = ['trust', 'consent', 'spawn', 'missing', 'old']
 
-/** A failure the person can act on, as a code; status-label.ts has its text. */
-export class DuetError extends Error {}
+/** A failure the person can act on, as a code; status-label.ts has its text. `dir`, when set, is a guard folder
+ *  that was created and must be removed later, so it is never left behind. */
+export class DuetError extends Error {
+  dir?: string
+}
 
 export interface DuetHost {
   call(method: string, params?: unknown): Promise<unknown>
@@ -72,8 +105,10 @@ export interface DuetHost {
   log(message: string): void
   /** Localized text for a code (a DuetState that needs the person, or a message code). */
   text(code: string): string
-  /** Writes the private guard folder for a boss bot. The default writes to a fresh temp folder. */
-  writeGuard?(boss: string): { dir: string; settings: string }
+  /** The absolute path of the orca program. The default searches ORCA_CLI_COMMAND, then PATH. */
+  orcaPath?(): string
+  /** Writes the private guard folder for a boss bot and the orca path it runs. The default writes to a fresh temp folder. */
+  writeGuard?(boss: string, orca: string): { dir: string; settings: string }
   /** Removes a guard folder. Only called for folders isGuardFolder accepts. */
   removeDir?(dir: string): void
   wait?(ms: number): Promise<void>
@@ -81,22 +116,35 @@ export interface DuetHost {
 
 const guardNames = ['settings.json', 'duet-orca.js', 'duet-guard.js'] as const
 
-function expectedGuard(dir: string, boss: string): Record<(typeof guardNames)[number], string> {
+function expectedGuard(dir: string, boss: string, orca: string): Record<(typeof guardNames)[number], string> {
   const g = guardSettings(slash(dir), boss)
-  return { 'settings.json': g.json, 'duet-orca.js': wrapperSource(boss), 'duet-guard.js': hookSource(boss, g.wrapper) }
+  return { 'settings.json': g.json, 'duet-orca.js': wrapperSource(boss, { orca }), 'duet-guard.js': hookSource(boss, g.wrapper) }
 }
 
-/** Creates a new private folder with the guard files, then reads them back. A mismatch is an error. */
-export function writeGuardDir(boss: string, dir: string = mkdtempSync(join(tmpdir(), GUARD_PREFIX))): { dir: string; settings: string } {
-  const expected = expectedGuard(dir, boss)
-  for (const name of guardNames) writeFileSync(join(dir, name), expected[name], { mode: 0o600 })
-  if (!guardFilesMatch(dir, boss)) throw new DuetError('openFailed')
-  return { dir: slash(dir), settings: slash(join(dir, 'settings.json')) }
+/** Creates a new private folder with the guard files, then reads them back. A mismatch is an error. When the
+ *  folder was created here and writing fails, the folder is removed, or its path is carried on the error so the
+ *  caller can queue it for removal. */
+export function writeGuardDir(boss: string, orca: string, dir?: string): { dir: string; settings: string } {
+  const made = dir === undefined
+  const folder = dir ?? mkdtempSync(join(tmpdir(), GUARD_PREFIX))
+  try {
+    const expected = expectedGuard(folder, boss, orca)
+    for (const name of guardNames) writeFileSync(join(folder, name), expected[name], { mode: 0o600 })
+    if (!guardFilesMatch(folder, boss, orca)) throw new DuetError('openFailed')
+  } catch (error) {
+    if (made) {
+      const failure = new DuetError('openFailed')
+      failure.dir = slash(folder)
+      throw failure
+    }
+    throw error
+  }
+  return { dir: slash(folder), settings: slash(join(folder, 'settings.json')) }
 }
 
-/** True when the guard folder still holds exactly the files this boss bot needs. */
-export function guardFilesMatch(dir: string, boss: string): boolean {
-  const expected = expectedGuard(dir, boss)
+/** True when the guard folder still holds exactly the files this boss bot and orca path need. */
+export function guardFilesMatch(dir: string, boss: string, orca: string): boolean {
+  const expected = expectedGuard(dir, boss, orca)
   return guardNames.every((name) => {
     try {
       return readFileSync(join(dir, name), 'utf8') === expected[name]
@@ -150,17 +198,14 @@ export function createDuetChannel(host: DuetHost) {
     }
   }
 
-  /** The workspace named exactly `name`, or the focused one when `name` is empty. Names are compared as they are. */
+  /** The workspace named exactly `name`. Required: an empty name is an error, never the focused workspace, so the
+   *  channel cannot open inside a project the person did not choose. Names are compared as they are. */
   async function workspaceId(name: string): Promise<string> {
-    if (name.trim() !== '') {
-      const { workspaces } = (await host.call('workspace.list')) as { workspaces: { id: string; name: string }[] }
-      const hits = workspaces.filter((w) => w.name === name)
-      if (hits.length === 1) return hits[0].id
-      throw new DuetError(hits.length ? 'workspaceAmbiguous' : 'workspaceMissing')
-    }
-    const context = (await host.call('workspace.readContext')) as { workspaceId?: string } | null
-    if (!context?.workspaceId) throw new DuetError('noWorkspace')
-    return context.workspaceId
+    if (name.trim() === '') throw new DuetError('noWorkspace')
+    const { workspaces } = (await host.call('workspace.list')) as { workspaces: { id: string; name: string }[] }
+    const hits = workspaces.filter((w) => w.name === name)
+    if (hits.length === 1) return hits[0].id
+    throw new DuetError(hits.length ? 'workspaceAmbiguous' : 'workspaceMissing')
   }
 
   /** True only when the workspace's terminal list is complete and does not contain the terminal. */
@@ -269,9 +314,20 @@ export function createDuetChannel(host: DuetHost) {
     try {
       const running = await saved()
       if (running) {
-        if (running.lines) set(readDuetState(running.lines))
-        await host.call('terminal.focus', { terminalId: running.terminalId }).catch(() => undefined)
-        return { ok: true, message: 'shown', state }
+        const stale = running.lines ? readDuetState(running.lines) : null
+        if (stale !== 'missing' && stale !== 'old') {
+          if (running.lines) set(readDuetState(running.lines))
+          await host.call('terminal.focus', { terminalId: running.terminalId }).catch(() => undefined)
+          return { ok: true, message: 'shown', state }
+        }
+        // claude was missing or too old in that terminal. Close it before opening a new one, so a retry after
+        // the fix does not leave two. If it cannot be closed, say so and open nothing.
+        try {
+          await host.call('terminal.close', { terminalId: running.terminalId })
+        } catch {
+          if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
+        }
+        await forget()
       }
       const cfg = await settings()
       const target = await workspaceId(String(cfg[DUET_SETTINGS.workspace] ?? ''))
@@ -287,7 +343,18 @@ export function createDuetChannel(host: DuetHost) {
       // A folder left from an earlier channel goes to the removal queue first, so it is not lost.
       if ((await host.storageGet(DIR_KEY)) !== null) await forget()
       else await sweep()
-      const guard = (host.writeGuard ?? ((b: string) => writeGuardDir(b)))(boss)
+      const orca = host.orcaPath ? host.orcaPath() : resolveOrca()
+      let guard: { dir: string; settings: string }
+      try {
+        guard = host.writeGuard ? host.writeGuard(boss, orca) : writeGuardDir(boss, orca)
+      } catch (error) {
+        // A folder that was created but not written is queued, so it is not left behind.
+        if (error instanceof DuetError && error.dir) {
+          await host.storageSet(PENDING_KEY, [...(await pendingDirs()), error.dir]).catch(() => undefined)
+          await sweep().catch(() => undefined)
+        }
+        throw error
+      }
       let terminalId: string
       try {
         ;({ terminalId } = (await host.call('terminal.create', {
@@ -300,9 +367,25 @@ export function createDuetChannel(host: DuetHost) {
         await sweep()
         throw error
       }
-      await host.storageSet(DUET_KEY, terminalId)
-      await host.storageSet(WORKSPACE_KEY, target)
-      await host.storageSet(DIR_KEY, guard.dir)
+      try {
+        await host.storageSet(DIR_KEY, guard.dir)
+        await host.storageSet(DUET_KEY, terminalId)
+        await host.storageSet(WORKSPACE_KEY, target)
+      } catch (error) {
+        // The terminal runs but is not fully saved. If it closes, forget what was saved and queue its folder.
+        // If it does not close, the saved keys stay, so the terminal is still tracked.
+        try {
+          await host.call('terminal.close', { terminalId })
+          await host.storageDelete(DIR_KEY).catch(() => undefined)
+          await host.storageDelete(DUET_KEY).catch(() => undefined)
+          await host.storageDelete(WORKSPACE_KEY).catch(() => undefined)
+          await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir]).catch(() => undefined)
+          await sweep().catch(() => undefined)
+        } catch {
+          host.log('duet: the new terminal could not be closed after a save failure; it stays tracked')
+        }
+        throw error
+      }
       set('starting')
       await host.call('terminal.focus', { terminalId }).catch(() => undefined)
       void watch(terminalId)

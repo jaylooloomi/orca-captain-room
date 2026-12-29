@@ -487,9 +487,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     duet.rememberFirstMate(firstMate ?? '')
     return { ok: true }
   })
-  orca.panels.handle('captain.duet.open', ({ firstMate }: { firstMate?: string }) => {
+  orca.panels.handle('captain.duet.open', async ({ firstMate }: { firstMate?: string }) => {
     duet.rememberFirstMate(firstMate ?? '')
-    return duet.open(firstMate ?? '')
+    const result = await duet.open(firstMate ?? '')
+    // The panel shows the reason next to the light, in the panel's language.
+    return { ...result, text: duetText(panelLanguage, result.message) }
   })
   orca.panels.handle('captain.duet.close', () => duet.close())
   orca.commands.register(COMMAND_DUET_OPEN, async () => {
@@ -500,7 +502,8 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const result = await duet.close()
     return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)
   })
-  const duetTimer = setInterval(() => void duet.refresh().catch(() => undefined), tickMs)
+  // tickMs of 0 starts no interval, as for the timer above (tests).
+  const duetTimer = tickMs > 0 ? setInterval(() => void duet.refresh().catch(() => undefined), tickMs) : null
 
   return () => {
     stopped = true
@@ -508,7 +511,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     for (const handle of pendingTimers) clearTimeout(handle)
     pendingTimers.clear()
     if (timer !== null) clearInterval(timer)
-    clearInterval(duetTimer)
+    if (duetTimer !== null) clearInterval(duetTimer)
     refresher.dispose()
   }
 }

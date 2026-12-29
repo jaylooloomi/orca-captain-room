@@ -92,7 +92,7 @@ Reset clears only CaptainRoom's own settings and read marks. Orca's bots, groups
 
 ## Permissions and privacy
 
-The plugin asks for eight permissions:
+The plugin asks for seven permissions (three more than the published version: `terminal:send`, `terminal:read`, `settings:own`):
 
 | Permission | What it is used for |
 |---|---|
@@ -102,7 +102,7 @@ The plugin asks for eight permissions:
 | `workspace:write` | Opens a workspace or terminal when you click a group, project or worker. |
 | `terminal:send` | Opens and closes the Duet channel terminal (`terminal.create`, `terminal.close`). |
 | `terminal:read` | Reads the Duet channel terminal's output to set its light. |
-| `settings:own` | Reads the Duet channel settings: workspace, boss bot and session name. |
+| `settings:own` | Reads the Duet channel settings: workspace (required), boss bot and session name. |
 
 The background program runs under your user account. It runs `orca` commands to read data. It reads Orca's group and item databases read-only, and it reads bot avatars. It has no network access. The Duet channel's Claude Code connects to Claude; the plugin itself does not. Only the Duet channel's wrapper output goes to claude.ai: a status line, bot names with their purpose, workspace and project names with agent state, and the inbox text from `check`. The full list is in [docs/duet-channel](docs/duet-channel/README.md). The Duet channel needs `node` on the PATH, because its wrapper and hook are Node scripts; without it nothing is sent.
 

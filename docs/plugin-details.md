@@ -20,7 +20,7 @@ Orca 的外掛清單（manifest）不支援翻譯，因此面板名稱、指令�
 
 設定中的「重新設定」卡片與部門卡片左右對齊，捲軸出現或消失時也維持相同位置。
 
-按齒輪原地編輯，按返回、齒輪或 Esc 離開。點部門群組可切回卡片，點其他工作分頁或剛完成切換顯示。模式、信箱分類和固定列以柔和底色標示選取。原有設定與四項權限不變。
+按齒輪原地編輯，按返回、齒輪或 Esc 離開。點部門群組可切回卡片，點其他工作分頁或剛完成切換顯示。模式、信箱分類和固定列以柔和底色標示選取。原有設定不變；權限比已發布版多三項（`terminal:send`、`terminal:read`、`settings:own`，見 README）。
 
 部門群組從 620 像素起，左欄依指定順序列出部門，右欄依序列出未分組、自由船員。右欄空白時部門使用全寬。較窄時改為單欄，部門在前。拖曳標題或按 Alt 加上下方向鍵可調整部門順序。
 
@@ -49,7 +49,7 @@ Choose departments during setup or in Settings. This affects Departments only. D
 
 | 檔案 | 作用 |
 |---|---|
-| `orca-plugin.json` | 清單：`trusted-worker`、一個面板、一個指令、兩個事件、一個狀態列項目、四項權限 |
+| `orca-plugin.json` | 清單：`trusted-worker`、一個面板、三個指令（開啟面板、開啟與關閉 Duet 通道）、兩個事件、一個狀態列項目、七項權限 |
 | `src/worker.ts` | 背景程式：分層更新資料、更新狀態列數字、執行點擊、回傳 Bot 頭像 |
 | `src/dashboard.html`、`src/dashboard.js` | 面板：只負責畫面；資料與動作都透過 worker |
 | `src/parse.ts`、`src/snapshot.ts`、`src/route.ts`、`src/keys.ts`、`src/model.ts` | 純邏輯：解析、排序、計數與去重、群組備援、點擊路由 |
