@@ -10,11 +10,18 @@
 // The wrapper and hook are plain Node scripts written as text here, so the tests can run the same bytes.
 export const SUBCOMMANDS = ['ask', 'status', 'bot-list', 'worktree-ps', 'check'] as const
 
-/** A boss bot name: letters, digits, dots, dashes and underscores (any script), not starting with a dash
- *  so it can never read as an option. Empty when it is not valid. */
+/** Longest boss bot name accepted. Names are passed as one argv element after `bot:`, never through a shell. */
+export const BOSS_MAX = 128
+
+/** A boss bot name exactly as Orca shows it. Any visible character is allowed (spaces, brackets, CJK, emoji,
+ *  quotes, dollar signs). Empty, blank, too long, or containing a control character or line break is not.
+ *  Empty when the name is not valid. The name is used unchanged; nothing is removed from it. */
 export function validBoss(name: unknown): string {
-  const text = String(name ?? '').trim()
-  return /^[\p{L}\p{N}._][\p{L}\p{N}._-]{0,63}$/u.test(text) ? text : ''
+  if (typeof name !== 'string') return ''
+  if (name.length === 0 || name.length > BOSS_MAX) return ''
+  if (name.trim() === '') return ''
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return ''
+  return name
 }
 
 export function slash(path: string): string {

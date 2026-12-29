@@ -19,15 +19,29 @@ function runHook(hook: string, mode: 'pre' | 'session', input: string) {
   return spawnSync(process.execPath, [hook, mode], { input, encoding: 'utf8', timeout: 20000 })
 }
 
-test('Duet 老闆名稱只收字母數字與 . _ -，其他一律拒絕', () => {
-  assert.equal(validBoss('00-老闆'), '00-老闆')
-  assert.equal(validBoss('boss_1.x'), 'boss_1.x')
-  assert.equal(validBoss(''), '')
-  assert.equal(validBoss('a"b'), '')
-  assert.equal(validBoss('a$b'), '')
-  assert.equal(validBoss('a b'), '')
-  assert.equal(validBoss('-x'), '')
-  assert.equal(validBoss('x'.repeat(65)), '')
+test('Duet 老闆名稱原樣接受一般可見字元，只拒絕空值、控制字元、換行與過長', () => {
+  const names = ['Boss Bot', '老闆 (Boss)', '老闆', '🚀 Captain 🚀', 'say "hi"', "it's", 'cost $5', 'a\\b', '-leading', '00-老闆', 'x'.repeat(128)]
+  for (const name of names) assert.equal(validBoss(name), name, name)
+  for (const bad of ['', '   ', 'a\nb', 'a\rb', 'a\tb', 'a\u0000b', 'a\u2028b', 'x'.repeat(129), undefined, 42]) {
+    assert.equal(validBoss(bad as unknown), '', String(bad))
+  }
+})
+
+test('Duet 老闆名稱原樣進入包裝程式，寫進設定與腳本後不會變成程式碼', () => {
+  const tricky = 'Boss "x" $(touch PWNED) `id` \\ 老闆 (Boss) 🚀 \'q\' ; && | > <'
+  const fake = scriptFile('fake-orca.js', "process.stdout.write(JSON.stringify(process.argv.slice(2)));")
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(tricky, { orca: process.execPath, pre: [fake] }))
+  const out = spawnSync(process.execPath, [wrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
+  assert.equal(out.status, 0, out.stderr)
+  const argv = JSON.parse(out.stdout) as string[]
+  assert.equal(argv[argv.indexOf('--to') + 1], 'bot:' + tricky)
+  assert.equal(argv[argv.indexOf('--type') + 1], 'question')
+  // The generated scripts parse, and the name never ran: no marker file is written in the test folder.
+  const hook = scriptFile('duet-guard.js', hookSource(tricky, 'C:/T/duet-x/duet-orca.js'))
+  assert.equal(spawnSync(process.execPath, ['--check', hook], { encoding: 'utf8' }).status, 0)
+  assert.equal(spawnSync(process.execPath, ['--check', wrapper], { encoding: 'utf8' }).status, 0)
+  assert.equal(guardSettings('C:/T/duet-x', tricky).json.includes('PWNED'), false)
+  assert.equal(existsSync(join(process.cwd(), 'PWNED')), false)
 })
 
 test('Duet 權限只允許包裝程式，拒絕讀寫、MCP、代理人與直接的 orca 指令', () => {

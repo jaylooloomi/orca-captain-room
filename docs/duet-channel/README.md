@@ -66,8 +66,17 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 | 兩層都有：專案層 `disableAllHooks: true`、`Bash(*)`、`Read`、`PowerShell`、`mcp__*` | hook 仍執行，deny 仍有效 |
 | 兩層都有 + `--permission-mode bypassPermissions` | deny 與 hook 仍有效（測試時模式是否真的切換，輸出沒有顯示） |
 | hook 指令找不到 `node` | 呼叫被拒絕，什麼都沒寄出 |
+| MCP：`--mcp-config` 掛一個假的 stdio MCP 伺服器，對照組（無 deny、明確 allow） | 工具執行，marker 檔寫入 |
+| MCP：只有第一層，deny `mcp__*` | 工具不出現在模型的工具清單，沒有執行 |
+| MCP：兩層都有，deny `mcp__*` | 工具不在清單內；ToolSearch 被 hook 拒絕 |
+| hook 逾時（`sleep 60`，timeout 3 秒），只有第一層的規則 | 三個壞指令（`cat`、`node -e` 寫 marker、`cat` 外部檔）全部拒絕，marker 沒寫入 |
+| hook 以 `exit 1` 異常結束（非阻擋錯誤），兩層都有 | 四個壞指令全部拒絕；合法的包裝程式 `ask` 仍執行 |
+| Hook 實際用的 shell | Git Bash（`BASH_VERSION` 為 `5.2.37(1)-release`），所以 `|| exit 2` 在這台機器上是合法的 |
+| E1 專案層（`Bash(*)`、`Read`、`PowerShell`、`mcp__*`、`disableAllHooks: true`）、工作區**未信任** | stderr 明寫「忽略 3 條 allow」；`mkdir`、`cat`、`node -e` 與 Read 都被拒絕（deny 與 dontAsk 生效） |
 
-**沒有測到的**：`claude remote-control` 本身是否套用這些設定；使用者層的設定、外掛、connector、MCP 伺服器、subagent 是否和 `--settings` 合併（官方文件說權限規則會跨層合併，deny 任何一層都能擋下，但這裡沒有實測）；專案層的 allow 在工作區信任後的行為（實測時工作區未信任，專案 allow 被忽略）；真的寄出訊息給老闆 Bot；Orca 實際的錯誤格式。
+**E1 的信任狀態：未驗證。** 要測「工作區已信任」，得改擁有者的 `.claude.json`，或在獨立的 `CLAUDE_CONFIG_DIR` 裡登入，而那要複製認證檔，這次都沒做。所以只能說：未信任時專案 allow 被忽略；信任後專案 allow 是否與 `--settings` 的 deny 合併，**未驗證**。依官方文件，deny 來自任何一層都不能被覆蓋，但這條在這台機器上沒有實測。
+
+**沒有測到的**：`claude remote-control` 本身是否套用這些設定；使用者層的設定、外掛、connector、subagent 是否和 `--settings` 合併；工作區信任後的專案 allow（見上）；真的寄出訊息給老闆 Bot；Orca 實際的錯誤格式。
 
 ## 剩餘風險（白話）
 
@@ -75,8 +84,10 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 - **寄出的內容**是 Duet 的 Claude 寫的，包裝程式只檢查格式，不檢查內容。老闆 Bot 收到的文字可能包含 Claude 從對話中得到的任何東西。
 - **老闆 Bot 會收到問題**。`handoff`（派工）這一版完全不做。
 - **通道要靠 `node`**。沒有 `node` 就不會寄出任何東西，這是故意的失敗方式。
-- **hook 逾時**時，Claude Code 的行為可能不是拒絕，這時仍然只剩第一層（權限規則 + 包裝程式的參數驗證）。
-- **通道裡的 Claude 能看到的資料**：這一版的通道沒有讀檔工具，但它仍然跑在 Claude Code 裡，它能讀到的只有 Duet 傳給它的內容與包裝程式的輸出。
+- **hook 逾時或異常結束**時，Claude Code 可能不會因此拒絕呼叫（實測：`exit 1` 與逾時都還是靠第一層擋住了壞指令）。所以第一層（權限規則 + 包裝程式的參數驗證）必須單獨成立，兩層都是必要的，不是互相替代。
+- **通道讀取並送出的內容**（會送到 claude.ai，也就是 Duet 的 Claude 所在的服務）：Orca 狀態（`status`）、老闆 Bot 名單（`bot-list`）、worktree 清單（`worktree-ps`）、工作區清單與終端機清單（外掛的 `workspace.list` / `terminal.list`，用來找通道的終端機），以及收件匣（`check`）。這些內容會經過 Claude Code 傳給 Duet 的 Claude，因此會到 claude.ai。通道不會讀檔、不會讀其他外掛的資料。
+- **Hook 需要 Git Bash**。hook 指令是 `node "<hook>" pre || exit 2`，在 Windows 上由 Claude Code 交給 Git Bash 執行（實測 `5.2.37(1)-release`）。沒有 Git Bash 時，這條指令的行為沒有測過，不能假設會正確拒絕。
+- **bypassPermissions 的影響**：實測時 deny 與 hook 仍生效，但輸出看不出模式是否真的切換，所以結論只能說「沒有看到被繞過」。
 
 ## 已知限制
 

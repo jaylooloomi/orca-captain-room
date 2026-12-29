@@ -10,9 +10,9 @@
 // sendText refuses terminals outside the focused workspace.
 // The terminal outlives the idle worker: Orca reaps an idle worker after 5 minutes but keeps the
 // terminals a plugin opened until the plugin is disabled or removed (plugin-opened-terminals.ts).
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
 
 export type DuetState = 'off' | 'starting' | 'ready' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
@@ -20,7 +20,10 @@ export type DuetState = 'off' | 'starting' | 'ready' | 'trust' | 'consent' | 'sp
 export const DUET_KEY = 'duet.terminal'
 const WORKSPACE_KEY = 'duet.workspace'
 const DIR_KEY = 'duet.guardDir'
+const PENDING_KEY = 'duet.pendingDirs'
 const MATE_KEY = 'duet.firstMate'
+/** Every guard folder starts with this, and is made directly inside the system temp folder. */
+export const GUARD_PREFIX = 'orca-duet-'
 export const DUET_SETTINGS = {
   workspace: 'duetWorkspace',
   bossBot: 'duetBossBot',
@@ -30,7 +33,8 @@ const DEFAULT_SESSION = 'Orca Boss Channel'
 const WATCH_MS = 3000
 const WATCH_TRIES = 40
 
-/** Keep only characters that PowerShell and bash read as plain text inside double quotes. */
+/** Keep only characters that PowerShell and bash read as plain text inside double quotes. Used for the
+ *  session name only, because that name is typed into the terminal's command line. */
 export function cleanArg(text: unknown): string {
   return String(text ?? '').replace(/["`$\\\r\n]/g, '').trim()
 }
@@ -70,7 +74,7 @@ export interface DuetHost {
   text(code: string): string
   /** Writes the private guard folder for a boss bot. The default writes to a fresh temp folder. */
   writeGuard?(boss: string): { dir: string; settings: string }
-  /** Removes a guard folder this plugin created. */
+  /** Removes a guard folder. Only called for folders isGuardFolder accepts. */
   removeDir?(dir: string): void
   wait?(ms: number): Promise<void>
 }
@@ -83,7 +87,7 @@ function expectedGuard(dir: string, boss: string): Record<(typeof guardNames)[nu
 }
 
 /** Creates a new private folder with the guard files, then reads them back. A mismatch is an error. */
-export function writeGuardDir(boss: string, dir: string = mkdtempSync(join(tmpdir(), 'orca-duet-'))): { dir: string; settings: string } {
+export function writeGuardDir(boss: string, dir: string = mkdtempSync(join(tmpdir(), GUARD_PREFIX))): { dir: string; settings: string } {
   const expected = expectedGuard(dir, boss)
   for (const name of guardNames) writeFileSync(join(dir, name), expected[name], { mode: 0o600 })
   if (!guardFilesMatch(dir, boss)) throw new DuetError('openFailed')
@@ -102,12 +106,28 @@ export function guardFilesMatch(dir: string, boss: string): boolean {
   })
 }
 
+const sameText = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
+
+/** True only for a real folder (not a symbolic link or junction), directly inside the system temp folder,
+ *  whose name starts with GUARD_PREFIX, after every `..` and link has been resolved. Anything else is refused. */
+export function isGuardFolder(path: unknown): boolean {
+  if (typeof path !== 'string' || !isAbsolute(path)) return false
+  try {
+    const entry = lstatSync(path)
+    if (entry.isSymbolicLink() || !entry.isDirectory()) return false
+    const real = realpathSync(path)
+    return sameText(dirname(real), realpathSync(tmpdir())) && basename(real).startsWith(GUARD_PREFIX)
+  } catch {
+    return false
+  }
+}
+
 export function createDuetChannel(host: DuetHost) {
   let state: DuetState = 'off'
   let watching = false
   let opening: Promise<Result> | null = null
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-  const removeDir = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
+  const removeFolder = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
 
   interface Result {
     ok: boolean
@@ -130,8 +150,9 @@ export function createDuetChannel(host: DuetHost) {
     }
   }
 
+  /** The workspace named exactly `name`, or the focused one when `name` is empty. Names are compared as they are. */
   async function workspaceId(name: string): Promise<string> {
-    if (name) {
+    if (name.trim() !== '') {
       const { workspaces } = (await host.call('workspace.list')) as { workspaces: { id: string; name: string }[] }
       const hits = workspaces.filter((w) => w.name === name)
       if (hits.length === 1) return hits[0].id
@@ -157,19 +178,43 @@ export function createDuetChannel(host: DuetHost) {
     }
   }
 
-  /** Forgets the saved terminal and removes the guard folder this plugin created. */
-  async function forget() {
-    const dir = await host.storageGet(DIR_KEY)
-    if (typeof dir === 'string') {
+  async function pendingDirs(): Promise<string[]> {
+    const value = await host.storageGet(PENDING_KEY)
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+  }
+
+  /** Tries to remove every folder waiting for removal. A folder that fails stays on the list, so the next
+   *  open or close tries again. A folder that is not a guard folder is dropped and logged, never deleted. */
+  async function sweep() {
+    const list = await pendingDirs()
+    if (!list.length) return
+    const keep: string[] = []
+    for (const dir of list) {
+      if (!isGuardFolder(dir)) {
+        host.log('duet: refused to remove a folder that is not a Duet guard folder')
+        continue
+      }
       try {
-        removeDir(dir)
-      } catch {
-        // A folder that cannot be removed is reported by the next open, which tries again.
+        removeFolder(dir)
+      } catch (error) {
+        host.log('duet: could not remove a guard folder, will retry: ' + (error instanceof Error ? error.message : String(error)))
+        keep.push(dir)
       }
     }
+    if (keep.length) await host.storageSet(PENDING_KEY, keep)
+    else await host.storageDelete(PENDING_KEY).catch(() => undefined)
+  }
+
+  /** Forgets the saved terminal, queues its guard folder for removal, and tries the queue now. */
+  async function forget() {
+    const list = await pendingDirs()
+    const dir = await host.storageGet(DIR_KEY)
+    if (typeof dir === 'string' && !list.includes(dir)) list.push(dir)
+    if (list.length) await host.storageSet(PENDING_KEY, list)
     await host.storageDelete(DIR_KEY).catch(() => undefined)
     await host.storageDelete(WORKSPACE_KEY).catch(() => undefined)
     await host.storageDelete(DUET_KEY).catch(() => undefined)
+    await sweep()
   }
 
   /** The saved terminal and its newest output. A failed read is not proof the terminal is gone:
@@ -229,20 +274,19 @@ export function createDuetChannel(host: DuetHost) {
         return { ok: true, message: 'shown', state }
       }
       const cfg = await settings()
-      const target = await workspaceId(cleanArg(cfg[DUET_SETTINGS.workspace]))
-      const configured = cleanArg(cfg[DUET_SETTINGS.bossBot])
-      const boss = configured
-        ? validBoss(configured)
-        : validBoss(cleanArg(firstMate)) || validBoss(await host.storageGet(MATE_KEY))
-      if (!boss) throw new DuetError('noBoss')
-      const oldDir = await host.storageGet(DIR_KEY)
-      if (typeof oldDir === 'string') {
-        try {
-          removeDir(oldDir)
-        } catch {
-          // Reported by the write below if it matters.
-        }
+      const target = await workspaceId(String(cfg[DUET_SETTINGS.workspace] ?? ''))
+      const configured = String(cfg[DUET_SETTINGS.bossBot] ?? '')
+      let boss = ''
+      if (configured.trim() !== '') {
+        boss = validBoss(configured)
+        if (!boss) throw new DuetError('badBoss')
+      } else {
+        boss = validBoss(firstMate) || validBoss(await host.storageGet(MATE_KEY))
       }
+      if (!boss) throw new DuetError('noBoss')
+      // A folder left from an earlier channel goes to the removal queue first, so it is not lost.
+      if ((await host.storageGet(DIR_KEY)) !== null) await forget()
+      else await sweep()
       const guard = (host.writeGuard ?? ((b: string) => writeGuardDir(b)))(boss)
       let terminalId: string
       try {
@@ -252,7 +296,8 @@ export function createDuetChannel(host: DuetHost) {
           command: channelCommand(String(cfg[DUET_SETTINGS.sessionName] ?? ''), guard.settings)
         })) as { terminalId: string })
       } catch (error) {
-        removeDir(guard.dir)
+        await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
+        await sweep()
         throw error
       }
       await host.storageSet(DUET_KEY, terminalId)
@@ -281,7 +326,7 @@ export function createDuetChannel(host: DuetHost) {
 
   /** The panel tells the worker which pinned bot is the first mate, so the command palette can use it. */
   function rememberFirstMate(name: string) {
-    const boss = validBoss(cleanArg(name))
+    const boss = validBoss(name)
     if (boss) void host.storageSet(MATE_KEY, boss)
   }
 

@@ -189,20 +189,20 @@ const duetTexts = new Map([
 ])
 
 // Duet channel: messages the command palette and the panel show after an open or close.
-// Order: noBoss, shown, starting, closed, closeFailed
-const duetNoticeKeys = ['noBoss', 'shown', 'starting', 'closed', 'closeFailed']
+// Order: noBoss, badBoss, shown, starting, closed, closeFailed
+const duetNoticeKeys = ['noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed']
 const duetNotices = new Map<string, string[]>([
-  ['en', ['No boss bot is set. Pin a first mate, or set the Duet boss bot in the plugin settings.', 'Duet channel: showing its terminal.', 'Duet channel is starting.', 'Duet channel is closed.', 'The Duet channel could not be closed. It is still running.']],
-  ['zh', ['没有老板 Bot。请固定一位大副，或在插件设置填写 Duet 老板 Bot。', 'Duet 通道：已显示它的终端。', 'Duet 通道正在启动。', 'Duet 通道已关闭。', 'Duet 通道无法关闭，它仍在运行。']],
-  ['zh-Hant', ['沒有老闆 Bot。請固定一位大副，或在外掛設定填 Duet 老闆 Bot。', 'Duet 通道：已顯示它的終端機。', 'Duet 通道正在啟動。', 'Duet 通道已關閉。', 'Duet 通道無法關閉，它仍在執行。']],
-  ['ko', ['老闆 Bot이 없습니다. 첫째 항해사를 고정하거나 플러그인 설정에서 Duet 老闆 Bot을 지정하세요.', 'Duet 채널: 터미널을 표시했습니다.', 'Duet 채널을 시작하는 중입니다.', 'Duet 채널을 닫았습니다.', 'Duet 채널을 닫을 수 없습니다. 아직 실행 중입니다.']],
-  ['ja', ['ボスボットがありません。ファーストメイトを固定するか、プラグイン設定で Duet のボスボットを指定してください。', 'Duet チャネル：ターミナルを表示しました。', 'Duet チャネルを起動しています。', 'Duet チャネルを閉じました。', 'Duet チャネルを閉じられませんでした。まだ動作しています。']],
-  ['es', ['No hay bot jefe. Fija un primer oficial o indica el bot jefe de Duet en los ajustes del plugin.', 'Canal Duet: se muestra su terminal.', 'El canal Duet se está iniciando.', 'El canal Duet está cerrado.', 'No se pudo cerrar el canal Duet; sigue en marcha.']],
-  ['fr', ['Aucun bot patron. Épinglez un premier officier ou indiquez le bot patron Duet dans les réglages du plugin.', 'Canal Duet : son terminal est affiché.', 'Le canal Duet démarre.', 'Le canal Duet est fermé.', 'Le canal Duet n’a pas pu être fermé ; il tourne toujours.']],
-  ['pt', ['Nenhum bot chefe. Fixe um primeiro imediato ou defina o bot chefe do Duet nas configurações do plugin.', 'Canal Duet: terminal exibido.', 'O canal Duet está iniciando.', 'Canal Duet fechado.', 'Não foi possível fechar o canal Duet; ele continua em execução.']],
-  ['ru', ['Нет босс-бота. Закрепите первого помощника или укажите босс-бота Duet в настройках плагина.', 'Канал Duet: показан его терминал.', 'Канал Duet запускается.', 'Канал Duet закрыт.', 'Не удалось закрыть канал Duet, он всё ещё работает.']],
-  ['tr', ['Patron bot yok. Bir birinci yardımcıyı sabitleyin veya eklenti ayarlarında Duet patron botunu belirtin.', 'Duet kanalı: terminali gösterildi.', 'Duet kanalı başlatılıyor.', 'Duet kanalı kapatıldı.', 'Duet kanalı kapatılamadı; hâlâ çalışıyor.']],
-  ['de', ['Kein Chef-Bot. Heften Sie einen ersten Maat an oder legen Sie den Duet-Chef-Bot in den Plugin-Einstellungen fest.', 'Duet-Kanal: Terminal wird angezeigt.', 'Duet-Kanal startet.', 'Duet-Kanal ist geschlossen.', 'Duet-Kanal konnte nicht geschlossen werden; er läuft noch.']]
+  ['en', ['No boss bot is set. Pin a first mate, or set the Duet boss bot in the plugin settings.', 'The boss bot name in the plugin settings is not valid. Use 1 to 128 visible characters, with no line breaks.', 'Duet channel: showing its terminal.', 'Duet channel is starting.', 'Duet channel is closed.', 'The Duet channel could not be closed. It is still running.']],
+  ['zh', ['没有老板 Bot。请固定一位大副，或在插件设置填写 Duet 老板 Bot。', '插件设置里的老板 Bot 名称不合格。请用 1 到 128 个可见字符，不能换行。', 'Duet 通道：已显示它的终端。', 'Duet 通道正在启动。', 'Duet 通道已关闭。', 'Duet 通道无法关闭，它仍在运行。']],
+  ['zh-Hant', ['沒有老闆 Bot。請固定一位大副，或在外掛設定填 Duet 老闆 Bot。', '外掛設定裡的老闆 Bot 名稱不合格。請用 1 到 128 個可見字元，不能換行。', 'Duet 通道：已顯示它的終端機。', 'Duet 通道正在啟動。', 'Duet 通道已關閉。', 'Duet 通道無法關閉，它仍在執行。']],
+  ['ko', ['보스 봇이 없습니다. 첫째 항해사를 고정하거나 플러그인 설정에서 Duet 보스 봇을 지정하세요.', '플러그인 설정의 보스 봇 이름이 올바르지 않습니다. 줄바꿈 없이 보이는 문자 1~128자를 사용하세요.', 'Duet 채널: 터미널을 표시했습니다.', 'Duet 채널을 시작하는 중입니다.', 'Duet 채널을 닫았습니다.', 'Duet 채널을 닫을 수 없습니다. 아직 실행 중입니다.']],
+  ['ja', ['ボスボットがありません。ファーストメイトを固定するか、プラグイン設定で Duet のボスボットを指定してください。', 'プラグイン設定のボスボット名が正しくありません。改行を含まない表示可能な文字 1〜128 文字を使ってください。', 'Duet チャネル：ターミナルを表示しました。', 'Duet チャネルを起動しています。', 'Duet チャネルを閉じました。', 'Duet チャネルを閉じられませんでした。まだ動作しています。']],
+  ['es', ['No hay bot jefe. Fija un primer oficial o indica el bot jefe de Duet en los ajustes del plugin.', 'El nombre del bot jefe en los ajustes del plugin no es válido. Usa de 1 a 128 caracteres visibles, sin saltos de línea.', 'Canal Duet: se muestra su terminal.', 'El canal Duet se está iniciando.', 'El canal Duet está cerrado.', 'No se pudo cerrar el canal Duet; sigue en marcha.']],
+  ['fr', ['Aucun bot patron. Épinglez un premier officier ou indiquez le bot patron Duet dans les réglages du plugin.', 'Le nom du bot patron dans les réglages du plugin n’est pas valide. Utilisez de 1 à 128 caractères visibles, sans saut de ligne.', 'Canal Duet : son terminal est affiché.', 'Le canal Duet démarre.', 'Le canal Duet est fermé.', 'Le canal Duet n’a pas pu être fermé ; il tourne toujours.']],
+  ['pt', ['Nenhum bot chefe. Fixe um primeiro imediato ou defina o bot chefe do Duet nas configurações do plugin.', 'O nome do bot chefe nas configurações do plugin não é válido. Use de 1 a 128 caracteres visíveis, sem quebras de linha.', 'Canal Duet: terminal exibido.', 'O canal Duet está iniciando.', 'Canal Duet fechado.', 'Não foi possível fechar o canal Duet; ele continua em execução.']],
+  ['ru', ['Нет босс-бота. Закрепите первого помощника или укажите босс-бота Duet в настройках плагина.', 'Имя босс-бота в настройках плагина некорректно. Используйте от 1 до 128 видимых символов, без переводов строк.', 'Канал Duet: показан его терминал.', 'Канал Duet запускается.', 'Канал Duet закрыт.', 'Не удалось закрыть канал Duet, он всё ещё работает.']],
+  ['tr', ['Patron bot yok. Bir birinci yardımcıyı sabitleyin veya eklenti ayarlarında Duet patron botunu belirtin.', 'Eklenti ayarlarındaki patron bot adı geçersiz. Satır sonu olmadan 1 ila 128 görünür karakter kullanın.', 'Duet kanalı: terminali gösterildi.', 'Duet kanalı başlatılıyor.', 'Duet kanalı kapatıldı.', 'Duet kanalı kapatılamadı; hâlâ çalışıyor.']],
+  ['de', ['Kein Chef-Bot. Heften Sie einen ersten Maat an oder legen Sie den Duet-Chef-Bot in den Plugin-Einstellungen fest.', 'Der Chef-Bot-Name in den Plugin-Einstellungen ist ungültig. Verwenden Sie 1 bis 128 sichtbare Zeichen ohne Zeilenumbruch.', 'Duet-Kanal: Terminal wird angezeigt.', 'Duet-Kanal startet.', 'Duet-Kanal ist geschlossen.', 'Duet-Kanal konnte nicht geschlossen werden; er läuft noch.']]
 ])
 
 export function duetText(locale: string, code: string) {
