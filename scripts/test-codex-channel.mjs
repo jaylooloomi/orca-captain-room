@@ -15,7 +15,9 @@ const script = 'codex-orca.cjs'
 const rules = '.codex/rules/codex-channel.rules'
 const read = path => readFileSync(path, 'utf8')
 const node = process.execPath
-const run = (args, input = '') => spawnSync(node, args, { input, encoding: 'utf8', windowsHide: true })
+// Keep Node warnings out of child stderr assertions without muting the test runner.
+const childEnv = { ...process.env, NODE_NO_WARNINGS: '1' }
+const run = (args, input = '') => spawnSync(node, args, { env: childEnv, input, encoding: 'utf8', windowsHide: true })
 const group = process.argv[2]
 if (!group || group === 'duet') {
   const baseline = join(dir,'baseline.ts')
@@ -54,7 +56,7 @@ if (!group || group === 'policy') {
 }
 if (!group || group === 'files') {
   const missing = spawnSync(node,[process.argv[1],'policy'],{
-    encoding:'utf8', windowsHide:true, env:{...process.env,CODEX_BIN:join(dir,'missing-codex')}
+    encoding:'utf8', windowsHide:true, env:{...childEnv,CODEX_BIN:join(dir,'missing-codex')}
   })
   assert.notEqual(missing.status,0)
   assert.match(missing.stderr,/Set CODEX_BIN/)
@@ -193,7 +195,7 @@ if (!group || group === 'line') {
   writeFileSync(shim, "process.stdin.isTTY = true; process.stdin.setRawMode = value => { process.stdin.isRaw = value }")
   async function send(parts, expected, tty = false, delay = 15) {
     rmSync(log,{force:true})
-    const child = spawn(node,tty ? ['-r',shim,path,'ask'] : [path,'ask'],{windowsHide:true,timeout:4000})
+    const child = spawn(node,tty ? ['-r',shim,path,'ask'] : [path,'ask'],{env:childEnv,windowsHide:true,timeout:4000})
     let output = ''
     child.stderr.on('data', data => { output += data })
     const closed = new Promise(resolve => child.once('close',resolve))
