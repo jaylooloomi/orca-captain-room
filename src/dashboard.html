@@ -270,11 +270,12 @@
       .pins button {
         flex-shrink: 0;
       }
-      /* Duet badge: hangs on the first mate's avatar like a notification dot. Its 26px hit area
-         covers the avatar's lower-right corner; the visible dot is 16px. */
+      /* Duet badge: hangs on the first mate's avatar like a notification dot. The header avatar is 22px at x 8 to 30 and
+         y 4 to 26 inside a 30px pin, so the 16px hit area is the dot itself, centred on the avatar's lower-right corner
+         (x 22 to 38, y 50% + 3 to 50% + 19). The avatar's centre stays outside it and opens the first mate. */
       .chip > .duetBadge {
-        position: absolute; left: 16px; top: calc(50% - 4px); z-index: 2;
-        width: 26px; height: 26px; min-height: 26px; padding: 0;
+        position: absolute; left: 22px; top: calc(50% + 3px); z-index: 2;
+        width: 16px; height: 16px; min-height: 16px; padding: 0;
         display: grid; place-items: center;
         border: 0; border-radius: 50%; background: transparent;
       }
@@ -289,7 +290,7 @@
       .duetDot svg { width: 10px; height: 10px; }
       .duetDot svg path { fill: #fff; }
       .duetBadge:enabled:hover .duetDot { transform: scale(1.15); }
-      [data-keyboard] .duetBadge:focus-visible { outline: none; }
+      .duetBadge:focus-visible { outline: 2px solid var(--orca-ring, #478bf5); outline-offset: 1px; }
       [data-keyboard] .duetBadge:focus-visible .duetDot { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--orca-accent, #6e7bff); }
       [data-duet="starting"] .duetDot { background: var(--orca-accent, #6e7bff); }
       [data-duet="ready"] .duetDot { background: #2e9e5b; }
@@ -303,6 +304,14 @@
         overflow-wrap: anywhere; white-space: normal; text-align: start;
       }
       .duetReason:not(:empty) { padding: 4px 10px 6px; }
+      /* The global span rule is nowrap and clipped; the text and the button label inside the row must wrap instead. */
+      .duetReason span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+      .duetReason button { margin: 2px 8px 2px 0; }
+      .duetReason button:focus-visible { outline: 2px solid var(--orca-ring, #478bf5); outline-offset: 2px; }
+      .duetConfirmNote { font-size: 12px; }
+      @media (forced-colors: active) {
+        .duetBadge:focus-visible, .duetReason button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+      }
       @media (prefers-reduced-motion: reduce) {
         .duetDot, .duetBadge:enabled:hover .duetDot { transition: none; transform: none; }
         [data-duet="waiting"] .duetDot { animation: none; }

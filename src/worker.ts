@@ -478,11 +478,11 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value as never),
     storageDelete: (key) => orca.storage.delete(key),
-    post: (state) => orca.panels.post('captain.duet', { state }),
+    post: (panel) => orca.panels.post('captain.duet', panel),
     log: (message) => orca.log(message),
     text: (code) => duetText(panelLanguage, code)
   })
-  orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh() }))
+  orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh(), ...(await duet.panelNow()) }))
   orca.panels.handle('captain.duet.firstMate', ({ firstMate }: { firstMate?: string }) => {
     duet.rememberFirstMate(firstMate ?? '')
     return { ok: true }
@@ -493,7 +493,14 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     // The panel shows the reason next to the light, in the panel's language.
     return { ...result, text: duetText(panelLanguage, result.message) }
   })
-  orca.panels.handle('captain.duet.close', () => duet.close())
+  orca.panels.handle('captain.duet.close', async () => {
+    const result = await duet.close()
+    return { ...result, text: duetText(panelLanguage, result.message) }
+  })
+  orca.panels.handle('captain.duet.confirmClosed', async () => {
+    const result = await duet.confirmClosed()
+    return { ...result, text: duetText(panelLanguage, result.message) }
+  })
   orca.commands.register(COMMAND_DUET_OPEN, async () => {
     const result = await duet.open()
     return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)

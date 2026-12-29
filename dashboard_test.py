@@ -1212,9 +1212,11 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
         ab=avatar.bounding_box(); bb=badge.bounding_box()
         assert ab and bb,(width,ab,bb)
         assert bb["x"]+bb["width"]>ab["x"]+ab["width"]-2 and bb["y"]+bb["height"]>ab["y"]+ab["height"]/2,("badge not on the lower-right corner",width,ab,bb)
+        # The badge must not cover the avatar's centre: that click opens the first mate, never the channel.
+        ax,ay=ab["x"]+ab["width"]/2,ab["y"]+ab["height"]/2
+        assert not (bb["x"]<=ax<=bb["x"]+bb["width"] and bb["y"]<=ay<=bb["y"]+bb["height"]),("badge covers the avatar centre",width,ab,bb)
         topmost=lambda x,y,sel: duet.evaluate("([x,y,s])=>{const e=document.elementFromPoint(x,y);return !!e&&!!e.closest(s)}",[x,y,sel])
-        ax,ay=ab["x"]+4,ab["y"]+4
-        assert topmost(ax,ay,'.pins .chip > button:not(.duetBadge)'),("avatar corner not reachable",width)
+        assert topmost(ax,ay,'.pins .chip > button:not(.duetBadge)'),("avatar centre not reachable",width)
         duet.evaluate("()=>{window.__last=window.last;window.__opens=window.duetOpenCalls||0}")
         duet.mouse.click(ax,ay)
         duet.wait_for_function("window.last&&window.last!==window.__last")
@@ -1260,6 +1262,54 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='再次失敗'")
     duet.evaluate("otherListeners['captain.duet']({state:'starting'})")
     duet.wait_for_function("!document.querySelector('.duetReason').textContent")
+    # An empty reason row must not stay visible: no text, no button, no child, not visible.
+    duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    assert not duet.locator(".duetReason").is_visible(),"empty reason row stays visible"
+    assert duet.evaluate("document.querySelector('.duetReason').children.length")==0,"empty reason row keeps a child"
+    # The confirm button in the reason row shows its own focus ring, normally and in forced colours.
+    duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
+    duet.wait_for_selector(".duetReason button")
+    duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    duet.close()
+    # Drag-sort: a pin released over the first mate's badge completes the sort and does not open the channel.
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=900,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetBadge")
+    assert duet.locator(".pins .chip").count()>=2,"drag test needs two pins"
+    dragged=duet.locator(".pins .chip").nth(1).locator("button").first
+    badge=duet.locator(".chip > .duetBadge").first
+    before=duet.evaluate("db.preferences.pins.slice()")
+    s=dragged.bounding_box(); d=badge.bounding_box()
+    sx,sy=s["x"]+s["width"]/2,s["y"]+s["height"]/2
+    dx,dy=d["x"]+d["width"]/2,d["y"]+d["height"]/2
+    duet.mouse.move(sx,sy); duet.mouse.down()
+    duet.mouse.move(sx+6,sy+6,steps=2)
+    duet.mouse.move(dx,dy,steps=12)
+    duet.mouse.up()
+    duet.wait_for_function("db.preferences.pins[0]==="+json.dumps(before[1]),timeout=10000)
+    assert duet.evaluate("(window.duetOpenCalls||0)===0"),"release over the badge opened the channel"
+    duet.close()
+    # Focus ring on the badge, with and without forced colours. The keypress makes :focus-visible apply.
+    duet=browser.new_page(locale="zh-TW",viewport=dict(width=900,height=800))
+    duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+    duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    duet.wait_for_selector(".duetBadge")
+    ring="()=>{const n=document.activeElement;const s=getComputedStyle(n);return [n.matches(':focus-visible'),s.outlineStyle,s.outlineWidth]}"
+    for forced in ("none","active"):
+        duet.emulate_media(forced_colors=forced)
+        duet.keyboard.press("Shift")
+        duet.locator(".duetBadge").first.focus()
+        look=duet.evaluate(ring)
+        assert look[0] and look[1]!='none' and look[2]!='0px',("badge focus ring missing",forced,look)
+        duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
+        duet.wait_for_selector(".duetReason button")
+        duet.keyboard.press("Shift")
+        duet.locator(".duetReason button").first.focus()
+        look=duet.evaluate(ring)
+        assert look[0] and look[1]!='none' and look[2]!='0px',("reason button focus ring missing",forced,look)
+        duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    duet.emulate_media(forced_colors="none")
     duet.close()
     browser.close()
     assert not failures,failures

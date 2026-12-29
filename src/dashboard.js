@@ -57,22 +57,57 @@ const duetLook = (s) =>
           : ['off', 'DuetOff']
 // The reason a click could not open the channel (for example, no workspace set). It is shown on its own row under
 // the header, in a live region (.duetReason), and it is cleared when the badge changes or the next click succeeds.
+// The row also shows a notice the worker sends (duetNotice) and, when the worker asks for it, a button that confirms
+// the person closed the Duet terminal in Orca (duetConfirm: 'delete' | 'keep').
 let duetFailure = ''
+let duetNotice = null
+let duetConfirm = null
+const duetNoticeCodes = ['residueKept', 'residueCloseFailed', 'closeFailed', 'createUnknown', 'closeUnknown']
+// Texts for the reason row come from messages.js by code; a missing code shows nothing rather than a wrong text.
+const duetMessage = (code) => (Object.hasOwn(messages, code) ? t(code) ?? '' : '')
 function paintDuet(n) {
   const [look, key] = duetLook(duetState)
   n.dataset.duet = look
   n.dataset.tip = t(key)
   n.setAttribute('aria-label', n.dataset.tip)
 }
+function paintReason(note) {
+  const text = duetFailure || (duetNotice ? duetMessage(duetNotice) : '')
+  note.replaceChildren()
+  if (text) el('span', note, '', text)
+  if (duetConfirm) {
+    const kind = duetConfirm
+    const label = duetMessage(kind === 'delete' ? 'confirmDelete' : 'confirmKeep')
+    const hint = duetMessage(kind === 'delete' ? 'confirmDeleteNote' : 'confirmKeepNote')
+    if (label) btn(note, label, confirmDuet, 'duetConfirm')
+    if (hint) el('span', note, 'duetConfirmNote', hint)
+  }
+}
 function repaintDuet() {
   for (const n of document.querySelectorAll('.duetBadge')) paintDuet(n)
-  for (const note of document.querySelectorAll('.duetReason')) note.textContent = duetFailure
+  for (const note of document.querySelectorAll('.duetReason')) paintReason(note)
 }
-function setDuet(state) {
-  if (typeof state !== 'string') return
-  if (state !== duetState) duetFailure = ''
-  duetState = state
+// The event and the state reply carry { state, confirm, notice }; a response without confirm or notice keeps them.
+function setDuet(payload) {
+  if (!payload || typeof payload.state !== 'string') return
+  if (payload.state !== duetState) duetFailure = ''
+  duetState = payload.state
+  if ('confirm' in payload) duetConfirm = payload.confirm === 'delete' || payload.confirm === 'keep' ? payload.confirm : null
+  if ('notice' in payload) duetNotice = duetNoticeCodes.includes(payload.notice) ? payload.notice : null
   repaintDuet()
+}
+// The reason row's button: the person closed the Duet terminal in Orca, so the worker may remove or keep the folder.
+// The request carries no payload; the worker decides from its own state.
+async function confirmDuet() {
+  try {
+    const r = await orca.plugin.request('captain.duet.confirmClosed')
+    setDuet(r)
+    duetFailure = r && r.ok === false && typeof r.text === 'string' ? r.text : ''
+    repaintDuet()
+  } catch {
+    duetFailure = ''
+    setDuet({ state: 'missing' })
+  }
 }
 // The worker remembers the first mate, so the command palette can open the channel with the same boss bot.
 let duetRememberedMate = ''
@@ -88,12 +123,12 @@ function duetBadge(chip, firstMate) {
   const n = btn(chip, '', async () => {
     try {
       const r = await orca.plugin.request('captain.duet.open', { firstMate })
-      setDuet(r?.state)
+      setDuet(r)
       duetFailure = r && r.ok === false && typeof r.text === 'string' ? r.text : ''
       repaintDuet()
     } catch {
       duetFailure = ''
-      setDuet('missing')
+      setDuet({ state: 'missing' })
     }
   }, 'duetBadge')
   el('i', n, 'duetDot').append(glyph('claude'))
@@ -504,8 +539,14 @@ function sortable(node, scope, id, ids, commit) {
     function place(event) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       const list = peers()
+      // The duet badge sits beside its pin's avatar, not inside the pin's button; a drop over it lands on that pin.
+      const badge = hit?.closest('.duetBadge')
       target =
-        scope === 'groups' ? hit?.closest('article')?.querySelector('.heading') : hit?.closest('[data-order]')
+        scope === 'groups'
+          ? hit?.closest('article')?.querySelector('.heading')
+          : badge
+            ? badge.parentElement.querySelector(':scope > [data-order]')
+            : hit?.closest('[data-order]')
       line.hidden = !list.includes(target) || target === node
       if (line.hidden) {
         target = null
@@ -530,12 +571,14 @@ function sortable(node, scope, id, ids, commit) {
       line.remove()
       node.classList.remove('moving')
       if (moved) {
+        // A release over the duet badge must not also click it, so the guard covers the whole chip, not only the pin.
+        const guard = node.closest('.chip') || node
         const block = (click) => {
           click.preventDefault()
           click.stopImmediatePropagation()
         }
-        node.addEventListener('click', block, true)
-        requestAnimationFrame(() => node.removeEventListener('click', block, true))
+        guard.addEventListener('click', block, true)
+        requestAnimationFrame(() => guard.removeEventListener('click', block, true))
       }
       if (event?.type === 'pointerup' && target) void move(target)
       else if (deferredRender) requestAnimationFrame(render)
@@ -1456,8 +1499,9 @@ function render() {
     s.style.marginLeft = 'auto'
     // The reason for a failed click goes on its own row under the header. It is not inside the header, which clips
     // what overflows it. The row always exists, so role=status is in place; while empty it takes no height.
-    const reason = el('div', root, 'duetReason alert', duetFailure)
+    const reason = el('div', root, 'duetReason alert')
     reason.setAttribute('role', 'status')
+    paintReason(reason)
     const nav = el('nav', root)
     modes.forEach((name, i) => {
       {
@@ -1650,8 +1694,8 @@ async function refresh() {
   }
 }
 orca.plugin.on('captain.changed', refresh)
-orca.plugin.on('captain.duet', (e) => setDuet(e?.state))
-void orca.plugin.request('captain.duet.state').then((r) => setDuet(r?.state), () => {})
+orca.plugin.on('captain.duet', (e) => setDuet(e))
+void orca.plugin.request('captain.duet.state').then((r) => setDuet(r), () => {})
 async function heartbeat() {
   if (locale !== hostLanguage()) return location.reload()
   if (hidden) return
