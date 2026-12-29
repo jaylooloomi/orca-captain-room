@@ -483,10 +483,23 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     text: (code) => duetText(panelLanguage, code)
   })
   orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh() }))
-  orca.panels.handle('captain.duet.open', ({ firstMate }: { firstMate?: string }) => duet.open(firstMate ?? ''))
+  orca.panels.handle('captain.duet.firstMate', ({ firstMate }: { firstMate?: string }) => {
+    duet.rememberFirstMate(firstMate ?? '')
+    return { ok: true }
+  })
+  orca.panels.handle('captain.duet.open', ({ firstMate }: { firstMate?: string }) => {
+    duet.rememberFirstMate(firstMate ?? '')
+    return duet.open(firstMate ?? '')
+  })
   orca.panels.handle('captain.duet.close', () => duet.close())
-  orca.commands.register(COMMAND_DUET_OPEN, async () => duetText(panelLanguage, 'title') + ' · ' + (await duet.open()).message)
-  orca.commands.register(COMMAND_DUET_CLOSE, async () => duetText(panelLanguage, 'title') + ' · ' + (await duet.close()).message)
+  orca.commands.register(COMMAND_DUET_OPEN, async () => {
+    const result = await duet.open()
+    return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)
+  })
+  orca.commands.register(COMMAND_DUET_CLOSE, async () => {
+    const result = await duet.close()
+    return duetText(panelLanguage, 'title') + ' · ' + duetText(panelLanguage, result.message)
+  })
   const duetTimer = setInterval(() => void duet.refresh().catch(() => undefined), tickMs)
 
   return () => {

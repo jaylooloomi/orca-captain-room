@@ -99,7 +99,7 @@ with sync_playwright() as engine:
       db.preferences={pins:["b1","b2"],everyone:true,projects:true,done:true}
       data.view={activeId:"b2",mode:1,filter:"in-progress",tree:40,list:52,header:0}
     }
-    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>window.update=f,request:async(k,v)=>{
+    window.orca=checked({storage:{get:async k=>db[k]??null,set:async(k,v)=>{if(window.failSave)throw Error();db[k]=structuredClone(v)},delete:async k=>{if(window.failDelete===k)throw Error();delete db[k]}},plugin:{on:(k,f)=>{if(k==="captain.changed")window.update=f;else(window.otherListeners=window.otherListeners||{})[k]=f},request:async(k,v)=>{
     calls[k]=(calls[k]||0)+1
     if(k==="captain.detail"){
       if(window.details[window.detail])return {...window.details[window.detail],updatedAt:Date.now()}
@@ -114,6 +114,9 @@ with sync_playwright() as engine:
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
+    if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
+    if(k==="captain.duet.state")return {state:"off"};
+    if(k.startsWith("captain.duet."))return {ok:true};
     window.last=v;return {ok:true}
     }}})
     """
@@ -1160,7 +1163,8 @@ with sync_playwright() as engine:
     page.wait_for_selector(".row")
     assert page.locator(".list").evaluate("n=>n.scrollTop")==52
     assert page.locator("section").evaluate("n=>n.scrollTop")==40
-    assert page.locator(".pins button").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.locator(".pins button:not(.duetButton)").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.evaluate("typeof window.duetMate==='string' && window.duetMate.length>0 && !!document.querySelector('.pins .chip .duetButton')")
     assert page.locator(".row.in-progress").count()==14
     page.locator(".pins button").first.click()
     page.wait_for_function("window.last?.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")

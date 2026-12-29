@@ -73,21 +73,6 @@
         "title": "Duet 裡看到的名稱 / Session name",
         "type": "string",
         "default": "Orca Boss Channel"
-      },
-      {
-        "key": "duetPermissions",
-        "title": "Duet 通道權限 / Duet channel permissions",
-        "description": "boss-only：只讀＋只跟老闆 Bot 收發訊息。claude-default：照這台電腦 Claude Code 自己的設定。",
-        "type": "string",
-        "enum": [
-          "boss-only",
-          "claude-default"
-        ],
-        "enumLabels": [
-          "只讀＋老闆 Bot / Read-only + boss bot",
-          "Claude Code 預設 / Claude Code default"
-        ],
-        "default": "boss-only"
       }
     ]
   },
@@ -112,9 +97,6 @@
     },
     {
       "kind": "settings:own"
-    },
-    {
-      "kind": "notifications:show"
     }
   ]
 }

@@ -65,7 +65,15 @@ function setDuet(state) {
   duetState = state
   for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
 }
+// The worker remembers the first mate, so the command palette can open the channel with the same boss bot.
+let duetRememberedMate = ''
+function rememberDuetMate(firstMate) {
+  if (!firstMate || firstMate === duetRememberedMate) return
+  duetRememberedMate = firstMate
+  void orca.plugin.request('captain.duet.firstMate', { firstMate }).catch(() => {})
+}
 function duetButton(parent, firstMate) {
+  rememberDuetMate(firstMate)
   const n = btn(parent, '', async () => {
     try {
       const r = await orca.plugin.request('captain.duet.open', { firstMate })
@@ -73,7 +81,7 @@ function duetButton(parent, firstMate) {
     } catch {
       setDuet('missing')
     }
-  }, 'iconButton duetButton')
+  }, 'duetButton')
   n.append(glyph('claude'))
   el('i', n, 'duetDot')
   paintDuet(n)
@@ -1414,7 +1422,7 @@ function render() {
       else label(chip, t('Missingbot'))
       if (b && !duetPlaced) {
         duetPlaced = true
-        duetButton(pins, b.name)
+        duetButton(chip, b.name)
       }
       if (editing) {
       const remove = btn(chip, '', () => toggleBot(id), 'flat')

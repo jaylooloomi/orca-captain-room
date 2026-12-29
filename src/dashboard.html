@@ -270,7 +270,13 @@
       .pins button {
         flex-shrink: 0;
       }
-      .duetButton { position: relative; }
+      /* The light sits on the first mate's chip as a corner badge, so it takes no space in the pins row. */
+      .chip .duetButton {
+        position: absolute; top: -4px; right: -4px; width: 18px; height: 18px; margin: 0; padding: 0;
+        display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer; color: inherit;
+        background: var(--bg);
+      }
+      .chip .duetButton svg { width: 12px; height: 12px; }
       .duetDot {
         position: absolute; right: 2px; bottom: 2px;
         width: 8px; height: 8px; border-radius: 50%;
