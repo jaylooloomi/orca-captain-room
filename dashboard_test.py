@@ -1270,6 +1270,39 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
     duet.wait_for_selector(".duetReason button")
     duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    # Drive the real channel with a local host and replay its events in publication order.
+    import subprocess
+    events=json.loads(subprocess.check_output(["node","--no-warnings","--input-type=module","-e",r'''
+      import {registerHooks} from 'node:module'
+      registerHooks({resolve(specifier,context,next){
+        return next(['./duet-state','./duet-guard'].includes(specifier)?specifier+'.ts':specifier,context)
+      }})
+      const {createDuetChannel}=await import('./src/duet-channel.ts')
+      const events=[]
+      const c=createDuetChannel({
+        storageGet:async()=>null,storageSet:async()=>{},post:p=>events.push(p),
+        orcaPath:()=>'/fake',writeGuard:()=>({dir:'virtual',settings:'virtual/settings.json'}),
+        wait:()=>new Promise(()=>{}),
+        call:async m=>({
+          'settings.get':{settings:{duetWorkspace:'w',duetBossBot:'example'}},
+          'workspace.list':{workspaces:[{id:'1',name:'w'}]},
+          'terminal.create':{terminalId:'1'},'terminal.close':{closed:false}
+        })[m]
+      })
+      await c.open()
+      await c.close()
+      console.log(JSON.stringify(events))
+    '''],cwd=Path(__file__).parent))
+    assert events[-1]['notice']=='closeFailed'
+    for event in events:
+        duet.evaluate("p=>otherListeners['captain.duet'](p)",event)
+        if event['notice']=='closing':
+            duet.locator('.duetConfirm').focus()
+            duet.evaluate("duetFailure='STALE';repaintDuet()")
+    assert duet.evaluate("document.activeElement.classList.contains('duetConfirm')")
+    assert 'STALE' not in duet.locator('.duetReason').inner_text()
+    assert duet.locator('.duetClose').is_visible()
+    assert duet.locator('.duetBadge').first.get_attribute('data-duet')=='failed'
     duet.close()
     # Drag-sort: a pin released over the first mate's badge completes the sort and does not open the channel.
     duet=browser.new_page(locale="zh-TW",viewport=dict(width=900,height=800))

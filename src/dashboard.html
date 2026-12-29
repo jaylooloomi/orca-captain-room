@@ -310,6 +310,12 @@
       .duetReason button:focus-visible { outline: 2px solid var(--orca-ring, #478bf5); outline-offset: 2px; }
       .duetConfirmNote { font-size: 12px; }
       @media (forced-colors: active) {
+        .duetDot { border: 1px solid ButtonText; }
+        .duetDot svg path { fill: ButtonText; }
+        [data-duet="starting"] .duetDot { border-style: dashed; }
+        [data-duet="waiting"] .duetDot { border: 2px dotted ButtonText; }
+        [data-duet="ready"] .duetDot { border: 3px double ButtonText; }
+        [data-duet="failed"] .duetDot { border-radius: 0; border-width: 2px; }
         .duetBadge:focus-visible, .duetReason button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
       }
       @media (prefers-reduced-motion: reduce) {

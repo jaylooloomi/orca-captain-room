@@ -1,15 +1,25 @@
 // The ask title prefix and the ask timeout message (report items: [Duet] title, "not sure it was sent").
 import { assert, test } from 'orca/testing'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rmSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SUBJECT_MAX, TITLE_PREFIX, wrapperSource } from './duet-guard'
 
+const folders:string[]=[]
+function tempFolder(prefix:string){
+  const dir=mkdtempSync(prefix)
+  folders.push(dir)
+  return dir
+}
+;(process as typeof process & {once(name:string,fn:()=>void):void}).once('exit',()=>{
+  for(const dir of folders) rmSync(dir,{recursive:true,force:true})
+})
+
 const BOSS = '00-老闆'
 
 function scriptFile(name: string, text: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'duet-ask-test-'))
+  const dir = tempFolder(join(tmpdir(), 'duet-ask-test-'))
   const path = join(dir, name)
   writeFileSync(path, text)
   return path
@@ -17,7 +27,7 @@ function scriptFile(name: string, text: string): string {
 
 /** Runs the wrapper with a fake orca that records its argv to ARGV_OUT. `argv` is empty when orca was never called. */
 function recorded(args: string[]) {
-  const out = join(mkdtempSync(join(tmpdir(), 'duet-title-')), 'argv.json')
+  const out = join(tempFolder(join(tmpdir(), 'duet-title-')), 'argv.json')
   const fake = scriptFile('fake-orca.js', `require('fs').writeFileSync(process.env.ARGV_OUT, JSON.stringify(process.argv.slice(2))); process.stdout.write('{"ok":true,"result":{}}')`)
   const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
   const result = spawnSync(process.execPath, [wrapper, ...args], { encoding: 'utf8', env: { ...process.env, ARGV_OUT: out } })

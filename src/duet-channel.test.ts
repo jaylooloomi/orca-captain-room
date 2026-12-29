@@ -65,6 +65,10 @@ test('Duet 文字 11 種語言都有，命令面板的通知不再顯示原始�
     const codes = ALL_CODES.slice(0, 10)
     assert.equal(new Set(codes.map((code) => duetText(locale, code))).size, codes.length)
     assert.equal(duetText(locale, 'nope'), duetText(locale, 'openFailed'))
+    for(const key of ['retry','tracked','kept','keptUnreadable','saveWarning','loadFailed']) {
+      assert.ok(duetText(locale,key).length>0)
+      assert.notEqual(duetText(locale,key),duetText(locale,'openFailed'))
+    }
     const texts = NOTICES.map((code) => duetText(locale, code))
     assert.equal(new Set(texts).size, NOTICES.length, locale)
     for (let i = 0; i < NOTICES.length; i++) {
@@ -144,3 +148,22 @@ test('Duet 找 orca 只用絕對路徑：ORCA_CLI_COMMAND 優先，其次 PATH �
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
 }
+
+test('guard cleanup rejects junctions, traversal and nested lookalikes',()=>{
+  const root=mkdtempSync(join(tmpdir(),'orca-duet-test-'))
+  const link=root+'-link'
+  try {
+    const nested=join(root,'orca-duet-child')
+    mkdirSync(nested)
+    symlinkSync(root,link,process.platform==='win32'?'junction':'dir')
+    assert.ok(isGuardFolder(root))
+    assert.ok(!isGuardFolder(link))
+    assert.ok(!isGuardFolder(nested))
+    assert.ok(!isGuardFolder(nested+'/..'))
+    assert.ok(!isGuardFolder(tmpdir()))
+  } finally {
+    if(process.platform==='win32') rmdirSync(link)
+    else rmSync(link,{force:true})
+    rmSync(root,{recursive:true,force:true})
+  }
+})

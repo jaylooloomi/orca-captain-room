@@ -1,15 +1,25 @@
 import { assert, test } from 'orca/testing'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rmSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ASK_PREFIX, BODY_MAX, guardSettings, hookSource, validBoss, wrapperSource } from './duet-guard'
+
+const folders:string[]=[]
+function tempFolder(prefix:string){
+  const dir=mkdtempSync(prefix)
+  folders.push(dir)
+  return dir
+}
+;(process as typeof process & {once(name:string,fn:()=>void):void}).once('exit',()=>{
+  for(const dir of folders) rmSync(dir,{recursive:true,force:true})
+})
 
 const BOSS = '00-老闆'
 
 /** Writes a generated script into a fresh folder and returns its path (tests run the same bytes as production). */
 function scriptFile(name: string, text: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'duet-guard-test-'))
+  const dir = tempFolder(join(tmpdir(), 'duet-guard-test-'))
   const path = join(dir, name)
   writeFileSync(path, text)
   return path
@@ -28,7 +38,7 @@ process.stdout.write(JSON.stringify({ ok: true, result: { app: { running: true }
 
 /** Runs the wrapper with the recording fake. When the fake was never called, `record.argv` is empty. */
 function runRecorded(boss: string, args: string[], env: Record<string, string> = {}) {
-  const out = join(mkdtempSync(join(tmpdir(), 'duet-rec-')), 'argv.json')
+  const out = join(tempFolder(join(tmpdir(), 'duet-rec-')), 'argv.json')
   const fake = scriptFile('fake-orca.js', RECORD_FAKE)
   const wrapper = scriptFile('duet-orca.js', wrapperSource(boss, { orca: process.execPath, pre: [fake] }))
   const result = spawnSync(process.execPath, [wrapper, ...args], { encoding: 'utf8', env: { ...process.env, ...env, ARGV_OUT: out } })
@@ -40,7 +50,7 @@ function runRecorded(boss: string, args: string[], env: Record<string, string> =
 
 /** Runs the wrapper with a fake orca that prints the file FAKE_ANSWER points to, exactly as given. */
 function runView(args: string[], body: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'duet-view-'))
+  const dir = tempFolder(join(tmpdir(), 'duet-view-'))
   const data = join(dir, 'answer.txt')
   writeFileSync(data, body)
   const fake = scriptFile('fake-orca.js', "process.stdout.write(require('fs').readFileSync(process.env.FAKE_ANSWER));")
@@ -210,7 +220,7 @@ test('Duet ask 只輸出固定訊息，Orca 的 stdout 與 stderr 不外露（�
 })
 
 test('Duet 包裝程式自己也拒絕壞參數，且不呼叫 orca', () => {
-  const marker = join(mkdtempSync(join(tmpdir(), 'duet-guard-mark-')), 'called.txt')
+  const marker = join(tempFolder(join(tmpdir(), 'duet-guard-mark-')), 'called.txt')
   const fake = scriptFile('fake-orca.js', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x'); process.stdout.write(${JSON.stringify(answer({ app: { running: true }, runtime: { reachable: true } }))});`)
   const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
   const bad: string[][] = [
@@ -239,7 +249,7 @@ test('Duet 包裝程式自己也拒絕壞參數，且不呼叫 orca', () => {
 })
 
 test('Duet 包裝程式與 hook 腳本的檔案可以被 node 解析', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'duet-guard-syntax-'))
+  const dir = tempFolder(join(tmpdir(), 'duet-guard-syntax-'))
   mkdirSync(dir, { recursive: true })
   for (const text of [wrapperSource(BOSS), hookSource(BOSS, 'C:/T/duet-orca.js')]) {
     const path = join(dir, 'x-' + Math.random().toString(36).slice(2) + '.js')
