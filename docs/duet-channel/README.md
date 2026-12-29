@@ -86,9 +86,11 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 - **通道要靠 `node`**。沒有 `node` 就不會寄出任何東西，這是故意的失敗方式。
 - **hook 逾時或異常結束**時，Claude Code 可能不會因此拒絕呼叫（實測：`exit 1` 與逾時都還是靠第一層擋住了壞指令）。所以第一層（權限規則 + 包裝程式的參數驗證）必須單獨成立，兩層都是必要的，不是互相替代。
 - **送到 claude.ai 的內容（只有這些，由包裝程式輸出）**：
-  - `status`：只有「Orca 執行中」。
-  - `bot-list`：只有 Bot 的名稱與用途（`purpose`），沒有 id，不可達的 Bot 不列。
-  - `worktree-ps`：只有工作區名稱、專案名稱，以及每個 agent 的種類、狀態和幾分鐘前活動。對話片段（last asked / last said）、路徑、id、handle、終端機內容與 pid 都不輸出。
+  - `status`：只有 Orca 是否執行中（依 `app.running` 與 `runtime.reachable` 判斷）。
+  - `bot-list`：只有 Bot 的名稱與用途（`specialty`，過長截到 200 字並加「…」），沒有 id，`unreachable` 清單不列。
+  - `worktree-ps`：只有工作區名稱（`displayName`）、專案名稱（`repo`），以及每個 agent 的種類（`agentType`）、狀態（`working`、`blocked`、`waiting`、`done`，其他一律為 unknown）和幾分鐘前活動（`updatedAt`）。Bot 的資料夾（`folder-workspace`）與封存的工作區不列。
+  - 下列欄位會外洩內容，一律不輸出：`prompt`、`lastAssistantMessage`、`taskTitle`、`conversationName`、agent 的 `displayName`、`toolName`、`toolInput`、`activity.title`、`botLatestRequest`、`preview`、`comment`，另外路徑、branch、bot home、id、handle、終端機與 pid 也不輸出。
+  - `worktree-ps` 的回應標明 `truncated` 為 true 時，輸出會有 `truncated: true` 與 `note` 欄位，說明清單不完整，不假裝是全部。
   - `check`：**原樣**輸出收到的信件內容。收回信就是它的功能，所以信件內容（可能含老闆或其他人寫的字）會送到 claude.ai。
 - 工作區與終端機清單由外掛在本機用來找通道的終端機，不送出。
 - 包裝程式只挑允許清單裡的欄位，未知欄位一律不輸出。解析失敗（壞 JSON、形狀不對、錯誤回應）會報錯，不退回原文；輸出超過 16 MB 也報錯，不截斷。
@@ -99,8 +101,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 ## 已知限制
 
 - **還沒實機測**：remote-control 路徑、真的寄信、真的 Orca 上的燈號與終端機行為。
-- **查詢輸出的形狀未確認**：`status`、`bot-list`、`worktree-ps` 的解析依 repo 內既有的解析器（`src/parse.ts`）與推定的 agent 欄位寫成，尚未用真的 Orca 輸出核對。形狀不符時包裝程式會報錯、不輸出原文，但這表示功能可能整個不能用，要用實機的輸出確認一次。
-- **本輪的程式改動尚未跑測試**（錄影期間不跑瀏覽器與測試）。
+- **查詢欄位名稱**已對照 Orca 1.4.322 的 `--json` 輸出核對（只核對名稱與型別）。Orca 之後改欄位名稱時，包裝程式會報錯，不會輸出原文。
 - **Windows 的 shell**：權限實測用的是本機 Git Bash 的 Bash 工具；PowerShell 工具已明確拒絕。
 - **老闆回信**：從通道寄出後，回信要用 `check --wait` 收，這個流程還沒實測。
 - **閒置回收**：Orca 閒置 5 分鐘會停掉背景程式，但它開的終端機不會跟著關。船長室有狀態列項目，啟用期間背景程式一直在跑。

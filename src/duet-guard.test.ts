@@ -187,60 +187,134 @@ function runView(args: string[], body: string) {
 
 const answer = (result: unknown) => JSON.stringify({ id: 'answer-id-1', ok: true, result, _meta: { v: 1 } })
 
-test('Duet worktree-ps 只輸出允許清單欄位：對話片段、路徑、id、handle、終端機內容與 pid 都不出現', () => {
-  const secrets = ['SECRET-ASKED', 'SECRET-SAID', 'C:/Users/example/private', 'wt-id-123', 'term_abc123', 'handle-xyz', 'PID-4242', 'TERMINAL-OUTPUT-LINE', 'XYZ-UNKNOWN']
+test('Duet worktree-ps 只輸出允許清單欄位（Orca 1.4.322 的欄位名稱）：會外洩的欄位都不出現', () => {
+  const leaks = ['SECRET-PROMPT', 'SECRET-ASSISTANT', 'SECRET-TASK-TITLE', 'SECRET-CONVERSATION', 'SECRET-AGENT-DISPLAY', 'SECRET-TOOL-NAME', 'SECRET-TOOL-INPUT', 'SECRET-ACTIVITY-TITLE', 'SECRET-BOT-REQUEST', 'SECRET-PREVIEW', 'SECRET-COMMENT', 'C:/Users/example/private', 'wt-id-123', 'bot-home-path', 'branch-secret', 'session-secret', 'term_abc123', 'PID-4242', 'XYZ-UNKNOWN']
   const body = answer({
+    totalCount: 3,
+    truncated: false,
     worktrees: [
       {
+        workspaceKind: 'git',
         worktreeId: 'wt-id-123',
-        displayName: '工作區 A',
         repo: '示範專案',
-        branch: 'feat/x',
         path: 'C:/Users/example/private',
-        isArchived: false,
+        branch: 'branch-secret',
+        displayName: '工作區 A',
         bot: '00-老闆',
-        lastAsked: 'SECRET-ASKED',
-        lastSaid: 'SECRET-SAID',
+        botHome: 'bot-home-path',
+        isArchived: false,
+        preview: 'SECRET-PREVIEW',
+        comment: 'SECRET-COMMENT',
         XYZ_UNKNOWN: 'XYZ-UNKNOWN',
-        agents: [{ agent: 'claude', kind: 'terminal', state: 'working', updatedAt: Date.now() - 5 * 60000, handle: 'handle-xyz', terminalId: 'term_abc123', pid: 4242, output: 'TERMINAL-OUTPUT-LINE' }]
+        agents: [
+          {
+            agentType: 'claude',
+            state: 'working',
+            updatedAt: Date.now() - 5 * 60000,
+            orcaSessionId: 'session-secret',
+            terminalId: 'term_abc123',
+            pid: 4242,
+            prompt: 'SECRET-PROMPT',
+            lastAssistantMessage: 'SECRET-ASSISTANT',
+            taskTitle: 'SECRET-TASK-TITLE',
+            conversationName: 'SECRET-CONVERSATION',
+            displayName: 'SECRET-AGENT-DISPLAY',
+            toolName: 'SECRET-TOOL-NAME',
+            toolInput: 'SECRET-TOOL-INPUT',
+            activity: { title: 'SECRET-ACTIVITY-TITLE' },
+            botLatestRequest: 'SECRET-BOT-REQUEST'
+          }
+        ]
       },
-      { worktreeId: 'folder:abc', displayName: 'bot folder', repo: 'bots', path: 'C:/x' },
-      { worktreeId: 'wt-2', displayName: '已封存', repo: '示範專案', isArchived: true }
+      { workspaceKind: 'folder-workspace', worktreeId: 'folder:abc', repo: 'bots', displayName: 'bot folder', path: 'C:/x' },
+      { workspaceKind: 'git', worktreeId: 'wt-2', repo: '示範專案', displayName: '已封存', isArchived: true }
     ]
   })
   const out = runView(['worktree-ps'], body)
   assert.equal(out.status, 0, out.stderr)
-  for (const s of secrets) assert.equal(out.stdout.includes(s), false, s)
+  for (const s of leaks) assert.equal(out.stdout.includes(s), false, s)
   const got = JSON.parse(out.stdout)
-  const agent = got.result.worktrees[0].agents[0]
   assert.equal(got.result.worktrees.length, 1)
-  assert.equal(got.result.worktrees[0].workspace, '工作區 A')
-  assert.equal(got.result.worktrees[0].project, '示範專案')
+  assert.equal(got.result.truncated, false)
+  assert.equal(got.result.totalCount, 3)
+  assert.equal('note' in got.result, false)
+  const row = got.result.worktrees[0]
+  assert.equal(row.workspace, '工作區 A')
+  assert.equal(row.project, '示範專案')
+  assert.deepEqual(Object.keys(row).sort(), ['agents', 'project', 'workspace'])
+  const agent = row.agents[0]
   assert.equal(agent.agent, 'claude')
-  assert.equal(agent.kind, 'terminal')
   assert.equal(agent.state, 'working')
   assert.ok(agent.activeMinutesAgo >= 4 && agent.activeMinutesAgo <= 6, String(agent.activeMinutesAgo))
-  assert.deepEqual(Object.keys(agent).sort(), ['activeMinutesAgo', 'agent', 'kind', 'state'])
+  assert.deepEqual(Object.keys(agent).sort(), ['activeMinutesAgo', 'agent', 'state'])
 })
 
-test('Duet status 只回報 Orca 是否執行，pid 與路徑都不輸出', () => {
-  const out = runView(['status'], answer({ pid: 4242, path: 'C:/Users/example/orca.exe', version: '1.2.3' }))
-  assert.equal(out.status, 0, out.stderr)
-  assert.deepEqual(JSON.parse(out.stdout), { ok: true, result: { orca: 'running' } })
-})
-
-test('Duet bot-list 只留名稱與用途，未知欄位與不可達的 Bot 不輸出', () => {
-  const out = runView(['bot-list'], answer({
-    bots: [
-      { id: 'bot-id-1', name: '老闆 (Boss)', purpose: '派工與回報', secret: 'SECRET-X' },
-      { id: 'bot-id-2', name: 'Ops Bot', unreachable: true },
-      { id: 'bot-id-3', name: 'Plain' }
-    ]
+test('Duet worktree-ps 清單不完整時註明，state 不在允許清單就輸出 unknown', () => {
+  const out = runView(['worktree-ps'], answer({
+    totalCount: 500,
+    truncated: true,
+    worktrees: [{ workspaceKind: 'git', worktreeId: 'wt-1', repo: '示範專案', displayName: '工作區 1', agents: [{ agentType: 'codex', state: 'SECRET-STATE', updatedAt: 1 }] }]
   }))
   assert.equal(out.status, 0, out.stderr)
-  assert.equal(out.stdout.includes('SECRET-X'), false)
-  assert.equal(out.stdout.includes('bot-id-'), false)
-  assert.deepEqual(JSON.parse(out.stdout), { ok: true, result: { bots: [{ name: '老闆 (Boss)', purpose: '派工與回報' }, { name: 'Plain' }] } })
+  assert.equal(out.stdout.includes('SECRET-STATE'), false)
+  const got = JSON.parse(out.stdout)
+  assert.equal(got.result.truncated, true)
+  assert.equal(got.result.totalCount, 500)
+  assert.ok(got.result.note.includes('incomplete'))
+  assert.equal(got.result.worktrees[0].agents[0].agent, 'codex')
+  assert.equal(got.result.worktrees[0].agents[0].state, 'unknown')
+})
+
+test('Duet worktree-ps 缺少 truncated 就報錯，不輸出', () => {
+  const out = runView(['worktree-ps'], answer({ worktrees: [] }))
+  assert.equal(out.status, 2)
+  assert.equal(out.stdout, '')
+})
+
+test('Duet status 依 app.running 與 runtime.reachable 判斷，pid 與路徑都不輸出', () => {
+  const up = runView(['status'], answer({ app: { running: true, pid: 4242, path: 'C:/Users/example/orca.exe' }, runtime: { state: 'ready', reachable: true } }))
+  assert.equal(up.status, 0, up.stderr)
+  assert.deepEqual(JSON.parse(up.stdout), { ok: true, result: { orca: 'running' } })
+  assert.equal(up.stdout.includes('4242'), false)
+  assert.equal(up.stdout.includes('C:/'), false)
+})
+
+test('Duet status 在 Orca 沒有執行時回報 not running', () => {
+  const down = runView(['status'], answer({ app: { running: false, pid: null }, runtime: { state: 'stopped', reachable: false } }))
+  assert.equal(down.status, 0, down.stderr)
+  assert.deepEqual(JSON.parse(down.stdout), { ok: true, result: { orca: 'not running' } })
+  const unreachable = runView(['status'], answer({ app: { running: true }, runtime: { state: 'stopped', reachable: false } }))
+  assert.equal(unreachable.status, 0, unreachable.stderr)
+  assert.deepEqual(JSON.parse(unreachable.stdout), { ok: true, result: { orca: 'not running' } })
+})
+
+test('Duet status 缺少 app.running 或 runtime.reachable 就報錯', () => {
+  for (const body of [answer({ app: {}, runtime: { reachable: true } }), answer({ app: { running: true }, runtime: {} }), answer({})]) {
+    const out = runView(['status'], body)
+    assert.equal(out.status, 2, body)
+    assert.equal(out.stdout, '')
+  }
+})
+
+test('Duet bot-list 只留名稱與用途（specialty），未知欄位與不可達清單不輸出；過長用途截到上限並加省略號', () => {
+  const longPurpose = '很長的專長'.repeat(80)
+  const out = runView(['bot-list'], answer({
+    bots: [
+      { id: 'bot-id-1', name: '老闆 (Boss)', agent: 'claude', paused: false, linked: true, specialty: '派工與回報', chats: [{ id: 'SECRET-CHAT' }], self: { id: 'SECRET-SELF' }, secret: 'SECRET-X' },
+      { id: 'bot-id-2', name: 'Long', specialty: longPurpose },
+      { id: 'bot-id-3', name: 'Plain' }
+    ],
+    unreachable: [{ id: 'bot-id-9', name: 'SECRET-UNREACHABLE' }]
+  }))
+  assert.equal(out.status, 0, out.stderr)
+  for (const s of ['SECRET-X', 'SECRET-CHAT', 'SECRET-SELF', 'SECRET-UNREACHABLE', 'bot-id-']) assert.equal(out.stdout.includes(s), false, s)
+  const bots = JSON.parse(out.stdout).result.bots
+  assert.equal(bots.length, 3)
+  assert.deepEqual(bots[0], { name: '老闆 (Boss)', purpose: '派工與回報' })
+  assert.equal(bots[1].name, 'Long')
+  assert.equal(bots[1].purpose.length, 200)
+  assert.ok(bots[1].purpose.endsWith('…'))
+  assert.deepEqual(bots[2], { name: 'Plain' })
 })
 
 test('Duet 查詢遇到壞 JSON、錯誤回應或形狀不對，直接報錯，不輸出原文', () => {
@@ -261,9 +335,9 @@ test('Duet 查詢遇到壞 JSON、錯誤回應或形狀不對，直接報錯，�
 test('Duet 查詢輸出很大時仍完整寫完；超過緩衝上限就報錯，不截斷', () => {
   const rows: unknown[] = []
   for (let i = 0; i < 30000; i++) {
-    rows.push({ worktreeId: 'wt-' + i, displayName: 'ws-' + i + '-' + 'x'.repeat(60), repo: 'repo', agents: [{ agent: 'claude', kind: 'chat', state: 'done', updatedAt: 1, SECRET: 'x'.repeat(20) }] })
+    rows.push({ worktreeId: 'wt-' + i, displayName: 'ws-' + i + '-' + 'x'.repeat(60), repo: 'repo', agents: [{ agentType: 'claude', state: 'done', updatedAt: 1, prompt: 'x'.repeat(20) }] })
   }
-  const out = runView(['worktree-ps'], answer({ worktrees: rows }))
+  const out = runView(['worktree-ps'], answer({ truncated: false, worktrees: rows }))
   assert.equal(out.status, 0, out.stderr)
   assert.ok(out.stdout.length > 1024 * 1024, 'the answer is larger than the default 1 MB buffer')
   const got = JSON.parse(out.stdout)
