@@ -43,7 +43,13 @@ if (!group || group === 'policy') {
     assert.equal(policy('node',script,sub).decision, 'prompt')
   for (const name of ['orca','orca.cmd','orca.exe'])
     assert.equal(policy(name,'status').decision, 'forbidden')
-  assert.notEqual(policy('node',join(dir,script),'ask').decision, 'allow')
+  // No rule matched. The runtime's fallback decision is outside this parser test.
+  for (const args of [
+    ['ORCA','status'], ['Orca.exe','status'], ['orca.EXE','status'],
+    ['./orca.exe','status'], [join(dir,'orca.exe'),'status'],
+    ['node.exe',script,'ask'], ['NODE',script,'ask'], [node,script,'ask'],
+    ['node',join(dir,script),'ask'], ['node','other/'+script,'ask'], ['node','./'+script,'ask']
+  ]) assert.deepEqual(policy(...args), { matchedRules: [] }, args.join(' '))
   console.log('C2 OK')
 }
 if (!group || group === 'files') {
@@ -55,20 +61,34 @@ if (!group || group === 'files') {
   const boss = '範例 "$() 輸入 🚀'
   const target = join(dir,'out')
   const file = join(dir,'name.json')
-  const create = () => run(['scripts/create-codex-channel.mjs',target,file])
+  const generator = 'scripts/create-codex-channel.mjs'
+  const create = () => run([generator,target,file])
+  const refused = (result, reason) => {
+    assert.equal(result.status,1)
+    assert.equal(result.stdout,'')
+    assert.match(result.stderr.trim(),/^[^\r\n]{1,100}$/)
+    assert.match(result.stderr,reason)
+  }
+  refused(run([generator]),/用法/)
+  refused(create(),/讀取名稱檔/)
+  writeFileSync(file,'{')
+  refused(create(),/UTF-8.*JSON/)
+  assert(!existsSync(target))
   for (const invalid of [JSON.stringify('bad\nname'),JSON.stringify('A\ud800B'),
     JSON.stringify('A\udc00B'),Buffer.from([34,65,255,66,34])]) {
     writeFileSync(file, invalid)
-    assert.notEqual(create().status,0)
+    refused(create(),Buffer.isBuffer(invalid) ? /UTF-8/ : /名稱無效/)
     assert(!existsSync(target))
   }
   mkdirSync(target)
   writeFileSync(file, JSON.stringify(boss))
-  assert.notEqual(create().status,0)
+  refused(create(),/目標已存在/)
   assert.deepEqual(readdirSync(target),[])
   rmSync(target,{recursive:true})
+  refused(run([generator,join(target,'child'),file]),/父目錄已存在/)
+  assert(!existsSync(target))
   assert.equal(create().status,0)
-  assert.notEqual(create().status,0)
+  refused(create(),/目標已存在/)
   for (const root of [folder,target]) {
     const files = readdirSync(root,{recursive:true}).filter(p=>statSync(join(root,p)).isFile())
     assert.deepEqual(files.map(p=>p.replaceAll('\\','/')).sort(), ['.codex/config.toml',rules,'AGENTS.md',script])
@@ -130,9 +150,19 @@ if (args.includes('[Codex] wait')) setTimeout(()=>{},5000)`)
   ask(title,body+'x')
   ask('','b')
   ask('a','')
+  for (const prefix of ['-','@']) {
+    ask(prefix+'title','b')
+    ask('a',prefix+'body')
+  }
   assert(!existsSync(log))
   assert.match(ask(title,body,0).stdout,/^codex-orca: question sent/)
   assert.deepEqual(JSON.parse(read(log)),['orchestration','send','--to','bot:test','--type','question','--subject','[Codex] '+title,'--body',reminder+body,'--environment','local'])
+  invoke(['ask'],'{"\\u0074itle":"escaped","bo\\u0064y":"value"}\n',0)
+  assert.equal(JSON.parse(read(log))[7],'[Codex] escaped')
+  assert.equal(JSON.parse(read(log))[9],reminder+'value')
+  const jsonBody = JSON.stringify({title:'inner',body:'"quoted"',nested:[1,true]})
+  ask('json',jsonBody,0)
+  assert.equal(JSON.parse(read(log))[9],reminder+jsonBody)
   assert.deepEqual(JSON.parse(invoke(['status'],'',0).stdout),{ok:true,result:{orca:'running'}})
   invoke(['bot-list'])
   assert.equal(invoke(['worktree-ps']).stderr,'codex-orca: orca reported a failure; nothing was shown\n')
