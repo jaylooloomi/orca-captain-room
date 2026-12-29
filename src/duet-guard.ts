@@ -53,6 +53,10 @@ export interface WrapperOptions {
   pre?: string[]
   /** How long orca may run before the wrapper stops it. Production uses 120 s; tests pass a short one. */
   timeoutMs?: number
+  /** Reminder put in front of every question's body. Defaults to ASK_PREFIX (the Duet channel). */
+  askPrefix?: string
+  /** Put in front of every question's title. Defaults to TITLE_PREFIX (the Duet channel). */
+  titlePrefix?: string
 }
 
 /**
@@ -137,13 +141,15 @@ const VIEW_LINES = [
 
 /** The wrapper: the only program the channel's Claude may run. It checks its own arguments again. */
 export function wrapperSource(boss: string, options: WrapperOptions = {}): string {
+  const askPrefix = options.askPrefix ?? ASK_PREFIX
+  const titlePrefix = options.titlePrefix ?? TITLE_PREFIX
   const config = JSON.stringify({ boss, orca: options.orca ?? 'orca', pre: options.pre ?? [], timeout: options.timeoutMs ?? 120000 })
   return [
     "'use strict';",
     "const { spawnSync } = require('node:child_process');",
     'const CONFIG = ' + config + ';',
-    'const ASK_PREFIX = ' + JSON.stringify(ASK_PREFIX) + ';',
-    'const TITLE_PREFIX = ' + JSON.stringify(TITLE_PREFIX) + ';',
+    'const ASK_PREFIX = ' + JSON.stringify(askPrefix) + ';',
+    'const TITLE_PREFIX = ' + JSON.stringify(titlePrefix) + ';',
     "function fail(message) { process.stderr.write('duet-orca: ' + message + '\\n'); process.exit(2); }",
     "function bad(v) { return typeof v !== 'string' || v === '' || v[0] === '-' || v[0] === '@' || v.indexOf('\\u0000') >= 0; }",
     'const argv = process.argv.slice(2);',
@@ -154,7 +160,7 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     "  if (rest.length !== 2) fail('ask takes a title and a body');",
     '  const title = rest[0];',
     '  const body = rest[1];',
-    "  if (bad(title) || TITLE_PREFIX.length + title.length > " + SUBJECT_MAX + ") fail('title must be 1 to " + (SUBJECT_MAX - TITLE_PREFIX.length) + " characters and not start with - or @');",
+    "  if (bad(title) || TITLE_PREFIX.length + title.length > " + SUBJECT_MAX + ") fail('title must be 1 to " + (SUBJECT_MAX - titlePrefix.length) + " characters and not start with - or @');",
     "  if (bad(body) || ASK_PREFIX.length + 1 + body.length > " + BODY_MAX + ") fail('body is empty, too long with the reminder, or starts with - or @');",
     "  orcaArgs = ['orchestration', 'send', '--to', 'bot:' + CONFIG.boss, '--type', 'question', '--subject', TITLE_PREFIX + title, '--body', ASK_PREFIX + '\\n' + body, '--environment', 'local'];",
     "} else if (sub === 'status' && rest.length === 0) {",

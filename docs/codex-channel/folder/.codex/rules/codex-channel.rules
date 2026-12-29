@@ -1,0 +1,14 @@
+# Codex channel rules. Only the wrapper may run outside the read-only sandbox; orca itself is forbidden.
+prefix_rule(
+    pattern = ["node", "codex-orca.cjs", ["ask", "status", "bot-list", "worktree-ps", "check"]],
+    decision = "allow",
+    justification = "The wrapper sends questions only to the boss bot and prints only filtered fields.",
+    match = ["node codex-orca.cjs status", "node codex-orca.cjs check"],
+    not_match = ["node other.cjs status", "node codex-orca.cjs delete"],
+)
+prefix_rule(
+    pattern = [["orca", "orca.cmd", "orca.exe"]],
+    decision = "forbidden",
+    justification = "Use node codex-orca.cjs instead. Calling orca directly is not allowed in this channel.",
+    match = ["orca bot list", "orca.cmd status"],
+)
