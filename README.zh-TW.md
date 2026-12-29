@@ -105,7 +105,7 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 | `terminal:read` | 讀 Duet 通道終端機的輸出，決定燈號。 |
 | `settings:own` | 讀 Duet 通道的設定：工作區、老闆 Bot、顯示名稱。 |
 
-背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。Duet 通道裡連網的是 Claude Code，不是外掛本身。Duet 通道需要 PATH 上有 `node`，因為它的包裝程式和 hook 是 Node 腳本；沒有 `node` 時什麼都寄不出去。
+背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。Duet 通道裡連網的是 Claude Code，不是外掛本身。Duet 通道送到 claude.ai 的只有包裝程式的輸出：Orca 是否執行、Bot 名稱與用途、工作區與專案名稱加上 agent 的狀態，以及 `check` 收到的信件內容原文。完整清單見 [docs/duet-channel](docs/duet-channel/README.md)。Duet 通道需要 PATH 上有 `node`，因為它的包裝程式和 hook 是 Node 腳本；沒有 `node` 時什麼都寄不出去。
 
 ## 限制
 
