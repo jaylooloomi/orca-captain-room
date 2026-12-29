@@ -65,7 +65,7 @@ export interface WrapperOptions {
  * answer (conversation snippets, paths, ids, handles, terminal text, pids) is dropped. An answer whose shape is
  * not recognised is an error, never a fallback to the raw text. Plain JavaScript: it runs inside the wrapper.
  */
-const VIEW_LINES = [
+const viewLines = (codex: boolean) => [
   'function asObject(v) { return typeof v === \'object\' && v !== null && !Array.isArray(v) ? v : null; }',
   'function text(v, max) { return typeof v === \'string\' && v.length > 0 && v.length <= max && v.split(\'\').every(function (c) { return c.charCodeAt(0) >= 32; }) ? v : null; }',
   'function minutesAgo(ms) { return typeof ms === \'number\' && isFinite(ms) && ms > 0 ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : null; }',
@@ -131,9 +131,11 @@ const VIEW_LINES = [
   '  const o = asObject(env);',
   "  if (!o) throw new Error('unexpected orca output');",
   '  if (o.ok !== true) {',
-  '    const err = asObject(o.error);',
-  '    const code = err ? text(err.code, 40) : null;',
-  "    throw new Error('orca reported ' + (code && /^[a-z_]+$/.test(code) ? code : 'a failure'));",
+  ...(codex ? ["    throw new Error('orca reported a failure');"] : [
+    '    const err = asObject(o.error);',
+    '    const code = err ? text(err.code, 40) : null;',
+    "    throw new Error('orca reported ' + (code && /^[a-z_]+$/.test(code) ? code : 'a failure'));",
+  ]),
   '  }',
   "  const view = sub === 'status' ? viewStatus(o.result) : sub === 'bot-list' ? viewBots(o.result) : viewWorktrees(o.result);",
   '  return JSON.stringify({ ok: true, result: view });',
@@ -162,8 +164,8 @@ const CODEX_INPUT = String.raw`function readQuestion() {
       if (byte === 10 || (stream.isTTY && byte === 13)) {
         if (i !== chunk.length - 1) fail('extra input');
         complete = true;
+        clearTimeout(deadline);
         setTimeout(() => {
-          clearTimeout(deadline);
           stream.pause();
           main(buffer.subarray(0, used));
         }, 100);
@@ -174,7 +176,10 @@ const CODEX_INPUT = String.raw`function readQuestion() {
     }
   });
 }
-if (sub === 'ask' && !rest.length) readQuestion();
+if (sub === 'ask') {
+  if (rest.length) fail('expected JSON on stdin only');
+  readQuestion();
+}
 else main();
 function main(line) {`
 
@@ -200,11 +205,13 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     'let orcaArgs = null;',
     "if (sub === 'ask') {",
     ...(codex ? [
-      "  if (rest.length) fail('expected JSON on stdin only');",
-      '  let input;',
-      "  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)); } catch { fail('invalid JSON'); }",
+      '  let input, json;',
+      "  try { json = new TextDecoder('utf-8', { fatal: true }).decode(line); input = JSON.parse(json); } catch { fail('invalid JSON'); }",
       "  if (!input || Object.keys(input).sort().join() !== 'body,title') fail('expected title and body');",
-      "  if (typeof input.title !== 'string' || /[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]/.test(input.title) || ![input.title, input.body].every(v => typeof v === 'string' && v.isWellFormed())) fail('invalid question');"
+      "  if (typeof input.title !== 'string' || /[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]/.test(input.title) || ![input.title, input.body].every(v => typeof v === 'string' && v.isWellFormed())) fail('invalid question');",
+      // After shape validation the only valid tokens are two keys and two string values.
+      // Each duplicate adds at least one extra string token, even with an escaped key.
+      String.raw`  if (json.match(/"(?:[^"\\]|\\.)*"/g).length !== 4) fail('duplicate key');`
     ] : [
       "  if (rest.length !== 2) fail('ask takes a title and a body');"
     ]),
@@ -229,7 +236,7 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     '} else {',
     "  fail('unknown " + label + " command');",
     '}',
-    ...VIEW_LINES,
+    ...viewLines(codex),
     'const env = Object.assign({}, process.env);',
     'delete env.ORCA_ENVIRONMENT;',
     'delete env.ORCA_PAIRING_CODE;',

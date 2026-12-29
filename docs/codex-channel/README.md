@@ -5,7 +5,7 @@
 ## 建立獨立資料夾
 
 1. 準備 Node.js 24，確認 PATH 中的 node 和 orca 是可信任且能直接啟動的執行檔。在私人目錄用文字編輯器建立 UTF-8 的 boss.json，只放一個 JSON 字串，例如 `"範例收件人"`。請填入實際名稱，雙引號及反斜線須依 JSON 規則跳脫。
-2. 在原始碼根目錄執行 `node scripts/create-codex-channel.mjs ../phone-channel ../boss.json`（假設上層是私人目錄）。生成器用 validBoss 拒絕空白、控制字元及超過 128 個 UTF-16 單位的名稱，不覆寫既有目錄。請勿手改腳本或提交私人設定。
+2. 在原始碼根目錄執行 `node scripts/create-codex-channel.mjs ../phone-channel ../boss.json`（假設上層是私人目錄）。生成器先檢查 UTF-8，拒絕未配對代理碼，並用 validBoss 拒絕空白、控制字元及超過 128 個 UTF-16 單位的名稱，不覆寫既有目錄。請勿手改腳本或提交私人設定。
 3. 檢查新目錄四個檔案（含隱藏的 .codex），確認收件人與規則，再用 ChatGPT 桌面 app 開啟為 Codex 專案。確認專案受信任且設定生效後，再從桌面連線設定配對手機。無法確認時請停用。
 
 ## 使用與查信
@@ -14,9 +14,9 @@
 
 ask 只接受直接寫入標準輸入的一行 UTF-8 JSON，格式見 [AGENTS.md](folder/AGENTS.md)。禁止把自由文字拼入 shell，無直接輸入能力就停止。標題與內文含前綴分別最多 200、8000 個 UTF-16 單位。提醒無法限制收件人行為。逾時可能已寄出，先查證再決定是否重寄。
 
-在 Windows Codex 工作階段已用假 Orca 實測 [exec_command 與 write_stdin](https://github.com/openai/codex/blob/main/codex-rs/core/src/unified_exec/process_manager.rs)。非 TTY 無法續寫。TTY 在 raw 模式下關閉回顯並避開終端行長限制，工具紀錄仍可能包含輸入，勿傳機密。桌面 app 和手機是否提供相同工具仍待確認。
+在 Windows Codex 工作階段已用假 Orca 實測 [exec_command 與 write_stdin](https://github.com/openai/codex/blob/main/codex-rs/core/src/unified_exec/process_manager.rs)。非 TTY 無法續寫。每題使用專用的獨立終端工作階段，結束或中斷後直接棄置。強制終止可能殘留 raw 模式。必須看見 READY 才能寫入，提前輸入可能回顯。TTY 在 raw 模式下關閉回顯並避開終端行長限制，工具紀錄仍可能包含輸入，勿傳機密。桌面 app 和手機是否提供相同工具仍待確認。
 
-啟動後 90 秒內一次寫入最多 49152 位元組的 JSON 加一個 LF（不計入上限，Windows TTY 可能轉為 CR）。不需關閉 stdin。包裝程式拒絕同行尾端以外的換行及分隔後 100 毫秒內收到的額外資料，之後停止讀取。無法預知未來寫入，請勿分次送出。輸入錯誤請停止，勿改用 shell。
+啟動後 90 秒內一次寫入最多 49152 位元組的 JSON 加一個 LF（不計入上限，Windows TTY 可能轉為 CR）。不需關閉 stdin。首個完整行是唯一提問，title、body 各限一個字串，不接受其他鍵。若同批或其後 100 毫秒等待窗內收到額外資料，整筆拒絕。等待窗結束即停止讀取並提交通過驗證的第一行，晚到的資料不會被讀取、寄出或執行，也不能撤回第一題。輸入錯誤請停止，勿改用 shell。
 
 本通道沒有保存可核對的提問 ID，也無法可靠驗證寄件者，因此停用 check，完全不讀信。一般 check 會把信標成已處理。請主人在自己的私人終端執行 `orca orchestration inbox --environment local --full` 查看紀錄，核對收件工作階段、來源與原問題。可能顯示其他信件，勿把整份結果貼回通道。
 

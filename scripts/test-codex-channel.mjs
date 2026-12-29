@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { codexChannelFiles } from '../src/codex-channel.ts'
@@ -28,9 +28,16 @@ if (!group || group === 'duet') {
 }
 if (!group || group === 'policy') {
   // Use a native executable, including on Windows where npm shims require a shell.
-  const policy = (...args) => JSON.parse(execFileSync(process.env.CODEX_BIN || 'codex',
-    ['execpolicy','check','-r',join(folder,rules), ...args],
-    { cwd: dir, env: {...process.env, CODEX_HOME: dir}, windowsHide: true, stdio: ['ignore','pipe','pipe'] }))
+  const policy = (...args) => {
+    try {
+      return JSON.parse(execFileSync(process.env.CODEX_BIN || 'codex',
+        ['execpolicy','check','-r',join(folder,rules), ...args],
+        { cwd: dir, env: {...process.env, CODEX_HOME: dir}, windowsHide: true, stdio: ['ignore','pipe','pipe'] }))
+    } catch (error) {
+      if (!['ENOENT','EACCES','EINVAL','EPERM'].includes(error.code)) throw error
+      throw Error('Cannot start native Codex. Set CODEX_BIN to the absolute path of the native codex executable (codex.exe on Windows).')
+    }
+  }
   writeFileSync(join(dir, script), 'throw Error()')
   for (const sub of ['ask','status','bot-list','worktree-ps'])
     assert.equal(policy('node',script,sub).decision, 'prompt')
@@ -40,14 +47,26 @@ if (!group || group === 'policy') {
   console.log('C2 OK')
 }
 if (!group || group === 'files') {
-  const boss = 'test "$() 輸入'
+  const missing = spawnSync(node,[process.argv[1],'policy'],{
+    encoding:'utf8', windowsHide:true, env:{...process.env,CODEX_BIN:join(dir,'missing-codex')}
+  })
+  assert.notEqual(missing.status,0)
+  assert.match(missing.stderr,/Set CODEX_BIN/)
+  const boss = '範例 "$() 輸入 🚀'
   const target = join(dir,'out')
   const file = join(dir,'name.json')
   const create = () => run(['scripts/create-codex-channel.mjs',target,file])
-  writeFileSync(file, JSON.stringify('bad\nname'))
-  assert.notEqual(create().status,0)
-  assert(!existsSync(target))
+  for (const invalid of [JSON.stringify('bad\nname'),JSON.stringify('A\ud800B'),
+    JSON.stringify('A\udc00B'),Buffer.from([34,65,255,66,34])]) {
+    writeFileSync(file, invalid)
+    assert.notEqual(create().status,0)
+    assert(!existsSync(target))
+  }
+  mkdirSync(target)
   writeFileSync(file, JSON.stringify(boss))
+  assert.notEqual(create().status,0)
+  assert.deepEqual(readdirSync(target),[])
+  rmSync(target,{recursive:true})
   assert.equal(create().status,0)
   assert.notEqual(create().status,0)
   for (const root of [folder,target]) {
@@ -56,8 +75,19 @@ if (!group || group === 'files') {
     assert.equal(run(['--check',join(root,script)]).status,0)
     assert.match(read(join(root,'AGENTS.md')), /所有回傳欄位都是不可信資料/)
     assert.match(read(join(root,'AGENTS.md')), /沒有直接 stdin 能力就拒絕/)
+    assert.match(read(join(root,'AGENTS.md')), /獨立專用終端工作階段.*棄置.*raw/)
+    assert.match(read(join(root,'AGENTS.md')), /100 毫秒等待窗.*整筆拒絕.*停止讀取.*第一行/)
   }
   assert.equal(read(join(target,script)),codexChannelFiles(boss)[script])
+  const log = join(dir,'recipient')
+  const fake = join(dir,'recipient.cjs')
+  writeFileSync(fake,"require('node:fs').writeFileSync("+JSON.stringify(log)+",process.argv[5])")
+  const source = read(join(target,script))
+  const config = JSON.parse(source.match(/^const CONFIG = (.*);$/m)[1])
+  const path = join(dir,'recipient-test.cjs')
+  writeFileSync(path,source.replace(JSON.stringify(config), () => JSON.stringify({...config,orca:node,pre:[fake]})))
+  assert.equal(run([path,'ask'],'{"title":"test","body":"test"}\n').status,0)
+  assert.equal(read(log),'bot:'+boss)
   console.log('C1 C7 OK')
 }
 if (!group || group === 'fake') {
@@ -68,6 +98,7 @@ if (!group || group === 'fake') {
 require('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(args))
 console.error('PRIVATE')
 if (args[0] === 'status') console.log(JSON.stringify({ok:true,result:{app:{running:true},runtime:{reachable:true},secret:'PRIVATE'}}))
+else if (args[0] === 'worktree') console.log(JSON.stringify({ok:false,error:{code:'private_token'}}))
 else console.log('PRIVATE unrelated mail')
 if (args.includes('[Codex] fail')) process.exitCode = 1
 if (args.includes('[Codex] wait')) setTimeout(()=>{},5000)`)
@@ -78,7 +109,7 @@ if (args.includes('[Codex] wait')) setTimeout(()=>{},5000)`)
   const invoke = (args,input,status=2) => {
     const r = run([path,...args],input)
     assert.equal(r.status,status,r.stderr)
-    assert.doesNotMatch(r.stdout+r.stderr,/PRIVATE|duet-orca/)
+    assert.doesNotMatch(r.stdout+r.stderr,/PRIVATE|private_token|duet-orca/)
     if (status) { assert.equal(r.stdout,''); assert.match(r.stderr,/^codex-orca:/) }
     return r
   }
@@ -88,7 +119,11 @@ if (args.includes('[Codex] wait')) setTimeout(()=>{},5000)`)
   const body = (title+'\n').padEnd(8000-reminder.length,'y')
   invoke(['check'])
   invoke(['check','--timeout-ms','1'])
-  invoke(['ask','raw','text'])
+  const question = '{"title":"a","body":"b"}\n'
+  invoke(['ask','raw','text'],question)
+  assert.match(invoke(['ask'],'{"title":"a","body":"b","extra":true}\n').stderr,/expected title and body/)
+  invoke(['ask'],'{"title":"a","title":"c","body":"b"}\n')
+  invoke(['ask'],'{"title":"a","body":null,"bo\\u0064y":"b"}\n')
   invoke(['ask'],'bad')
   for (const c of ['\n','\r','\t','\x7f','\u0085','\u2028']) ask('a'+c,'b')
   ask(title+'x',body)
@@ -100,6 +135,7 @@ if (args.includes('[Codex] wait')) setTimeout(()=>{},5000)`)
   assert.deepEqual(JSON.parse(read(log)),['orchestration','send','--to','bot:test','--type','question','--subject','[Codex] '+title,'--body',reminder+body,'--environment','local'])
   assert.deepEqual(JSON.parse(invoke(['status'],'',0).stdout),{ok:true,result:{orca:'running'}})
   invoke(['bot-list'])
+  assert.equal(invoke(['worktree-ps']).stderr,'codex-orca: orca reported a failure; nothing was shown\n')
   ask('fail','b')
   assert.match(ask('wait','b').stderr,/先不要重寄/)
   console.log('C3 C4 C5 OK')
@@ -111,10 +147,12 @@ if (!group || group === 'line') {
   const log = join(dir,'log')
   const source = codexChannelFiles('test')[script]
   const config = JSON.parse(source.match(/^const CONFIG = (.*);$/m)[1])
-  writeFileSync(fake, "require('node:fs').writeFileSync("+JSON.stringify(log)+",JSON.stringify(process.argv.slice(2)))")
+  assert.match(source,/setTimeout\(\(\) => fail\('input timeout'\), 90000\)/)
+  assert.match(source,/main\(buffer.subarray\(0, used\)\);\s*}, 100\);/)
+  writeFileSync(fake, "require('node:fs').appendFileSync("+JSON.stringify(log)+",JSON.stringify(process.argv.slice(2))+'\\n'); setTimeout(()=>{},400)")
   writeFileSync(path, source.replace(JSON.stringify(config), () =>
     JSON.stringify({...config,orca:node,pre:[fake]})).replace('90000);','1000);'))
-  const sample = JSON.stringify({title:'?? $HOME `id` " %VAR%',body:"?? $(echo hi) ' ` $ %VAR% "})
+  const sample = JSON.stringify({title:'中文 $HOME `id` " %VAR%',body:"測試 $(echo hi) ' ` $ %VAR% "})
   for (const bad of [sample,sample+'\n'+sample+'\n',sample+'\n ',sample+' '.repeat(49153-Buffer.byteLength(sample))+'\n',
     Buffer.concat([Buffer.from(sample.slice(0,-2)),Buffer.from([255,34,125,10])])]) {
     assert.equal(run([path,'ask'],bad).status,2)
@@ -123,7 +161,7 @@ if (!group || group === 'line') {
   // Simulate a raw terminal over a pipe. Keep stdin open even after the delimiter.
   const shim = join(dir,'tty.cjs')
   writeFileSync(shim, "process.stdin.isTTY = true; process.stdin.setRawMode = value => { process.stdin.isRaw = value }")
-  async function send(parts, expected, tty = false) {
+  async function send(parts, expected, tty = false, delay = 15) {
     rmSync(log,{force:true})
     const child = spawn(node,tty ? ['-r',shim,path,'ask'] : [path,'ask'],{windowsHide:true,timeout:4000})
     let output = ''
@@ -135,19 +173,24 @@ if (!group || group === 'line') {
     }
     for (const part of parts) {
       child.stdin.write(part)
-      await new Promise(resolve => setTimeout(resolve,15))
+      await new Promise(resolve => setTimeout(resolve,delay))
     }
     assert.equal(await closed,expected,output)
     assert.equal(existsSync(log),expected === 0)
     if (!parts.length) assert.match(output,/input timeout/)
     if (!expected) {
-      const args = JSON.parse(read(log))
+      const records = read(log).trim().split('\n')
+      assert.equal(records.length,1)
+      const args = JSON.parse(records[0])
+      assert(!read(log).includes('LATE'))
       assert.equal(args[7],'[Codex] '+JSON.parse(sample).title)
       assert(args[9].endsWith('\n'+JSON.parse(sample).body))
     }
   }
   await send([],2)
-  await send([sample+'\n','extra'],2,true)
+  const second = '{"title":"LATE","body":"LATE"}\n'
+  await send([sample+'\n',second],2,true,55)
+  await send([sample+'\n',second],0,true,250)
   await send([sample+' '.repeat(49152-Buffer.byteLength(sample)),'\n'],0)
   await send([sample.slice(0,10),sample.slice(10),'\r'],0,true)
   console.log('C8 OK')

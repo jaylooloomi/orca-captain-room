@@ -28,8 +28,8 @@ function readQuestion() {
       if (byte === 10 || (stream.isTTY && byte === 13)) {
         if (i !== chunk.length - 1) fail('extra input');
         complete = true;
+        clearTimeout(deadline);
         setTimeout(() => {
-          clearTimeout(deadline);
           stream.pause();
           main(buffer.subarray(0, used));
         }, 100);
@@ -40,16 +40,19 @@ function readQuestion() {
     }
   });
 }
-if (sub === 'ask' && !rest.length) readQuestion();
+if (sub === 'ask') {
+  if (rest.length) fail('expected JSON on stdin only');
+  readQuestion();
+}
 else main();
 function main(line) {
 let orcaArgs = null;
 if (sub === 'ask') {
-  if (rest.length) fail('expected JSON on stdin only');
-  let input;
-  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)); } catch { fail('invalid JSON'); }
+  let input, json;
+  try { json = new TextDecoder('utf-8', { fatal: true }).decode(line); input = JSON.parse(json); } catch { fail('invalid JSON'); }
   if (!input || Object.keys(input).sort().join() !== 'body,title') fail('expected title and body');
   if (typeof input.title !== 'string' || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(input.title) || ![input.title, input.body].every(v => typeof v === 'string' && v.isWellFormed())) fail('invalid question');
+  if (json.match(/"(?:[^"\\]|\\.)*"/g).length !== 4) fail('duplicate key');
   const { title, body } = input;
   if (bad(title) || TITLE_PREFIX.length + title.length > 200) fail('title must be 1 to 192 characters and not start with - or @');
   if (bad(body) || ASK_PREFIX.length + 1 + body.length > 8000) fail('body is empty, too long with the reminder, or starts with - or @');
@@ -128,9 +131,7 @@ function project(sub, stdout) {
   const o = asObject(env);
   if (!o) throw new Error('unexpected orca output');
   if (o.ok !== true) {
-    const err = asObject(o.error);
-    const code = err ? text(err.code, 40) : null;
-    throw new Error('orca reported ' + (code && /^[a-z_]+$/.test(code) ? code : 'a failure'));
+    throw new Error('orca reported a failure');
   }
   const view = sub === 'status' ? viewStatus(o.result) : sub === 'bot-list' ? viewBots(o.result) : viewWorktrees(o.result);
   return JSON.stringify({ ok: true, result: view });

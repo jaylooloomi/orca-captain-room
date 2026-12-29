@@ -43,7 +43,7 @@ export function codexRules(): string {
  *  Throws when the boss bot name is not valid. */
 export function codexChannelFiles(boss: string): Record<string, string> {
   const name = validBoss(boss)
-  if (!name) throw new Error('invalid boss bot name')
+  if (!name || /[\uD800-\uDFFF]/u.test(name)) throw new Error('invalid boss bot name')
   return {
     [CODEX_WRAPPER]: wrapperSource(name, { channel: 'codex-orca', askPrefix: CODEX_ASK_PREFIX, titlePrefix: CODEX_TITLE_PREFIX }),
     '.codex/config.toml': codexConfig(),
