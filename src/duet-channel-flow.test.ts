@@ -1,12 +1,11 @@
 import { assert, test } from 'orca/testing'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DuetError,
   createDuetChannel,
   DUET_SETTINGS,
-  GUARD_PREFIX,
   writeGuardDir,
   type DuetHost,
   type DuetPanel
@@ -315,6 +314,7 @@ flow('H failed first save never creates, failed id save keeps id', async (w, h, 
     return { terminalId: w.mk('w1', '') }
   }
   assert.equal((await c.open()).message, 'saveWarning')
+  assert.ok((await c.panelNow()).confirm)
   await c.close()
   assert.equal(w.live.size, 0)
 })
@@ -414,7 +414,8 @@ for (const watched of [true, false])
           throw Error()
         }
       await c.open()
-      await c.open()
+      assert.ok((await c.panelNow()).confirm || !watched)
+      assert.equal((await c.open()).message, failed ? 'closeFailed' : 'previousClosed')
       assert.equal(w.creates.length, 1)
       assert.equal(w.live.size, failed ? 1 : 0)
       assert.equal((await c.panelNow()).notice, failed ? 'closeFailed' : null)
@@ -445,125 +446,170 @@ flow('old watch and refresh cannot touch new channel', async (w, h, c) => {
   assert.equal(w.entries()[0].id, 't2')
 })
 
-flow('random fake-clock host checks four safety rules', async (w, h, channel) => {
-  const set = globalThis.setTimeout,
-    clear = globalThis.clearTimeout
-  const timers = new Map<number, { due: number; run: () => void }>()
-  let now = 0,
-    serial = 0,
-    seed = 142
-  const random = () => {
-    seed = (1664525 * seed + 1013904223) >>> 0
-    return seed % 101
+test('random fake-clock host checks four safety rules across 20 seeds', async () => {
+  const counts = {
+    closed: 0,
+    single: 0,
+    folder: 0,
+    lastClose: 0,
+    exceptions: 0,
+    manualReleases: 0,
+    listFailures: 0,
+    closeFailures: 0,
+    late: 0
   }
-  const tick = async () => {
-    for (let i = 0; i < 100; i++) await Promise.resolve()
-    now += 5
-    for (const [key, t] of timers)
-      if (t.due <= now) {
-        timers.delete(key)
-        t.run()
+  for (let seed = 142; seed < 162; seed++) {
+    const w = new World(),
+      h = w.host()
+    let channel = createDuetChannel(h)
+    try {
+      const set = globalThis.setTimeout,
+        clear = globalThis.clearTimeout
+      const timers = new Map<number, { due: number; run: () => void }>()
+      let now = 0,
+        serial = 0,
+        state = seed
+      const random = () => {
+        state = (1664525 * state + 1013904223) >>> 0
+        return state % 101
       }
-  }
-  const counts = { closed: 0, single: 0, folder: 0, lastClose: 0, exceptions: 0 }
-  const folders = new Map<string, string>()
-  const exceptions = new Set<string>()
-  const released = new Set<string>()
-  let lastClose = false,
-    createdAtClose = 0
-  const save = h.storageSet
-  h.storageSet = async (k, v) => {
-    if (random() < 20) await sleep(10)
-    if (random() < 6) throw Error('write')
-    return save(k, v)
-  }
-  h.wait = () => gate<void>().promise
-  w.onCreate = (p) => {
-    const id = w.mk('w1', random() < 40 ? 'changed' : p.title)
-    folders.set(id, w.dirs[w.dirs.length - 1])
-    return random() < 40 ? gate<{ terminalId: string }>().promise : { terminalId: id }
-  }
-  globalThis.setTimeout = ((run: () => void, ms = 0) => {
-    timers.set(++serial, { due: now + ms, run })
-    return serial
-  }) as typeof setTimeout
-  globalThis.clearTimeout = (id) => {
-    if (id !== undefined) timers.delete(id)
-  }
-  try {
-    for (let round = 0; round < 100; round++) {
-      const pending: Promise<unknown>[] = []
-      for (let i = 0; i < 1 + (random() % 4); i++) {
-        const n = random()
-        if (n < 45) {
-          lastClose = false
-          pending.push(channel.open())
-        } else if (n < 85) {
-          lastClose = true
-          createdAtClose = w.creates.length
-          pending.push(
-            channel.close().then((r) => {
-              if (r.message === 'closed') {
-                if (!w.live.size) counts.closed++
-                for (const id of w.live.keys()) {
-                  assert.ok(exceptions.has(id))
-                  counts.exceptions++
-                }
+      const tick = async () => {
+        for (let i = 0; i < 100; i++) await Promise.resolve()
+        now += 5
+        for (const [key, t] of timers)
+          if (t.due <= now) {
+            timers.delete(key)
+            t.run()
+          }
+      }
+
+      const folders = new Map<string, string>()
+      const exceptions = new Set<string>()
+      const released = new Set<string>()
+      let lastClose = false,
+        createdAtClose = 0
+      const save = h.storageSet
+      h.storageSet = async (k, v) => {
+        if (random() < 20) await sleep(10)
+        if (random() < 6) throw Error('write')
+        return save(k, v)
+      }
+      h.wait = () => gate<void>().promise
+      const call = h.call,
+        close = w.onClose
+      h.call = async (m, p) => {
+        if (m === 'terminal.list' && random() < 12) {
+          counts.listFailures++
+          throw Error('unavailable')
+        }
+        return call(m, p)
+      }
+      w.onClose = async (id) => {
+        if (random() < 17) {
+          counts.closeFailures++
+          throw Error('busy')
+        }
+        if (random() < 25) {
+          await sleep(45)
+          counts.late++
+        }
+        return close(id)
+      }
+      w.onCreate = async (p) => {
+        const id = w.mk('w1', random() < 40 ? 'changed' : p.title)
+        folders.set(id, w.dirs[w.dirs.length - 1])
+        if (random() < 30) {
+          await sleep(45)
+          counts.late++
+        }
+        return random() < 40 ? gate<{ terminalId: string }>().promise : { terminalId: id }
+      }
+      globalThis.setTimeout = ((run: () => void, ms = 0) => {
+        timers.set(++serial, { due: now + ms, run })
+        return serial
+      }) as typeof setTimeout
+      globalThis.clearTimeout = (id) => {
+        if (id !== undefined) timers.delete(id)
+      }
+      try {
+        for (let round = 0; round < 18; round++) {
+          const pending: Promise<unknown>[] = []
+          for (let i = 0; i < 1 + (random() % 4); i++) {
+            const n = random()
+            if (n < 45) {
+              lastClose = false
+              pending.push(channel.open())
+            } else if (n < 85) {
+              lastClose = true
+              createdAtClose = w.creates.length
+              pending.push(
+                channel.close().then((r) => {
+                  if (r.message === 'closed') {
+                    if (!w.live.size) counts.closed++
+                    for (const id of w.live.keys()) {
+                      assert.ok(exceptions.has(id))
+                      counts.exceptions++
+                    }
+                  }
+                })
+              )
+            } else pending.push(channel.refresh())
+            await tick()
+          }
+          for (let i = 0; i < 50; i++) await tick()
+          await Promise.all(pending)
+          if (random() < 20) {
+            channel = createDuetChannel(h)
+            const restart = channel.refresh()
+            for (let i = 0; i < 25; i++) await tick()
+            await restart
+          }
+          if (random() < 20 && w.live.size) {
+            const before = new Set(w.removed)
+            const confirmed = channel.confirmClosed()
+            for (let i = 0; i < 25; i++) await tick()
+            await confirmed
+            for (const id of w.live.keys()) {
+              const e = w.entries().find((x: { dir: string }) => x.dir === folders.get(id))
+              if (e?.dismissed) exceptions.add(id)
+              const dir = folders.get(id)!
+              if (!before.has(dir) && w.removed.includes(dir)) {
+                // The last persisted snapshot can predate a failed save. Only a manual
+                // confirmation with an unrecognizable title may release a live folder.
+                assert.equal(w.live.get(id)?.title, 'changed')
+                assert.ok(!e?.id)
+                exceptions.add(id)
+                released.add(id)
               }
-            })
-          )
-        } else pending.push(channel.refresh())
-        await tick()
-      }
-      for (let i = 0; i < 50; i++) await tick()
-      await Promise.all(pending)
-      if (random() < 20) {
-        channel = createDuetChannel(h)
-        const restart = channel.refresh()
-        for (let i = 0; i < 25; i++) await tick()
-        await restart
-      }
-      if (random() < 20 && w.live.size) {
-        const before = new Set(w.removed)
-        const confirmed = channel.confirmClosed()
-        for (let i = 0; i < 25; i++) await tick()
-        await confirmed
-        for (const id of w.live.keys()) {
-          const e = w.entries().find((x: { dir: string }) => x.dir === folders.get(id))
-          if (e?.dismissed) exceptions.add(id)
-          const dir = folders.get(id)!
-          if (!before.has(dir) && w.removed.includes(dir)) {
-            // The last persisted snapshot can predate a failed save. Only a manual
-            // confirmation with an unrecognizable title may release a live folder.
-            assert.equal(w.live.get(id)?.title, 'changed')
-            assert.ok(!e?.id)
-            exceptions.add(id)
-            released.add(id)
+            }
+          }
+          if (lastClose) {
+            counts.lastClose++
+            assert.equal(w.creates.length, createdAtClose)
+          }
+          if ([...w.live.keys()].some((id) => !exceptions.has(id))) {
+            counts.single++
+            assert.ok([...w.live.keys()].filter((id) => !exceptions.has(id)).length <= 1)
+          }
+          for (const id of w.live.keys()) {
+            if (released.has(id)) continue
+            counts.folder++
+            assert.ok(existsSync(folders.get(id)!))
           }
         }
+        counts.manualReleases += released.size
+      } finally {
+        globalThis.setTimeout = set
+        globalThis.clearTimeout = clear
       }
-      if (lastClose) {
-        counts.lastClose++
-        assert.equal(w.creates.length, createdAtClose)
-      }
-      if ([...w.live.keys()].some((id) => !exceptions.has(id))) {
-        counts.single++
-        assert.ok([...w.live.keys()].filter((id) => !exceptions.has(id)).length <= 1)
-      }
-      for (const id of w.live.keys()) {
-        if (released.has(id)) continue
-        counts.folder++
-        assert.ok(existsSync(folders.get(id)!))
-      }
+    } finally {
+      for (const dir of w.dirs) rmSync(dir, { recursive: true, force: true })
     }
-    console.log('Duet checks', JSON.stringify({ ...counts, manualReleases: released.size }))
-    for (const key of ['closed', 'single', 'folder', 'lastClose'] as const) assert.ok(counts[key] > 0)
-  } finally {
-    globalThis.setTimeout = set
-    globalThis.clearTimeout = clear
   }
+  console.log('Duet checks', JSON.stringify(counts))
+  for (const key of ['closed', 'single', 'folder', 'lastClose', 'listFailures', 'closeFailures', 'late'] as const)
+    assert.ok(counts[key] > 0, key)
 })
-
 flow('K damaged storage is backed up before salvage', async (w, h, c) => {
   const raw = JSON.stringify({ entries: [{ id: w.mk('w1', ''), ws: 'w1' }, null] })
   w.store.set(KEY, raw)
@@ -747,4 +793,199 @@ flow('a title snapshot cannot override an id learned during lookup', async (w, h
   assert.equal(w.entries()[0].id, 't1')
   assert.equal(w.entries()[0].dismissed, false)
   assert.ok(existsSync(w.dirs[0]))
+})
+
+flow('Y1 normal startup, prompts and connection have no warning', async (w, h, c) => {
+  const call = h.call
+  let line = ''
+  h.call = async (m, p) => (m === 'terminal.read' ? { lines: [line] } : call(m, p))
+  await c.open()
+  for (const [text, state] of [
+    ['', 'starting'],
+    ['Trust project? [y/N]', 'trust'],
+    ['Enable Remote Control?', 'consent'],
+    ['Spawn mode for this project', 'spawn'],
+    ['https://claude.ai/code/live', 'ready']
+  ]) {
+    line = text
+    assert.equal(await c.refresh(), state)
+    const panel = await c.panelNow()
+    assert.equal(panel.notice, null)
+    assert.equal(panel.confirm, null)
+  }
+  assert.ok(w.panels.every((panel) => panel.notice === null && panel.confirm === null))
+  w.listMode = 'throw'
+  await c.refresh()
+  assert.ok((await c.panelNow()).confirm)
+  w.listMode = 'ok'
+  await c.refresh()
+  assert.equal((await c.panelNow()).notice, null)
+})
+flow('S1 refresh reads after 40 waits and after ready', async (w, h, c) => {
+  const call = h.call
+  let line = 'Trust project? [y/N]',
+    reads = 0
+  h.call = async (m, p) => {
+    if (m === 'terminal.read') {
+      reads++
+      return { lines: [line] }
+    }
+    return call(m, p)
+  }
+  await c.open()
+  await settle()
+  assert.equal(reads, 40)
+  assert.equal(c.state(), 'trust')
+  line = 'https://claude.ai/code/live'
+  assert.equal(await c.refresh(), 'ready')
+  line = 'Enable Remote Control?'
+  assert.equal(await c.refresh(), 'consent')
+})
+
+flow('one failed primary read leaves other keys alone and retries', async (w, h, c) => {
+  await c.open()
+  const next = createDuetChannel(h),
+    get = h.storageGet,
+    raw = w.store.get(KEY)
+  let once = true
+  h.storageGet = async (k) => {
+    if (k === KEY && once) {
+      once = false
+      throw Error('busy')
+    }
+    return get(k)
+  }
+  assert.equal((await next.open()).message, 'loadFailed')
+  assert.equal(w.store.get(KEY), raw)
+  assert.equal((await next.open()).message, 'shown')
+  assert.equal(w.creates.length, 1)
+})
+flow('tampered trash cannot remove an unrelated directory', async (w, h, c) => {
+  const dir = mkdtempSync(join(tmpdir(), 'unrelated-'))
+  w.dirs.push(dir)
+  w.store.set(KEY, JSON.stringify({ entries: [], trash: [dir] }))
+  await c.refresh()
+  assert.ok(existsSync(dir))
+  assert.equal(w.removed.length, 0)
+})
+flow('P1 damaged record blocks opening across restart until manual confirmation', async (w, h, c) => {
+  w.store.set(KEY, '{')
+  assert.equal((await c.open()).message, 'damaged')
+  assert.ok([...w.store].some(([k, v]) => k.startsWith(KEY + '.backup.') && v === '{'))
+  const next = createDuetChannel(h)
+  assert.equal((await next.panelNow()).notice, 'damaged')
+  assert.ok((await next.panelNow()).confirm)
+  assert.equal((await next.open()).message, 'damaged')
+  assert.equal((await next.close()).message, 'damaged')
+  assert.equal(w.creates.length, 0)
+  await next.confirmClosed()
+  await createDuetChannel(h).open()
+  assert.equal(w.creates.length, 1)
+})
+flow('P2 failed backup never overwrites damaged value', async (w, h, c) => {
+  w.store.set(KEY, 'broken')
+  const save = h.storageSet
+  h.storageSet = async (k, v) => {
+    if (k.startsWith(KEY + '.backup.')) throw Error('busy')
+    return save(k, v)
+  }
+  assert.equal((await c.open()).message, 'loadFailed')
+  assert.equal(w.store.get(KEY), 'broken')
+  assert.equal(w.creates.length, 0)
+  h.storageSet = save
+  assert.equal((await c.open()).message, 'damaged')
+})
+flow('P9 slow obsolete write is repaired with latest id', async (w, h, c) => {
+  const late = gate<void>(),
+    save = h.storageSet
+  let first = true
+  h.storageSet = async (k, v) => {
+    if (first) {
+      first = false
+      await late.promise
+    }
+    return save(k, v)
+  }
+  assert.equal((await c.open()).message, 'recordFailed')
+  await c.open()
+  late.resolve()
+  await settle()
+  assert.equal(w.entries()[0].id, 't1')
+})
+flow('P8 P13 duplicate close and late success', async (w, h, c) => {
+  await c.open()
+  const g = gate<{ closed: true }>()
+  let calls = 0
+  w.onClose = () => {
+    calls++
+    return g.promise
+  }
+  const first = c.close()
+  await settle(3)
+  assert.equal((await c.close()).message, 'closing')
+  assert.equal((await first).message, 'closeFailed')
+  assert.equal(calls, 1)
+  assert.ok((await c.panelNow()).confirm)
+  w.live.clear()
+  g.resolve({ closed: true })
+  await settle()
+  assert.equal(c.state(), 'off')
+  assert.equal(w.removed.length, 1)
+})
+flow('Q1 Q2 after external close use list and explain retry', async (w, h, c) => {
+  await c.open()
+  w.live.clear()
+  assert.equal((await c.close()).message, 'closed')
+  await c.open()
+  w.live.clear()
+  assert.equal((await c.open()).message, 'previousClosed')
+  assert.equal(w.creates.length, 2)
+})
+flow('U1 focus failure does not claim launch failure', async (w, h, c) => {
+  const call = h.call
+  h.call = async (m, p) => {
+    if (m === 'terminal.focus') throw Error('busy')
+    return call(m, p)
+  }
+  await c.open()
+  assert.equal((await c.open()).message, 'focusFailed')
+  assert.equal(w.live.size, 1)
+})
+flow('T1 focus by exact title before create returns', async (w, h, c) => {
+  w.onCreate = (p) => {
+    w.mk('w1', p.title)
+    return gate<{ terminalId: string }>().promise
+  }
+  await c.open()
+  assert.ok((await c.panelNow()).confirm)
+  await c.refresh()
+  assert.equal((await c.open()).message, 'shown')
+  assert.equal(w.creates.length, 1)
+  assert.equal((await c.panelNow()).notice, null)
+})
+flow('warnings for retained entries survive a healthy replacement', async (w, h, c) => {
+  await c.open()
+  w.listMode = 'throw'
+  await c.confirmClosed()
+  await c.open()
+  assert.equal((await c.panelNow()).notice, 'kept')
+  assert.ok((await c.panelNow()).confirm)
+})
+flow('P10 save failure before create has no conflicting warning', async (w, h, c) => {
+  w.failSaves = 4
+  assert.equal((await c.open()).message, 'recordFailed')
+  assert.equal((await c.panelNow()).notice, null)
+  assert.equal(w.live.size, 0)
+})
+
+flow('missing id and unknown list keep both warning and confirmation', async (w, h, c) => {
+  const call = h.call
+  h.call = async (m, p) => m === 'terminal.create' ? {} : call(m, p)
+  await c.open()
+  assert.equal((await c.panelNow()).notice, 'createUnknown')
+  assert.ok((await c.panelNow()).confirm)
+  w.listMode = 'truncated'
+  await c.refresh()
+  assert.equal((await c.panelNow()).notice, 'cannotCheck')
+  assert.ok((await c.panelNow()).confirm)
 })

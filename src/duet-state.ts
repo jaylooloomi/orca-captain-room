@@ -39,9 +39,11 @@ export function entry(nonce: string, ws: string, dir: string): Entry {
 export function restore(raw: unknown) {
   const entries: Entry[] = []
   const trash: string[] = []
-  let damaged = false
+  let damaged = false,
+    blocked = false
   try {
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw
+    blocked = data.damaged === true
     const legacy = Array.isArray(data.residues)
     const rows = Array.isArray(data.entries) ? data.entries : [data.rec, ...(legacy ? data.residues : [])]
     damaged = !Array.isArray(data.entries) && (!legacy || (!data.rec && data.phase !== 'off'))
@@ -74,5 +76,5 @@ export function restore(raw: unknown) {
   } catch {
     damaged = true
   }
-  return { entries, trash, damaged }
+  return { entries, trash, damaged, blocked }
 }

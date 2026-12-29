@@ -48,7 +48,8 @@ function el(tag, parent, cls = '', text = '') {
 // Duet channel badge on the first mate's avatar, like a notification dot: off (grey), starting (accent),
 // ready (green), waiting for an answer in the terminal (amber), failed (red).
 // The avatar still opens the first mate; the badge opens the channel or shows its terminal.
-let duetState = 'off'
+let duetState = 'starting'
+let duetCanClose = false
 const duetLook = (s) =>
   s === 'ready' ? ['ready', 'DuetReady']
     : s === 'starting' ? ['starting', 'DuetStarting']
@@ -62,7 +63,7 @@ const duetLook = (s) =>
 let duetFailure = ''
 let duetNotice = null
 let duetConfirm = null
-const duetNoticeCodes = ['loadFailed','closing','pendingCreate','cannotCheck','tracked','kept','saveWarning','residueKept', 'residueCloseFailed', 'closeFailed', 'createUnknown', 'closeUnknown']
+const duetNoticeCodes = ['damaged','DuetFailed','loadFailed','closing','pendingCreate','cannotCheck','tracked','kept','saveWarning','residueKept', 'residueCloseFailed', 'closeFailed', 'createUnknown', 'closeUnknown']
 // Texts for the reason row come from messages.js by code; a missing code shows nothing rather than a wrong text.
 const duetMessage = (code) => (Object.hasOwn(messages, code) ? t(code) ?? '' : '')
 function paintDuet(n) {
@@ -76,15 +77,18 @@ function paintDuet(n) {
 function paintReason(note) {
   const notice = duetNotice ? duetMessage(duetNotice) : ''
   const text = [...new Set([notice, duetFailure].filter(Boolean))].join(' ')
+  note.classList.toggle('alert', !!text)
   if (!duetConfirm) {
+    if (!text && duetCanClose && note.childElementCount === 1 && note.firstElementChild.matches('.duetClose')) return
     note.replaceChildren()
     if (text) el('span', note, '', text)
+    if (duetCanClose) btn(note, t('Close'), () => duetRequest('close'), 'duetClose')
     return
   }
   if (!note.querySelector('.duetConfirm')) {
     note.replaceChildren()
     el('span', note, 'duetStatus')
-    btn(note, t('Close'), () => duetRequest('close'), 'duetClose')
+    if (duetCanClose) btn(note, t('Close'), () => duetRequest('close'), 'duetClose')
     btn(note, duetMessage('confirmDelete'), () => duetRequest('confirmClosed'), 'duetConfirm')
     el('span', note, 'duetConfirmNote', duetMessage('confirmDeleteNote'))
   }
@@ -103,6 +107,8 @@ function setDuet(payload) {
     duetGeneration++
   }
   duetState = payload.state
+  if ('canClose' in payload) duetCanClose = payload.canClose
+  else if (duetState === 'off') duetCanClose = false
   if ('confirm' in payload) duetConfirm = payload.confirm === 'delete' || payload.confirm === 'keep' ? payload.confirm : null
   if ('notice' in payload) duetNotice = duetNoticeCodes.includes(payload.notice) ? payload.notice : null
   repaintDuet()

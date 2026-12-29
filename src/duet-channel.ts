@@ -25,6 +25,7 @@ export interface DuetPanel {
   state: DuetState
   confirm: 'delete' | 'keep' | null
   notice: string | null
+  canClose: boolean
 }
 
 const MODEL_KEY = 'duet.channel'
@@ -232,6 +233,9 @@ interface Prepared {
 
 export function createDuetChannel(host: DuetHost) {
   const entries: Entry[] = []
+  const unverified = new Set<Entry>()
+  let damaged = false
+  let launching: Entry | undefined
   const trash = new Set<string>()
   const callMs = host.callTimeoutMs ?? CALL_MS
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -251,16 +255,39 @@ export function createDuetChannel(host: DuetHost) {
 
   function state(): DuetState {
     const e = current()
-    if (!entries.length) return loaded ? 'off' : 'starting'
+    if (!entries.length) return loaded && !damaged ? 'off' : 'starting'
     return e && e === watching && !e.closeWanted ? output : 'starting'
   }
 
+  function normal() {
+    const e = current()
+    // Waiting for the first create response is ordinary startup. Once that
+    // wait expires, only a verified ID can suppress the unresolved notice.
+    if (!e || (!e.id && !(e === launching && e.createPending))) return false
+    return (
+      loaded &&
+      !damaged &&
+      !unsaved &&
+      entries.length === 1 &&
+      !unverified.has(e) &&
+      !e.closePending &&
+      !e.lastCloseFailed &&
+      !e.closeWanted &&
+      state() !== 'missing' &&
+      state() !== 'old'
+    )
+  }
+
   function notice() {
+    if (normal()) return null
+    if (damaged) return 'damaged'
     if (!loaded) return 'loadFailed'
-    if (unsaved) return 'saveWarning'
+    if (unsaved && entries.length) return 'saveWarning'
     if (entries.some((e) => e.closePending)) return 'closing'
     if (entries.some((e) => e.lastCloseFailed)) return 'closeFailed'
     if (entries.some((e) => e.dismissed)) return 'kept'
+    if (unverified.size) return 'cannotCheck'
+    if (state() === 'missing' || state() === 'old') return 'DuetFailed'
     if (entries.some((e) => e.createPending)) return 'pendingCreate'
     if (entries.some((e) => !e.id)) return 'createUnknown'
     return entries.length ? 'tracked' : null
@@ -268,7 +295,12 @@ export function createDuetChannel(host: DuetHost) {
 
   function panelFields(): Omit<DuetPanel, 'state'> {
     const pending = entries.some((e) => e.createPending)
-    return { notice: notice(), confirm: entries.length ? (pending ? 'keep' : 'delete') : null }
+    const warning = notice()
+    return {
+      notice: warning,
+      canClose: entries.length > 0,
+      confirm: warning && (entries.length || damaged) ? (pending || damaged ? 'keep' : 'delete') : null
+    }
   }
   function publish() {
     host.post({ state: state(), ...panelFields() })
@@ -296,7 +328,7 @@ export function createDuetChannel(host: DuetHost) {
     publish()
     const queued: Promise<boolean> = writes.then(async () => {
       try {
-        const write = host.storageSet(MODEL_KEY, JSON.stringify({ entries, trash: [...trash] }))
+        const write = host.storageSet(MODEL_KEY, JSON.stringify({ entries, damaged, trash: [...trash] }))
         try {
           await withTimeout(write, callMs)
         } catch (error) {
@@ -322,6 +354,7 @@ export function createDuetChannel(host: DuetHost) {
   }
   async function drop(e: Entry) {
     if (!entries.includes(e)) return
+    unverified.delete(e)
     entries.splice(entries.indexOf(e), 1)
     if (e.dir) trash.add(e.dir)
     await save()
@@ -344,6 +377,7 @@ export function createDuetChannel(host: DuetHost) {
         if (typeof pending === 'string' && pending && (!id || pending !== dir))
           data.entries.push({ ...entry('', workspace, pending), createPending: false })
       }
+      damaged = data.blocked || (data.damaged && !data.entries.length)
       entries.push(...data.entries)
       data.trash.forEach((d) => trash.add(d))
       loaded = true
@@ -469,19 +503,27 @@ export function createDuetChannel(host: DuetHost) {
     e.closePending = false
     e.lastCloseFailed = true
     await save()
+    if (entries.includes(e)) await check(e, 'afterClose')
   }
 
-  async function check(e: Entry, action: 'refresh' | 'confirm' | 'close' | 'open' = 'refresh'): Promise<string> {
+  async function check(
+    e: Entry,
+    action: 'refresh' | 'confirm' | 'close' | 'afterClose' | 'open' = 'refresh'
+  ): Promise<string> {
     const id = e.id,
       pending = e.createPending
     const hit = await lookup(e.ws, id ?? undefined, e.nonce)
     if (!entries.includes(e) || id !== e.id) return 'changed'
+    const wasUnverified = unverified.has(e)
+    if (hit.found === 'unknown') unverified.add(e)
+    else unverified.delete(e)
+    if (wasUnverified !== unverified.has(e)) publish()
     if (hit.found === 'yes') {
       if (!id && hit.id) {
         e.id = hit.id
         await save()
       }
-      if ((action !== 'confirm' || !id) && (e.closeWanted || e.dismissed)) {
+      if (action !== 'afterClose' && (action !== 'confirm' || !id) && (e.closeWanted || e.dismissed)) {
         if (action === 'close' || !e.lastCloseFailed || !id) await stop(e)
       } else void watch(e)
       return 'yes'
@@ -522,23 +564,29 @@ export function createDuetChannel(host: DuetHost) {
     try {
       if (!(await ready())) return result('loadFailed')
       if (ticket !== intent) return result('openCancelled')
+      if (damaged) return result('damaged')
       if (firstMate) lastFirstMate = firstMate
       const old = current()
       if (old) {
-        if (old.closePending || (old.createPending && old.id)) return result('retry')
+        if (old.closePending) return result('retry')
         const status = await check(old, 'open')
         if (ticket !== intent) return result('openCancelled')
-        if (current() !== old) return result('retry')
-        if (old.createPending) return result('retry')
+        if (current() !== old) return result(status === 'gone' ? 'previousClosed' : 'retry')
+        if (old.createPending && !old.id) return result('retry')
         if (status !== 'yes' || !old.id) return result(status === 'cannotCheck' ? status : 'createUnknown')
         if (old.closeWanted) return result('closeFailed')
         await read(old)
-        if (ticket !== intent || current() !== old) return result('retry')
+        if (ticket !== intent) return result('retry')
+        if (current() !== old) return result(entries.includes(old) ? 'retry' : 'previousClosed')
         if (state() === 'missing' || state() === 'old') {
           const r = await close()
-          return r.ok ? result('retry') : r
+          return r.ok ? result('previousClosed') : r
         }
-        await call('terminal.focus', { terminalId: old.id })
+        try {
+          await call('terminal.focus', { terminalId: old.id })
+        } catch {
+          return result('focusFailed')
+        }
         return result('shown')
       }
       const pre = await precheck()
@@ -546,6 +594,7 @@ export function createDuetChannel(host: DuetHost) {
       if (pre instanceof DuetError) return result(pre.message)
       const guard = host.writeGuard ? host.writeGuard(pre.boss, pre.orca) : writeGuardDir(pre.boss, pre.orca)
       const e = entry(randomBytes(8).toString('hex'), pre.ws, guard.dir)
+      launching = e
       entries.push(e)
       if (
         ticket !== intent ||
@@ -578,6 +627,8 @@ export function createDuetChannel(host: DuetHost) {
         }
       )
       const code = await withTimeout(outcome, callMs).catch(() => (e.createPending ? 'pendingCreate' : 'saveWarning'))
+      launching = undefined
+      if (e.createPending) publish()
       return result(unsaved ? 'saveWarning' : ticket !== intent ? 'retry' : code)
     } catch (error) {
       if (error instanceof DuetError && error.dir) {
@@ -586,6 +637,7 @@ export function createDuetChannel(host: DuetHost) {
       }
       return result('openFailed')
     } finally {
+      launching = undefined
       opening = false
     }
   }
@@ -595,6 +647,7 @@ export function createDuetChannel(host: DuetHost) {
     closing++
     try {
       if (!(await ready())) return result('loadFailed')
+      if (damaged && !entries.length) return result('damaged')
       for (const e of entries) e.closeWanted = true
       if (entries.some((e) => !e.id)) void save()
       await Promise.all(entries.map((e) => (e.id ? stop(e) : check(e, 'close'))))
@@ -608,6 +661,14 @@ export function createDuetChannel(host: DuetHost) {
   }
   async function confirmClosed() {
     if (!(await ready())) return result('loadFailed')
+    if (damaged) {
+      damaged = false
+      if (!(await save())) {
+        damaged = true
+        publish()
+        return result('damaged')
+      }
+    }
     const statuses = await Promise.all(entries.map((e) => check(e, 'confirm')))
     if (!entries.length) return result('closed')
     if (statuses.includes('yes')) return result('stillThere')
@@ -618,6 +679,8 @@ export function createDuetChannel(host: DuetHost) {
   async function refresh() {
     if (await ready()) {
       await Promise.all(entries.map((e) => check(e)))
+      const active = current()
+      if (active?.id && !active.closeWanted) await read(active)
       if (trash.size || unsaved) await save()
     }
     return state()

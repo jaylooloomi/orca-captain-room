@@ -1270,15 +1270,26 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     duet.evaluate("otherListeners['captain.duet']({state:'missing',confirm:'keep',notice:null})")
     duet.wait_for_selector(".duetReason button")
     duet.evaluate("otherListeners['captain.duet']({state:'starting',confirm:null,notice:null})")
+    # Reopening the dashboard must not show an off badge before the first snapshot.
+    waiting=browser.new_page(locale='zh-TW',viewport=dict(width=320,height=800))
+    waiting.add_init_script(fixture.replace('if(k==="captain.duet.state")return {state:"off"};',
+        'if(k==="captain.duet.state")return new Promise(resolve=>window.resumeDuet=resolve);'))
+    waiting.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+    waiting.wait_for_selector(".duetBadge")
+    assert waiting.locator('.duetBadge').first.get_attribute('data-duet')=='starting'
+    waiting.evaluate("resumeDuet({state:'off'})")
+    waiting.wait_for_selector('.duetBadge[data-duet="off"]')
+    waiting.close()
     # Drive the real channel with a local host and replay its events in publication order.
     import subprocess
-    events=json.loads(subprocess.check_output(["node","--no-warnings","--input-type=module","-e",r'''
+    events,normal=json.loads(subprocess.check_output([node,"--no-warnings","--input-type=module","-e",r'''
       import {registerHooks} from 'node:module'
       registerHooks({resolve(specifier,context,next){
         return next(['./duet-state','./duet-guard'].includes(specifier)?specifier+'.ts':specifier,context)
       }})
       const {createDuetChannel}=await import('./src/duet-channel.ts')
-      const events=[]
+      const events=[], normal=[]
+      let line='', closed=false
       const c=createDuetChannel({
         storageGet:async()=>null,storageSet:async()=>{},post:p=>events.push(p),
         orcaPath:()=>'/fake',writeGuard:()=>({dir:'virtual',settings:'virtual/settings.json'}),
@@ -1286,13 +1297,53 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
         call:async m=>({
           'settings.get':{settings:{duetWorkspace:'w',duetBossBot:'example'}},
           'workspace.list':{workspaces:[{id:'1',name:'w'}]},
-          'terminal.create':{terminalId:'1'},'terminal.close':{closed:false}
+          'terminal.list':{terminals:[{id:'1'}],truncated:false},
+          'terminal.read':{lines:[line]},
+          'terminal.create':{terminalId:'1'},'terminal.close':{closed}
         })[m]
       })
+      const snapshot=async()=>normal.push({state:await c.refresh(),...await c.panelNow()})
+      await snapshot()
+      await c.open()
+      await snapshot()
+      line='Trust project? [y/N]'
+      await snapshot()
+      line='https://claude.ai/code/live'
+      await snapshot()
+      closed=true
+      await c.close()
+      await snapshot()
+      events.length=0
+      closed=false
       await c.open()
       await c.close()
-      console.log(JSON.stringify(events))
+      console.log(JSON.stringify([events,normal]))
     '''],cwd=Path(__file__).parent))
+    assert len(normal)==5
+    for theme in ['light','dark']:
+        duet.evaluate('v=>document.documentElement.className=v',theme)
+        colors=[]
+        for i,(event,look,text) in enumerate(zip(normal,['off','starting','waiting','ready','off'],
+                ['未開','啟動中','等你回答','已連線','未開'])):
+            duet.evaluate("p=>otherListeners['captain.duet'](p)",event)
+            badge=duet.locator('.duetBadge').first
+            assert badge.get_attribute('data-duet')==look
+            assert text in badge.get_attribute('aria-label')
+            color=badge.locator('.duetDot').evaluate('n=>getComputedStyle(n).backgroundColor')
+            colors.append(color)
+            reason=duet.locator('.duetReason')
+            assert reason.locator('.duetConfirm,.duetConfirmNote').count()==0
+            assert reason.inner_text().strip()==('' if look=='off' else '關閉')
+            assert reason.locator('.duetClose').count()==int(look!='off')
+            assert not reason.evaluate("n=>n.classList.contains('alert')")
+            duet.screenshot(path=out/f'duet-{theme}-{i}-{look}.png')
+        assert len(set(colors))==4 and colors[0]==colors[-1],colors
+        assert colors[2:4]==['rgb(216, 150, 20)','rgb(46, 158, 91)'],colors
+    duet.evaluate("window.duetReply={ok:false,text:'PREVIOUS-CLOSED',state:'off',canClose:false,notice:null,confirm:null}")
+    duet.locator('.duetBadge').first.click()
+    duet.wait_for_function("document.querySelector('.duetReason').innerText.includes('PREVIOUS-CLOSED')")
+    duet.evaluate("p=>otherListeners['captain.duet'](p)",normal[1])
+    assert 'PREVIOUS-CLOSED' not in duet.locator('.duetReason').inner_text()
     assert events[-1]['notice']=='closeFailed'
     for event in events:
         duet.evaluate("p=>otherListeners['captain.duet'](p)",event)

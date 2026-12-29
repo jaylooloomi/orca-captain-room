@@ -69,6 +69,12 @@ test('Duet 文字 11 種語言都有，命令面板的通知不再顯示原始�
       assert.ok(duetText(locale,key).length>0)
       assert.notEqual(duetText(locale,key),duetText(locale,'openFailed'))
     }
+    for (const code of ['damaged', 'focusFailed', 'previousClosed']) {
+      assert.notEqual(duetText(locale, code), duetText(locale, 'openFailed'), locale + code)
+    }
+    for (const code of ['closeFailedStill', 'createNoId']) {
+      assert.ok(duetText(locale, code).includes(duetText(locale, 'confirmDelete')), locale + code)
+    }
     const texts = NOTICES.map((code) => duetText(locale, code))
     assert.equal(new Set(texts).size, NOTICES.length, locale)
     for (let i = 0; i < NOTICES.length; i++) {
