@@ -1,11 +1,4 @@
-// The Codex channel: a folder that the ChatGPT desktop app opens as a Codex project, so the ChatGPT phone app can
-// ask the boss bot through it (Settings > Connections > Control this Mac or PC). Unlike the Duet channel, nothing
-// here can start or watch it: Codex remote access is set up only in the desktop app, with no command to run.
-//
-// The folder holds the same duet-orca wrapper (with Codex prefixes), AGENTS.md, and a project .codex layer:
-// config.toml keeps Codex in a read-only sandbox, and a rules file lets only the wrapper run outside it and
-// forbids calling orca directly. Codex loads the project .codex layer only after the folder is trusted.
-import { SUBCOMMANDS, validBoss, wrapperSource } from './duet-guard'
+import { SUBCOMMANDS, validBoss, wrapperSource } from './duet-guard.ts'
 
 export const CODEX_WRAPPER = 'codex-orca.cjs'
 
@@ -19,21 +12,21 @@ export function codexConfig(): string {
     '# Codex channel settings. Codex reads this file only after you trust this folder.',
     '# read-only: Codex can read files and run commands, but cannot write files or use the network.',
     'sandbox_mode = "read-only"',
-    '# on-request: anything the sandbox does not allow asks you first (on your phone when you control it remotely).',
+    '# on-request: Codex may request approval.',
     'approval_policy = "on-request"',
     ''
   ].join('\n')
 }
 
 export function codexRules(): string {
-  const subs = SUBCOMMANDS.map((s) => JSON.stringify(s)).join(', ')
+  const subs = SUBCOMMANDS.filter(s => s !== 'check').map((s) => JSON.stringify(s)).join(', ')
   return [
-    '# Codex channel rules. Only the wrapper may run outside the read-only sandbox; orca itself is forbidden.',
+    '# Codex channel rules. Prefix matches do not authenticate executables.',
     'prefix_rule(',
     '    pattern = ["node", "' + CODEX_WRAPPER + '", [' + subs + ']],',
-    '    decision = "allow",',
-    '    justification = "The wrapper sends questions only to the boss bot and prints only filtered fields.",',
-    '    match = ["node ' + CODEX_WRAPPER + ' status", "node ' + CODEX_WRAPPER + ' check"],',
+    '    decision = "prompt",',
+    '    justification = "Verify working directory, executable and script before approval.",',
+    '    match = ["node ' + CODEX_WRAPPER + ' status", "node ' + CODEX_WRAPPER + ' ask"],',
     '    not_match = ["node other.cjs status", "node ' + CODEX_WRAPPER + ' delete"],',
     ')',
     'prefix_rule(',
@@ -52,7 +45,7 @@ export function codexChannelFiles(boss: string): Record<string, string> {
   const name = validBoss(boss)
   if (!name) throw new Error('invalid boss bot name')
   return {
-    [CODEX_WRAPPER]: wrapperSource(name, { askPrefix: CODEX_ASK_PREFIX, titlePrefix: CODEX_TITLE_PREFIX }),
+    [CODEX_WRAPPER]: wrapperSource(name, { channel: 'codex-orca', askPrefix: CODEX_ASK_PREFIX, titlePrefix: CODEX_TITLE_PREFIX }),
     '.codex/config.toml': codexConfig(),
     '.codex/rules/codex-channel.rules': codexRules()
   }

@@ -1,5 +1,5 @@
 # Codex channel settings. Codex reads this file only after you trust this folder.
 # read-only: Codex can read files and run commands, but cannot write files or use the network.
 sandbox_mode = "read-only"
-# on-request: anything the sandbox does not allow asks you first (on your phone when you control it remotely).
+# on-request: Codex may request approval.
 approval_policy = "on-request"

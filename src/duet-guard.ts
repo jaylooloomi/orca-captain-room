@@ -55,6 +55,7 @@ export interface WrapperOptions {
   timeoutMs?: number
   /** Reminder put in front of every question's body. Defaults to ASK_PREFIX (the Duet channel). */
   askPrefix?: string
+  channel?: 'codex-orca'
   /** Put in front of every question's title. Defaults to TITLE_PREFIX (the Duet channel). */
   titlePrefix?: string
 }
@@ -144,22 +145,32 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
   const askPrefix = options.askPrefix ?? ASK_PREFIX
   const titlePrefix = options.titlePrefix ?? TITLE_PREFIX
   const config = JSON.stringify({ boss, orca: options.orca ?? 'orca', pre: options.pre ?? [], timeout: options.timeoutMs ?? 120000 })
+  const label = options.channel ?? 'duet-orca'
+  const codex = options.channel === 'codex-orca'
   return [
     "'use strict';",
     "const { spawnSync } = require('node:child_process');",
     'const CONFIG = ' + config + ';',
     'const ASK_PREFIX = ' + JSON.stringify(askPrefix) + ';',
     'const TITLE_PREFIX = ' + JSON.stringify(titlePrefix) + ';',
-    "function fail(message) { process.stderr.write('duet-orca: ' + message + '\\n'); process.exit(2); }",
+    "function fail(message) { process.stderr.write('" + label + ": ' + message + '\\n'); process.exit(2); }",
     "function bad(v) { return typeof v !== 'string' || v === '' || v[0] === '-' || v[0] === '@' || v.indexOf('\\u0000') >= 0; }",
     'const argv = process.argv.slice(2);',
     'const sub = argv[0];',
     'const rest = argv.slice(1);',
     'let orcaArgs = null;',
     "if (sub === 'ask') {",
-    "  if (rest.length !== 2) fail('ask takes a title and a body');",
-    '  const title = rest[0];',
-    '  const body = rest[1];',
+    ...(codex ? [
+      "  if (rest.length || process.stdin.isTTY) fail('expected JSON on stdin only');",
+      '  let input;',
+      "  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(require('node:fs').readFileSync(0))); } catch { fail('invalid JSON'); }",
+      "  if (!input || Object.keys(input).sort().join() !== 'body,title') fail('expected title and body');",
+      "  if (typeof input.title !== 'string' || /[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]/.test(input.title) || ![input.title, input.body].every(v => typeof v === 'string' && v.isWellFormed())) fail('invalid question');"
+    ] : [
+      "  if (rest.length !== 2) fail('ask takes a title and a body');"
+    ]),
+    codex ? '  const { title, body } = input;' : '  const title = rest[0];',
+    ...(codex ? [] : ['  const body = rest[1];']),
     "  if (bad(title) || TITLE_PREFIX.length + title.length > " + SUBJECT_MAX + ") fail('title must be 1 to " + (SUBJECT_MAX - titlePrefix.length) + " characters and not start with - or @');",
     "  if (bad(body) || ASK_PREFIX.length + 1 + body.length > " + BODY_MAX + ") fail('body is empty, too long with the reminder, or starts with - or @');",
     "  orcaArgs = ['orchestration', 'send', '--to', 'bot:' + CONFIG.boss, '--type', 'question', '--subject', TITLE_PREFIX + title, '--body', ASK_PREFIX + '\\n' + body, '--environment', 'local'];",
@@ -169,13 +180,15 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     "  orcaArgs = ['bot', 'list', '--environment', 'local', '--json'];",
     "} else if (sub === 'worktree-ps' && rest.length === 0) {",
     "  orcaArgs = ['worktree', 'ps', '--environment', 'local', '--json'];",
+    ...(codex ? [] : [
     "} else if (sub === 'check') {",
     "  if (rest.length === 0) orcaArgs = ['orchestration', 'check', '--environment', 'local'];",
     "  else if (rest.length === 2 && rest[0] === '--timeout-ms' && /^[0-9]{1,6}$/.test(rest[1]) && Number(rest[1]) <= " + CHECK_MAX_MS + ")",
     "    orcaArgs = ['orchestration', 'check', '--wait', '--timeout-ms', rest[1], '--environment', 'local'];",
     "  else fail('check takes no options, or --timeout-ms with a number');",
+    ]),
     '} else {',
-    "  fail('unknown duet-orca command');",
+    "  fail('unknown " + label + " command');",
     '}',
     ...VIEW_LINES,
     'const env = Object.assign({}, process.env);',
@@ -186,30 +199,32 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     '// Nothing below calls process.exit after a write: a large stdout must finish flushing first.',
     // A timed-out ask may already have been sent, so it is not the same as a failure: do not send it again yet.
     "if (r.error && sub === 'ask' && r.error.code === 'ETIMEDOUT') {",
-    "  process.stderr.write('duet-orca: \u4e0d\u78ba\u5b9a\u662f\u5426\u5df2\u5bc4\u51fa\uff0c\u5148\u4e0d\u8981\u91cd\u5bc4\\n');",
+    "  process.stderr.write('" + label + ": \u4e0d\u78ba\u5b9a\u662f\u5426\u5df2\u5bc4\u51fa\uff0c\u5148\u4e0d\u8981\u91cd\u5bc4\\n');",
     '  process.exitCode = 2;',
     '} else if (r.error) {',
-    "  process.stderr.write('duet-orca: ' + (r.error.code === 'ENOBUFS' ? 'orca output is too large; nothing was shown' : 'orca did not answer') + '\\n');",
+    "  process.stderr.write('" + label + ": ' + (r.error.code === 'ENOBUFS' ? 'orca output is too large; nothing was shown' : 'orca did not answer') + '\\n');",
     '  process.exitCode = 2;',
     '} else if (isView) {',
     '  let shown = null;',
     '  let problem = null;',
     "  try { shown = project(sub, r.stdout || ''); } catch (e) { problem = e.message; }",
     "  if (problem === null && r.status !== 0) problem = 'orca exited with status ' + r.status;",
-    "  if (problem !== null) { process.stderr.write('duet-orca: ' + problem + '; nothing was shown\\n'); process.exitCode = 2; }",
+    "  if (problem !== null) { process.stderr.write('" + label + ": ' + problem + '; nothing was shown\\n'); process.exitCode = 2; }",
     "  else { process.stdout.write(shown + '\\n'); process.exitCode = 0; }",
     // ask prints only fixed text. Orca's own stdout and stderr can carry paths or ids, so they are never shown.
     "} else if (sub === 'ask') {",
-    "  if (!r.error && r.status === 0) { process.stdout.write('duet-orca: question sent to the boss bot\\n'); process.exitCode = 0; }",
-    "  else { process.stderr.write('duet-orca: the question was not sent\\n'); process.exitCode = 2; }",
+    "  if (!r.error && r.status === 0) { process.stdout.write('" + label + ": question sent to the boss bot\\n'); process.exitCode = 0; }",
+    "  else { process.stderr.write('" + label + ": the question was not sent\\n'); process.exitCode = 2; }",
+    ...(codex ? [] : [
     "} else if (sub === 'check') {",
     // The inbox text is the point of check, so stdout passes through unchanged. Stderr may carry paths: not shown.
-    "  if (r.status !== 0) { process.stderr.write('duet-orca: orca check failed\\n'); process.exitCode = 2; }",
+    "  if (r.status !== 0) { process.stderr.write('" + label + ": orca check failed\\n'); process.exitCode = 2; }",
     "  else { process.stdout.write(r.stdout || ''); process.exitCode = 0; }",
     '} else {',
     '  process.stdout.write(r.stdout || "");',
     '  process.stderr.write(r.stderr || "");',
     '  process.exitCode = r.status === null ? 2 : r.status;',
+    ]),
     '}',
     ''
   ].join('\n')

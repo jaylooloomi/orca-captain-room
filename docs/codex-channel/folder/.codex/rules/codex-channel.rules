@@ -1,9 +1,9 @@
-# Codex channel rules. Only the wrapper may run outside the read-only sandbox; orca itself is forbidden.
+# Codex channel rules. Prefix matches do not authenticate executables.
 prefix_rule(
-    pattern = ["node", "codex-orca.cjs", ["ask", "status", "bot-list", "worktree-ps", "check"]],
-    decision = "allow",
-    justification = "The wrapper sends questions only to the boss bot and prints only filtered fields.",
-    match = ["node codex-orca.cjs status", "node codex-orca.cjs check"],
+    pattern = ["node", "codex-orca.cjs", ["ask", "status", "bot-list", "worktree-ps"]],
+    decision = "prompt",
+    justification = "Verify working directory, executable and script before approval.",
+    match = ["node codex-orca.cjs status", "node codex-orca.cjs ask"],
     not_match = ["node other.cjs status", "node codex-orca.cjs delete"],
 )
 prefix_rule(

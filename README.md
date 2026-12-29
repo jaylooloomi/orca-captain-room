@@ -41,7 +41,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
 - **Duet channel (preview).** A Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal, so Claude Duet can read Orca and send questions to your boss bot. Its Claude is limited to one wrapper command by two layers (permission rules and a hook). Not tested in a real Orca or a live remote-control session, and no real message has been sent. See [docs/duet-channel](docs/duet-channel/README.md).
-- **Codex channel (preview).** To ask your boss bot from the ChatGPT phone app through Codex, copy the folder template in [docs/codex-channel](docs/codex-channel/README.md), open it as a Codex project in the ChatGPT desktop app and pair your phone. Codex remote access can only be set up in the desktop app, so CaptainRoom has no badge for it. Not tested yet.
+- **Codex channel (preview).** [Generate a private folder](docs/codex-channel/README.md) for phone questions through desktop Codex. Sending requires direct JSON stdin. Read replies in Orca. No badge. Desktop and phone untested.
 
 <table>
   <tr>
