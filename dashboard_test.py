@@ -1348,8 +1348,14 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     for event in events:
         duet.evaluate("p=>otherListeners['captain.duet'](p)",event)
         if event['notice']=='closing':
-            duet.locator('.duetConfirm').focus()
+            reason=duet.locator('.duetReason')
+            assert '正在關閉' in reason.inner_text()
+            assert not reason.evaluate("n=>n.classList.contains('alert')")
+            assert reason.locator('.duetConfirm,.duetConfirmNote').count()==0
             duet.evaluate("duetFailure='STALE';repaintDuet()")
+    assert duet.locator('.duetReason').evaluate("n=>n.classList.contains('alert')")
+    duet.locator('.duetConfirm').focus()
+    duet.evaluate("p=>otherListeners['captain.duet'](p)",events[-1])
     assert duet.evaluate("document.activeElement.classList.contains('duetConfirm')")
     assert 'STALE' not in duet.locator('.duetReason').inner_text()
     assert duet.locator('.duetClose').is_visible()

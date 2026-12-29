@@ -77,7 +77,7 @@ function paintDuet(n) {
 function paintReason(note) {
   const notice = duetNotice ? duetMessage(duetNotice) : ''
   const text = [...new Set([notice, duetFailure].filter(Boolean))].join(' ')
-  note.classList.toggle('alert', !!text)
+  note.classList.toggle('alert', !!text && duetNotice !== 'closing')
   if (!duetConfirm) {
     if (!text && duetCanClose && note.childElementCount === 1 && note.firstElementChild.matches('.duetClose')) return
     note.replaceChildren()

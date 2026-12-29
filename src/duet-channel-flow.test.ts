@@ -423,23 +423,32 @@ for (const watched of [true, false])
   }
 flow('old watch and refresh cannot touch new channel', async (w, h, c) => {
   const call = h.call,
-    g = gate<void>()
+    g = gate<void>(),
+    list = gate<void>(),
+    started = gate<void>()
   h.call = async (m, p) => {
     if (m === 'terminal.read' && (p as { terminalId: string }).terminalId === 't1') {
+      started.resolve()
       await g.promise
       return { lines: ['unknown option'] }
     }
     if (m === 'terminal.list') {
-      await g.promise
+      await list.promise
       return { terminals: [], truncated: false }
     }
     return call(m, p)
   }
   await c.open()
+  await started.promise
   const refresh = c.refresh()
   await c.close()
   await c.open()
+  const before = w.panels.length
   g.resolve()
+  await settle(2)
+  assert.ok(!w.panels.slice(before).some((p) => p.state === 'old'))
+  assert.equal(c.state(), 'ready')
+  list.resolve()
   await refresh
   await settle()
   assert.equal(c.state(), 'ready')
@@ -839,7 +848,7 @@ flow('S1 refresh reads after 40 waits and after ready', async (w, h, c) => {
   line = 'https://claude.ai/code/live'
   assert.equal(await c.refresh(), 'ready')
   line = 'Enable Remote Control?'
-  assert.equal(await c.refresh(), 'consent')
+  assert.equal(await c.refresh(), 'ready')
 })
 
 flow('one failed primary read leaves other keys alone and retries', async (w, h, c) => {
@@ -980,7 +989,7 @@ flow('P10 save failure before create has no conflicting warning', async (w, h, c
 
 flow('missing id and unknown list keep both warning and confirmation', async (w, h, c) => {
   const call = h.call
-  h.call = async (m, p) => m === 'terminal.create' ? {} : call(m, p)
+  h.call = async (m, p) => (m === 'terminal.create' ? {} : call(m, p))
   await c.open()
   assert.equal((await c.panelNow()).notice, 'createUnknown')
   assert.ok((await c.panelNow()).confirm)
@@ -988,4 +997,103 @@ flow('missing id and unknown list keep both warning and confirmation', async (w,
   await c.refresh()
   assert.equal((await c.panelNow()).notice, 'cannotCheck')
   assert.ok((await c.panelNow()).confirm)
+})
+
+for (const restart of [false, true]) {
+  for (const symptom of ['command not found', 'unknown option', 'scrollback']) {
+    flow('connected survives ' + symptom + ' restart=' + restart, async (w, h, c) => {
+      const call = h.call
+      let lines = ['https://claude.ai/code/live']
+      const focus: string[] = []
+      h.call = async (m, p) => {
+        if (m === 'terminal.read') return { lines: lines.slice(-200) }
+        if (m === 'terminal.focus') focus.push((p as { terminalId: string }).terminalId)
+        return call(m, p)
+      }
+      await c.open()
+      await settle()
+      assert.equal(c.state(), 'ready')
+      lines.push(...(symptom === 'scrollback' ? Array(201).fill('tool output') : [symptom]))
+      const active = restart ? createDuetChannel(h) : c
+      assert.equal(await active.refresh(), 'ready')
+      assert.equal(focus.length, 0)
+      assert.equal((await active.open()).message, 'shown')
+      assert.equal(focus.join(','), 't1')
+      assert.equal(w.closes.length, 0)
+      assert.equal(w.entries()[0].connected, true)
+      w.live.clear()
+      assert.equal(await active.refresh(), 'off')
+      assert.equal(w.entries().length, 0)
+    })
+  }
+}
+flow('connected write failure keeps green in memory until retry', async (w, h, c) => {
+  const call = h.call
+  let line = ''
+  h.call = async (m, p) => (m === 'terminal.read' ? { lines: [line] } : call(m, p))
+  await c.open()
+  await settle()
+  w.failSaves = 2
+  line = 'https://claude.ai/code/live'
+  assert.equal(await c.refresh(), 'ready')
+  assert.equal((await c.panelNow()).notice, 'saveWarning')
+  line = 'unknown option'
+  assert.equal((await c.open()).message, 'shown')
+  assert.equal(await c.refresh(), 'ready')
+  assert.equal(w.entries()[0].connected, true)
+})
+flow('closing is informational until failure', async (w, h, c) => {
+  await c.open()
+  const gateClose = gate<{ closed: true }>()
+  w.onClose = () => gateClose.promise
+  const stop = c.close()
+  await settle(3)
+  const panel = await c.panelNow()
+  assert.equal(panel.notice, 'closing')
+  assert.equal(panel.confirm, null)
+  gateClose.reject(Error())
+  await stop
+  assert.equal((await c.panelNow()).notice, 'closeFailed')
+  assert.ok((await c.panelNow()).confirm)
+})
+flow('closing never hides another unresolved entry', async (w, h, c) => {
+  const create = w.onCreate
+  w.onCreate = () => gate<{ terminalId: string }>().promise
+  await c.open()
+  await c.confirmClosed()
+  w.onCreate = create
+  await c.open()
+  const end = gate<{ closed: true }>()
+  w.onClose = () => end.promise
+  const stop = c.close()
+  await settle(3)
+  assert.equal((await c.panelNow()).notice, 'kept')
+  assert.ok((await c.panelNow()).confirm)
+  w.live.clear()
+  end.resolve({ closed: true })
+  await stop
+})
+
+flow('connected ignores a startup read returning after the URL', async (w, h, c) => {
+  const call = h.call,
+    first = gate<void>(),
+    started = gate<void>()
+  let reads = 0,
+    focuses = 0
+  h.call = async (m, p) => {
+    if (m === 'terminal.read' && ++reads === 1) {
+      started.resolve()
+      await first.promise
+      return { lines: ['unknown option'] }
+    }
+    if (m === 'terminal.focus') focuses++
+    return call(m, p)
+  }
+  await c.open()
+  await started.promise
+  assert.equal(await c.refresh(), 'ready')
+  first.resolve()
+  await settle(3)
+  assert.equal(c.state(), 'ready')
+  assert.equal(focuses, 0)
 })

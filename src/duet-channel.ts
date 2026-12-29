@@ -256,7 +256,9 @@ export function createDuetChannel(host: DuetHost) {
   function state(): DuetState {
     const e = current()
     if (!entries.length) return loaded && !damaged ? 'off' : 'starting'
-    return e && e === watching && !e.closeWanted ? output : 'starting'
+    if (!e || e.closeWanted) return 'starting'
+    if (e === watching) return output
+    return e.connected ? 'ready' : 'starting'
   }
 
   function normal() {
@@ -283,13 +285,13 @@ export function createDuetChannel(host: DuetHost) {
     if (damaged) return 'damaged'
     if (!loaded) return 'loadFailed'
     if (unsaved && entries.length) return 'saveWarning'
-    if (entries.some((e) => e.closePending)) return 'closing'
     if (entries.some((e) => e.lastCloseFailed)) return 'closeFailed'
-    if (entries.some((e) => e.dismissed)) return 'kept'
-    if (unverified.size) return 'cannotCheck'
+    if (entries.some((e) => !e.closePending && e.dismissed)) return 'kept'
+    if (entries.some((e) => !e.closePending && unverified.has(e))) return 'cannotCheck'
     if (state() === 'missing' || state() === 'old') return 'DuetFailed'
-    if (entries.some((e) => e.createPending)) return 'pendingCreate'
+    if (entries.some((e) => !e.closePending && e.createPending)) return 'pendingCreate'
     if (entries.some((e) => !e.id)) return 'createUnknown'
+    if (entries.some((e) => e.closePending)) return 'closing'
     return entries.length ? 'tracked' : null
   }
 
@@ -299,7 +301,12 @@ export function createDuetChannel(host: DuetHost) {
     return {
       notice: warning,
       canClose: entries.length > 0,
-      confirm: warning && (entries.length || damaged) ? (pending || damaged ? 'keep' : 'delete') : null
+      confirm:
+        warning && warning !== 'closing' && (entries.length || damaged)
+          ? pending || damaged
+            ? 'keep'
+            : 'delete'
+          : null
     }
   }
   function publish() {
@@ -458,12 +465,19 @@ export function createDuetChannel(host: DuetHost) {
   }
 
   async function read(e: Entry) {
+    // Tool output after connection can look like a startup error.
+    if (e.connected) return
     try {
       const r = (await call('terminal.read', { terminalId: e.id, maxLines: 200 })) as { lines: string[] }
-      if (current() !== e || e.closeWanted || watching !== e) return
+      if (current() !== e || e.closeWanted || watching !== e || e.connected) return
       const next = readDuetState(r.lines)
       if (next === output) return
       output = next
+      if (next === 'ready') {
+        e.connected = true
+        await save()
+        return
+      }
       publish()
       if (DUET_ASKS.includes(next)) await call('terminal.focus', { terminalId: e.id }).catch(() => {})
     } catch {
@@ -473,7 +487,8 @@ export function createDuetChannel(host: DuetHost) {
   async function watch(e: Entry) {
     if (watching === e || current() !== e || !e.id || e.closeWanted) return
     watching = e
-    output = 'starting'
+    output = e.connected ? 'ready' : 'starting'
+    if (e.connected) return
     for (let i = 0; i < WATCH_TRIES; i++) {
       await wait(WATCH_MS)
       if (current() !== e || e.closeWanted) return

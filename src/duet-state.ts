@@ -13,6 +13,7 @@ export interface Entry {
   ws: string
   dir: string
   id: string | null
+  connected: boolean
   createPending: boolean
   closePending: boolean
   closeWanted: boolean
@@ -27,6 +28,7 @@ export function entry(nonce: string, ws: string, dir: string): Entry {
     ws,
     dir,
     id: null,
+    connected: false,
     createPending: true,
     closePending: false,
     closeWanted: false,
@@ -54,6 +56,7 @@ export function restore(raw: unknown) {
       }
       const e = entry('', '', '')
       for (const k of Object.keys(e) as (keyof Entry)[]) {
+        if (k === 'connected' && !('connected' in row)) continue
         if (k === 'id' ? row.id === null || (typeof row.id === 'string' && row.id) : typeof row[k] === typeof e[k])
           Object.assign(e, { [k]: row[k] })
         else if (!legacy || ['nonce', 'dir', 'ws', 'id'].includes(k)) damaged = true
