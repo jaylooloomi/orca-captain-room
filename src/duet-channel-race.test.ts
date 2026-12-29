@@ -115,7 +115,7 @@ function scripted(callTimeoutMs?: number) {
   }
 }
 
-test('Duet 黃燈後關閉再立刻重開：舊的監看不會清掉新通道，新通道有人監看、只開一個（R1）', async () => {
+test('Duet 黃色徽章後關閉再立刻重開：舊的監看不會清掉新通道，新通道有人監看、只開一個（R1）', async () => {
   const h = scripted()
   const duet = createDuetChannel(h.host)
   assert.equal((await duet.open('Boss')).message, 'starting')
@@ -140,7 +140,7 @@ test('Duet 黃燈後關閉再立刻重開：舊的監看不會清掉新通道，
   await duet.close()
 })
 
-test('Duet 紅燈後 3 秒內重試：先關掉紅燈的終端機，只留下一個新的，新終端機有人監看（R1）', async () => {
+test('Duet 紅色徽章後 3 秒內重試：先關掉紅色徽章的終端機，只留下一個新的，新終端機有人監看（R1）', async () => {
   const h = scripted()
   h.lines.set('t1', [MISSING])
   const duet = createDuetChannel(h.host)
@@ -149,7 +149,7 @@ test('Duet 紅燈後 3 秒內重試：先關掉紅燈的終端機，只留下一
   assert.equal(duet.state(), 'missing')
   const oldDir = h.store.get('duet.guardDir') as string
   h.lines.set('t2', [READY])
-  assert.equal((await duet.open('Boss')).message, 'starting', 'a retry right after the red light')
+  assert.equal((await duet.open('Boss')).message, 'starting', 'a retry right after the red badge')
   assert.deepEqual(h.closed, ['t1'], 'the red terminal is closed first')
   assert.deepEqual(h.created, ['t1', 't2'])
   assert.equal(h.store.get('duet.terminal'), 't2')
@@ -170,10 +170,10 @@ test('Duet refresh 讀舊終端機的途中，關閉後新通道開好：refresh
   assert.equal((await duet.open('Boss')).message, 'starting')
   const dir = h.store.get('duet.guardDir') as string
   release()
-  const light = await refreshing
+  const badge = await refreshing
   assert.equal(h.store.get('duet.terminal'), 't2', 'the new channel is still recorded')
   assert.equal(existsSync(dir), true, 'the new folder is still there')
-  assert.notEqual(light, 'off', 'the light does not go off for the new channel')
+  assert.notEqual(badge, 'off', 'the badge does not go off for the new channel')
   await duet.close()
 })
 
@@ -195,14 +195,14 @@ test('Duet 開啟途中按關閉：關閉排在開啟之後，新開的終端機
   assert.equal(duet.state(), 'off')
 })
 
-test('Duet 紅燈還沒被監看讀到就重試：舊終端機仍會被關掉，舊監看之後不碰新終端機（R1 小修 4）', async () => {
+test('Duet 紅色徽章還沒被監看讀到就重試：舊終端機仍會被關掉，舊監看之後不碰新終端機（R1 小修 4）', async () => {
   const h = scripted()
   h.lines.set('t1', [MISSING])
   const duet = createDuetChannel(h.host)
   assert.equal((await duet.open('Boss')).message, 'starting')
   const oldDir = h.store.get('duet.guardDir') as string
   h.lines.set('t2', [READY])
-  assert.equal((await duet.open('Boss')).message, 'starting', 'a retry before the watch has read the red light')
+  assert.equal((await duet.open('Boss')).message, 'starting', 'a retry before the watch has read the red badge')
   assert.deepEqual(h.closed, ['t1'], 'the red terminal is closed first')
   assert.deepEqual(h.created, ['t1', 't2'])
   assert.equal(h.store.get('duet.terminal'), 't2')
@@ -223,7 +223,7 @@ test('Duet 開、關、再開連按：最後一次按的開啟生效，不共用
   assert.equal(last.message, 'starting', 'the last open is not lost to the close')
   assert.deepEqual(h.created, ['t1', 't2'])
   assert.equal(h.store.get('duet.terminal'), 't2')
-  assert.equal(duet.state(), 'starting', 'the light shows the channel that is open')
+  assert.equal(duet.state(), 'starting', 'the badge shows the channel that is open')
   await duet.close()
 })
 

@@ -45,8 +45,9 @@ function el(tag, parent, cls = '', text = '') {
   parent.append(n)
   return n
 }
-// Duet channel light beside the first mate: off (grey), starting (accent), ready (green),
-// waiting for an answer in the terminal (amber), failed (red). A click opens the channel or shows its terminal.
+// Duet channel badge on the first mate's avatar, like a notification dot: off (grey), starting (accent),
+// ready (green), waiting for an answer in the terminal (amber), failed (red).
+// The avatar still opens the first mate; the badge opens the channel or shows its terminal.
 let duetState = 'off'
 const duetLook = (s) =>
   s === 'ready' ? ['ready', 'DuetReady']
@@ -54,8 +55,8 @@ const duetLook = (s) =>
       : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
         : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
           : ['off', 'DuetOff']
-// The reason a click could not open the channel (for example, no workspace set). It is shown beside the light in
-// a live region (.duetReason), and it is cleared when the light changes or the next click succeeds.
+// The reason a click could not open the channel (for example, no workspace set). It is shown on its own row under
+// the header, in a live region (.duetReason), and it is cleared when the badge changes or the next click succeeds.
 let duetFailure = ''
 function paintDuet(n) {
   const [look, key] = duetLook(duetState)
@@ -64,7 +65,7 @@ function paintDuet(n) {
   n.setAttribute('aria-label', n.dataset.tip)
 }
 function repaintDuet() {
-  for (const n of document.querySelectorAll('.duetButton')) paintDuet(n)
+  for (const n of document.querySelectorAll('.duetBadge')) paintDuet(n)
   for (const note of document.querySelectorAll('.duetReason')) note.textContent = duetFailure
 }
 function setDuet(state) {
@@ -80,9 +81,12 @@ function rememberDuetMate(firstMate) {
   duetRememberedMate = firstMate
   void orca.plugin.request('captain.duet.firstMate', { firstMate }).catch(() => {})
 }
-function duetButton(parent, firstMate) {
+// The badge sits on the first mate's avatar. It is a sibling of the avatar button inside the same chip, so it never
+// nests one button in another.
+function duetBadge(chip, firstMate) {
+  chip.classList.add('hasDuet')
   rememberDuetMate(firstMate)
-  const n = btn(parent, '', async () => {
+  const n = btn(chip, '', async () => {
     try {
       const r = await orca.plugin.request('captain.duet.open', { firstMate })
       setDuet(r?.state)
@@ -92,9 +96,8 @@ function duetButton(parent, firstMate) {
       duetFailure = ''
       setDuet('missing')
     }
-  }, 'duetButton')
-  n.append(glyph('claude'))
-  el('i', n, 'duetDot')
+  }, 'duetBadge')
+  el('i', n, 'duetDot').append(glyph('claude'))
   paintDuet(n)
   return n
 }
@@ -1433,7 +1436,7 @@ function render() {
       else label(chip, t('Missingbot'))
       if (b && !duetPlaced) {
         duetPlaced = true
-        duetButton(chip, b.name)
+        duetBadge(chip, b.name)
       }
       if (editing) {
       const remove = btn(chip, '', () => toggleBot(id), 'flat')

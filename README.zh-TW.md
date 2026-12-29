@@ -33,7 +33,7 @@
 - **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
 - **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
-- **Duet 通道（預覽）。** 大副旁邊的小燈按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄問題給老闆 Bot。通道裡的 Claude 靠兩層限制（權限規則和 hook）只能跑一個包裝指令。還沒在真的 Orca 或真正的 remote-control 會話上實測，也還沒寄過真的訊息。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
+- **Duet 通道（預覽）。** 大副頭像右下角的 Claude 徽章按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄問題給老闆 Bot。通道裡的 Claude 靠兩層限制（權限規則和 hook）只能跑一個包裝指令。還沒在真的 Orca 或真正的 remote-control 會話上實測，也還沒寄過真的訊息。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
 
 <table>
   <tr>
@@ -102,7 +102,7 @@ Orca 若要求核准，會印出一組 fingerprint，以及要加上 `--approve 
 | `workspace:read` | 讀取專案與工作區名稱，並在點擊工作者時找到它的終端機。 |
 | `workspace:write` | 點群組、專案或工作者時，打開對應的工作區或終端機。 |
 | `terminal:send` | 開啟和關閉 Duet 通道的終端機（`terminal.create`、`terminal.close`）。 |
-| `terminal:read` | 讀 Duet 通道終端機的輸出，決定燈號。 |
+| `terminal:read` | 讀 Duet 通道終端機的輸出，決定徽章狀態。 |
 | `settings:own` | 讀 Duet 通道的設定：工作區（必填）、老闆 Bot、顯示名稱。 |
 
 背景程式以你的使用者帳號執行，會執行 `orca` 指令讀取資料，並以唯讀方式讀取 Orca 的群組與項目資料庫，以及 Bot 的頭像。它不連外網。Duet 通道裡連網的是 Claude Code，不是外掛本身。Duet 通道送到 claude.ai 的，除了包裝程式的輸出，還有 Claude Code 自己送出的內容：使用者與工作區的 CLAUDE.md、自動記憶、對話內容，以及含 Windows 使用者名稱的暫存路徑（包裝程式無法過濾）。包裝程式的輸出是：Orca 是否執行、Bot 名稱與用途、工作區與專案名稱加上 agent 的狀態，以及 `check` 收到的信件內容原文。完整清單見 [docs/duet-channel](docs/duet-channel/README.md)。Duet 通道需要 PATH 上有 `node`，因為它的包裝程式和 hook 是 Node 腳本；沒有 `node` 時什麼都寄不出去。

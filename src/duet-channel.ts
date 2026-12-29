@@ -1,5 +1,5 @@
 // Duet channel: an Orca terminal running `claude remote-control`, so Claude Duet can reach Orca and
-// the boss bot through that Claude Code session. The panel shows its light beside the first mate.
+// the boss bot through that Claude Code session. The panel shows it as a badge on the first mate's avatar.
 //
 // Two layers limit what that Claude session can do (see duet-guard.ts): permission rules that allow only
 // the duet-orca wrapper, and a PreToolUse hook that denies everything else. Both live in a fresh private
@@ -336,7 +336,7 @@ export function createDuetChannel(host: DuetHost) {
   }
 
   /** Watches a new terminal until it is ready, missing or old. Every step checks that this watch is still the newest,
-   *  so a stale loop never changes the light or clears a newer channel's record. */
+   *  so a stale loop never changes the badge or clears a newer channel's record. */
   async function watch(terminalId: string, dir?: string) {
     const mine = ++generation
     const current = () => mine === generation
@@ -579,7 +579,7 @@ export function createDuetChannel(host: DuetHost) {
     })
   }
 
-  /** Checks that the saved terminal is still there, so the light does not lie. A failed read keeps the last light
+  /** Checks that the saved terminal is still there, so the badge does not lie. A failed read keeps the last badge
    *  instead of turning it off. It never clears a record that belongs to another channel: it reads the saved
    *  terminal first, and when the record has changed meanwhile it does nothing. */
   async function refresh(): Promise<DuetState> {

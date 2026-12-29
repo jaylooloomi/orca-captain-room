@@ -1164,16 +1164,16 @@ with sync_playwright() as engine:
     page.wait_for_selector(".row")
     assert page.locator(".list").evaluate("n=>n.scrollTop")==52
     assert page.locator("section").evaluate("n=>n.scrollTop")==40
-    assert page.locator(".pins button:not(.duetButton)").nth(1).get_attribute("aria-pressed")=="true"
-    assert page.evaluate("typeof window.duetMate==='string' && window.duetMate.length>0 && !!document.querySelector('.pins .chip .duetButton')")
+    assert page.locator(".pins button:not(.duetBadge)").nth(1).get_attribute("aria-pressed")=="true"
+    assert page.evaluate("typeof window.duetMate==='string' && window.duetMate.length>0 && !!document.querySelector('.pins .chip .duetBadge')")
     assert page.locator(".row.in-progress").count()==14
     page.locator(".pins button").first.click()
     page.wait_for_function("window.last?.view.mode===1 && last.view.filter==='in-progress' && last.view.activeId==='b1' && last.view.list===52 && last.view.tree===40")
     assert page.evaluate("!('view' in db.preferences)&&!('view' in db)")
-    # The light's failure reason: a row under the header (role=status, always present, no height while empty). For
+    # The badge's failure reason: a row under the header (role=status, always present, no height while empty). For
     # every language's own no-workspace text, at a narrow and a wide panel, the reason must be inside the window and
-    # between the header and the nav, must not be clipped by any ancestor, and must not move the header, pins, light
-    # or settings button. Success, a light change and the next click clear or replace it.
+    # between the header and the nav, must not be clipped by any ancestor, and must not move the header, pins, badge
+    # or settings button. Success, a badge change and the next click clear or replace it.
     reasons = json.loads(subprocess.check_output([node, "--input-type=module", "-"], input=r"""
 import { duetText } from './src/status-label.ts'
 const locales = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
@@ -1181,18 +1181,18 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
 """, encoding="utf8", cwd=str(Path(__file__).parent)))
     assert len(reasons)==11 and all(reasons),reasons
     FIT="n=>{const r=n.getBoundingClientRect();const h=document.querySelector('header').getBoundingClientRect();const nav=document.querySelector('nav').getBoundingClientRect();if(!(r.top>=h.bottom-0.5&&r.bottom<=nav.top+0.5))return 'outside header and nav';if(r.left<-0.5||r.right>innerWidth+0.5||r.bottom>innerHeight)return 'outside window';if(n.scrollWidth>n.clientWidth+1)return 'text cut';let p=n.parentElement;while(p&&p!==document.body){if(getComputedStyle(p).overflow!=='visible'){const b=p.getBoundingClientRect();if(r.left<b.left-0.5||r.right>b.right+0.5||r.top<b.top-0.5||r.bottom>b.bottom+0.5)return 'clipped by '+p.tagName}p=p.parentElement}return ''}"
-    boxes=lambda: duet.evaluate("()=>[...document.querySelectorAll('header,.pins button:not(.duetButton),.pins .chip,.duetButton,.settingsButton')].map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})")
+    boxes=lambda: duet.evaluate("()=>[...document.querySelectorAll('header,.pins button:not(.duetBadge),.pins .chip,.duetBadge,.settingsButton')].map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})")
     for width in (320, 900):
         for text in reasons:
             duet=browser.new_page(locale="zh-TW",viewport=dict(width=width,height=800))
             duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:"+json.dumps(text)+",state:'off'}")
             duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
-            duet.wait_for_selector(".duetButton")
+            duet.wait_for_selector(".duetBadge")
             before=boxes()
             status=duet.locator(".duetReason")
             assert status.count()==1 and status.get_attribute("role")=="status",(width,text)
             assert duet.evaluate("document.querySelector('.duetReason').getBoundingClientRect().height")==0,(width,text)
-            duet.locator(".duetButton").first.click()
+            duet.locator(".duetBadge").first.click()
             duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>0")
             assert status.is_visible(),(width,text)
             assert status.evaluate(FIT)=="",(width,text,status.evaluate(FIT))
@@ -1201,23 +1201,23 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     duet=browser.new_page(locale="zh-TW",viewport=dict(width=320,height=800))
     duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:'REASON-NO-WORKSPACE-測試',state:'off'}")
     duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
-    duet.wait_for_selector(".duetButton")
-    duet.locator(".duetButton").first.click()
+    duet.wait_for_selector(".duetBadge")
+    duet.locator(".duetBadge").first.click()
     duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='REASON-NO-WORKSPACE-測試'")
     duet.evaluate("document.activeElement?.blur()")
-    duet.locator(".duetButton").first.focus()
+    duet.locator(".duetBadge").first.focus()
     assert duet.locator(".duetReason").is_visible()
     duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'很長的原因'.repeat(40),state:'off'}")
-    duet.locator(".duetButton").first.click()
+    duet.locator(".duetBadge").first.click()
     duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>200")
     assert duet.locator(".duetReason").evaluate(FIT)=="",duet.locator(".duetReason").evaluate(FIT)
     duet.evaluate("window.duetReply={ok:true,state:'starting'}")
-    duet.locator(".duetButton").first.click()
+    duet.locator(".duetBadge").first.click()
     duet.wait_for_function("!document.querySelector('.duetReason').textContent")
     assert duet.locator(".duetReason").is_hidden()
     assert duet.evaluate("document.querySelector('.duetReason').getBoundingClientRect().height")==0
     duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'再次失敗',state:'off'}")
-    duet.locator(".duetButton").first.click()
+    duet.locator(".duetBadge").first.click()
     duet.wait_for_function("document.querySelector('.duetReason')?.textContent==='再次失敗'")
     duet.evaluate("otherListeners['captain.duet']({state:'starting'})")
     duet.wait_for_function("!document.querySelector('.duetReason').textContent")

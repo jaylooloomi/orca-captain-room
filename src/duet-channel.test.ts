@@ -43,7 +43,7 @@ test('Duet 通道指令只留安全字元，--settings 可省略，且不再帶 
   assert.ok(!channelCommand('x', 'C:/s.json').includes('--tools'))
 })
 
-test('Duet 燈號依終端機輸出判斷', () => {
+test('Duet 徽章狀態依終端機輸出判斷', () => {
   assert.equal(readDuetState(['Trust C:/x? [y/N]']), 'trust')
   assert.equal(readDuetState(['Enable Remote Control? (y/n)']), 'consent')
   assert.equal(readDuetState(['https://claude.ai/code/session_1']), 'ready')
@@ -51,7 +51,7 @@ test('Duet 燈號依終端機輸出判斷', () => {
   assert.equal(readDuetState(['']), 'starting')
 })
 
-test('Duet 燈號看最新的提示：信任提示答完後出現網址就轉綠，缺少 claude 修好後也會轉綠（小修 2）', () => {
+test('Duet 徽章狀態看最新的提示：信任提示答完後出現網址就轉綠，缺少 claude 修好後也會轉綠（小修 2）', () => {
   assert.equal(readDuetState(['Trust C:/x? [y/N]', 'y', 'https://claude.ai/code/session_1']), 'ready')
   assert.equal(readDuetState(['https://claude.ai/code/session_1', 'Trust C:/x? [y/N]']), 'trust')
   assert.equal(readDuetState(["claude : The term 'claude' is not recognized", 'Enable Remote Control? (y/n)', 'https://claude.ai/code/s']), 'ready')
@@ -200,7 +200,7 @@ function fakeHost(state: FakeState) {
   return { host, store, calls, created, closed, guardBosses, guardOrcas, removed, logs, made }
 }
 
-test('Duet 通道開啟、已開時切到終端機；終端機真的不見（清單確認）才熄燈並清掉資料夾', async () => {
+test('Duet 通道開啟、已開時切到終端機；終端機真的不見（清單確認）才熄徽章並清掉資料夾', async () => {
   const state: FakeState = { read: 'ok', listHas: true }
   const f = fakeHost(state)
   const duet = createDuetChannel(f.host)
