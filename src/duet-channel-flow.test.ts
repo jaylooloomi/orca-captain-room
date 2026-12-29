@@ -724,3 +724,27 @@ flow('a late arrival after confirmation cannot touch a newer terminal', async (w
   assert.ok(existsSync(w.dirs[1]))
   assert.ok(!existsSync(w.dirs[0]))
 })
+
+flow('a title snapshot cannot override an id learned during lookup', async (w, h, c) => {
+  const create = gate<{ terminalId: string }>()
+  const listed = gate<void>()
+  const requested = gate<void>()
+  const call = h.call
+  w.onCreate = () => create.promise
+  await c.open()
+  h.call = async (method, params) => {
+    if (method !== 'terminal.list') return call(method, params)
+    requested.resolve()
+    await listed.promise
+    return { terminals: [], truncated: false }
+  }
+  const confirmation = c.confirmClosed()
+  await requested.promise
+  create.resolve({ terminalId: w.mk('w1', 'renamed') })
+  await settle()
+  listed.resolve()
+  assert.equal((await confirmation).message, 'retry')
+  assert.equal(w.entries()[0].id, 't1')
+  assert.equal(w.entries()[0].dismissed, false)
+  assert.ok(existsSync(w.dirs[0]))
+})

@@ -611,6 +611,7 @@ export function createDuetChannel(host: DuetHost) {
     const statuses = await Promise.all(entries.map((e) => check(e, 'confirm')))
     if (!entries.length) return result('closed')
     if (statuses.includes('yes')) return result('stillThere')
+    if (statuses.includes('changed')) return result('retry')
     if (statuses.includes('cannotCheck')) return result('keptUnreadable')
     return result('kept')
   }
