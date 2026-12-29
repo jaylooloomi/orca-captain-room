@@ -40,14 +40,16 @@ export interface Model {
   preparing: { nonce: string; ws: string } | null
 }
 
-export type Purpose = 'open' | 'refresh' | 'recover' | 'closeCheck' | 'residue'
+/** `residue`: a residue listed after a restart (found: close it, gone: release it). `residueCheck`: a residue whose
+ *  close failed (found: keep it, gone: release it). */
+export type Purpose = 'open' | 'refresh' | 'recover' | 'closeCheck' | 'residue' | 'residueCheck'
 
 export type Ev =
   | { t: 'open'; nonce: string; ws: string; stale?: boolean }
   | { t: 'close' }
   | { t: 'confirm'; key: string; found: 'yes' | 'no' | 'unknown' }
-  | { t: 'guardOk'; dir: string }
-  | { t: 'guardFail' }
+  | { t: 'guardOk'; nonce: string; dir: string }
+  | { t: 'guardFail'; nonce: string }
   | { t: 'createOk'; nonce: string; id: string | null }
   | { t: 'createFail'; nonce: string; explicit: boolean }
   | { t: 'createTimeout'; nonce: string }
@@ -136,8 +138,19 @@ export function step(input: Model, ev: Ev, now: number): Step {
   }
   if (ev.t === 'listed' && ev.target === 'residue') {
     const i = residueIndex(ev.key)
-    if (i >= 0 && ev.found === 'yes' && ev.id) {
-      m.residues[i].id = ev.id
+    const r = m.residues[i]
+    if (i < 0) note('ignored')
+    else if (ev.found === 'no' && !r.outstanding) {
+      // Gone from the list (closed by hand, or never there): released, with its folder.
+      m.residues.splice(i, 1)
+      drop(r.dir)
+      note('residueGone')
+    } else if (ev.found === 'yes' && ev.id && ev.purpose === 'residueCheck') {
+      // Still there after a failed close: kept, and not closed again on its own.
+      r.id = ev.id
+      note('residueCloseFailed')
+    } else if (ev.found === 'yes' && ev.id) {
+      r.id = ev.id
       acts.push({ k: 'close', id: ev.id })
       note('residueClosing')
     } else note('ignored')
@@ -213,7 +226,9 @@ export function step(input: Model, ev: Ev, now: number): Step {
       drop(r.dir)
       note('residueClosed')
     } else {
+      // The close did not confirm: the list says whether the terminal is still there (or was closed by hand).
       r.closeFailed = true
+      acts.push({ k: 'list', target: 'residue', key: r.nonce, ws: r.ws, purpose: 'residueCheck', id: r.id ?? undefined, nonce: r.nonce })
       note('residueCloseFailed')
     }
   }
@@ -227,16 +242,21 @@ export function step(input: Model, ev: Ev, now: number): Step {
         m.preparing = { nonce: e.nonce, ws: e.ws }
         acts.push({ k: 'guard', nonce: e.nonce, ws: e.ws })
         return note('guarding')
-      case 'close':
+      case 'close': {
+        // A close cancels an open whose guard folder is not written yet: its answer is then dropped.
         m.openWanted = false
+        const cancelled = m.preparing !== null
+        m.preparing = null
         if (m.residues.length) acts.push({ k: 'closeResidues' })
+        if (cancelled) return note('openCancelled')
         return note(m.residues.length ? 'closed' : 'nothingToClose')
+      }
       case 'confirm':
         return note('nothingToConfirm')
       case 'guardOk': {
-        if (!m.preparing) {
+        if (!m.preparing || m.preparing.nonce !== e.nonce) {
           drop(e.dir)
-          return note('ignored')
+          return note('openCancelled')
         }
         const { nonce, ws } = m.preparing
         m.preparing = null
@@ -246,6 +266,7 @@ export function step(input: Model, ev: Ev, now: number): Step {
         return note('opening')
       }
       case 'guardFail':
+        if (!m.preparing || m.preparing.nonce !== e.nonce) return note('ignored')
         m.preparing = null
         return note('openFailed')
       default:
@@ -318,7 +339,7 @@ export function step(input: Model, ev: Ev, now: number): Step {
         rec.closeWanted = false
         enter('closing')
         acts.push({ k: 'close', id: rec.id! })
-        return
+        return note('closing')
       case 'confirm':
         return note('notNeeded')
       case 'listed':
@@ -350,7 +371,7 @@ export function step(input: Model, ev: Ev, now: number): Step {
         rec.closeWanted = false
         enter('closing')
         acts.push({ k: 'close', id: rec.id! })
-        return
+        return note('closing')
       case 'confirm':
         if (e.key !== keyOf(rec)) return note('ignored')
         if (e.found === 'yes') return note('stillThere')
@@ -468,6 +489,8 @@ export function step(input: Model, ev: Ev, now: number): Step {
     const rec = m.rec!
     switch (e.t) {
       case 'open':
+        // The open is kept: if the list says the terminal is gone, the release reopens it once.
+        m.openWanted = true
         acts.push({ k: 'list', target: 'main', key: keyOf(rec), ws: rec.ws, purpose: 'open', id: rec.id! })
         return note('checking')
       case 'close':
@@ -475,7 +498,7 @@ export function step(input: Model, ev: Ev, now: number): Step {
         rec.closeWanted = false
         enter('closing')
         acts.push({ k: 'close', id: rec.id! })
-        return
+        return note('closing')
       case 'confirm':
         if (e.key !== keyOf(rec)) return note('ignored')
         if (e.found === 'yes') return note('stillThere')
@@ -543,17 +566,24 @@ export function step(input: Model, ev: Ev, now: number): Step {
     if (!rec || e.key !== keyOf(rec)) return note('ignored')
     switch (e.purpose) {
       case 'open': {
-        if (e.found === 'unknown') return note('cannotCheck')
+        // A close is running: the close decides the outcome. Only "not in the list" matters, to release the folder.
+        if (m.phase === 'closing') return e.found === 'no' ? goneNow() : note('ignored')
+        if (e.found === 'unknown') {
+          m.openWanted = false
+          return note('cannotCheck')
+        }
         if (e.found === 'yes') {
-          if (m.phase === 'closeFailed') return note('closeFailedStill')
+          if (m.phase === 'closeFailed') {
+            m.openWanted = false
+            return note('closeFailedStill')
+          }
           enter('open')
           acts.push({ k: 'focus', id: rec.id! })
           return note('shown')
         }
-        // Not in the list: the channel is gone, so the folder is released and a new channel opens.
-        goneNow()
-        acts.push({ k: 'reopen' })
-        return note('gone')
+        // Not in the list: the channel is gone, so the folder is released and a new channel opens (goneNow opens it once).
+        m.openWanted = true
+        return goneNow()
       }
       case 'refresh':
         if (e.found === 'no') return goneNow()
@@ -610,7 +640,8 @@ export function restart(input: Model, now: number): Step {
         acts.push({ k: 'remove', dir: r.dir })
       }
     } else if (r.id) {
-      acts.push({ k: 'close', id: r.id })
+      // Not closed blindly: the list says whether it is still there (close it) or gone (release it).
+      acts.push({ k: 'list', target: 'residue', key: r.nonce, ws: r.ws, purpose: 'residue', id: r.id, nonce: r.nonce })
     }
   }
   return { model: m, acts }

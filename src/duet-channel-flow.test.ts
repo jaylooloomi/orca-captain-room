@@ -704,3 +704,245 @@ test('被竄改的待刪清單：拒絕刪除不是守衛資料夾的路徑，�
     }
   })
 })
+
+// ---- Round ten: the four timing issues, at the flow level ----
+
+test('項目2：settings 讀取中按關閉：開啟取消，不建立終端機，回報 openCancelled', async () => {
+  await scenario(async (w) => {
+    w.callTimeoutMs = 5000
+    const h = w.host()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const base = h.call
+    h.call = async (method, params) => {
+      if (method === 'settings.get') await gate
+      return base(method, params)
+    }
+    const duet = createDuetChannel(h)
+    const opening = duet.open('Boss')
+    await settle(10)
+    const closed = await duet.close()
+    release()
+    const opened = await opening
+    await settle(60)
+    assert.equal(closed.message, 'nothingToClose')
+    assert.equal(opened.message, 'openCancelled')
+    assert.equal(opened.ok, false)
+    assert.deepEqual(w.creates, [])
+    assert.equal(w.live.size, 0)
+    assert.equal(phaseOf(w), 'off')
+  })
+})
+
+test('項目3：防護資料夾寫入中按關閉：不建立終端機，資料夾移除', async () => {
+  await scenario(async (w) => {
+    const h = w.host()
+    const base = h.writeGuard!
+    let duet!: ReturnType<typeof createDuetChannel>
+    let closing = null as Promise<unknown> | null
+    h.writeGuard = (boss, orca) => {
+      const made = base(boss, orca)
+      closing = duet.close()
+      return made
+    }
+    duet = createDuetChannel(h)
+    await duet.open('Boss')
+    await closing
+    await settle(60)
+    assert.deepEqual(w.creates, [])
+    assert.equal(w.live.size, 0)
+    assert.equal(phaseOf(w), 'off')
+    assert.equal(w.dirs.every((dir) => !existsSync(dir)), true)
+  })
+})
+
+test('項目4：殘留的關閉失敗、清單已沒有（在 Orca 手動關掉）：殘留與資料夾都移除', async () => {
+  await scenario(async (w) => {
+    w.onCreate = (p) => new Promise((resolve) => setTimeout(() => resolve({ terminalId: w.mk('w1', p.title) }), 60))
+    w.onClose = (id) => {
+      w.closes.push(id)
+      w.live.delete(id)
+      throw Object.assign(new Error('busy'), { code: 'action_failed' })
+    }
+    const duet = createDuetChannel(w.host())
+    await duet.open('Boss')
+    await settle(5)
+    await duet.confirmClosed()
+    assert.equal(w.saved()?.residues.length, 1)
+    await settle(150)
+    assert.equal(w.closes.length, 1)
+    assert.equal(w.saved()?.residues.length, 0)
+    assert.equal(w.dirs.every((dir) => !existsSync(dir)), true)
+  })
+})
+
+test('項目4：重啟後殘留有編號但終端機已不在：先查清單，不在就清掉殘留與資料夾，不再關', async () => {
+  await scenario(async (w) => {
+    const made = writeGuardDir('Boss', 'C:/fake/orca.exe')
+    w.dirs.push(made.dir)
+    w.store.set(
+      KEY,
+      JSON.stringify({
+        phase: 'off',
+        rec: null,
+        openWanted: false,
+        residues: [{ nonce: 'cccccccc', dir: made.dir, ws: 'w1', id: 't9', outstanding: false, since: Date.now(), closeFailed: true, closedId: null }],
+        trash: [],
+        preparing: null
+      })
+    )
+    const duet = createDuetChannel(w.host())
+    await duet.close()
+    await settle(60)
+    assert.deepEqual(w.closes, [])
+    assert.equal(w.saved()?.residues.length, 0)
+    assert.equal(existsSync(made.dir), false)
+  })
+})
+
+/** One random sequence: answers arrive late and out of order (jitter on settings, workspace, list and create), and
+ *  after everything has answered, the last user action decides what the state must show. */
+async function runSequence(seed: number, steps: number): Promise<{ seed: number; bad: string[] }> {
+  let s = seed
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 2 ** 32
+  }
+  const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)]
+  const bad: string[] = []
+  let last = null as { kind: 'open' | 'close'; ok: boolean; mark?: number } | null
+  const trace: string[] = []
+  const logs: string[] = []
+  /** A confirm that dropped a record whose terminal was still live: the person's confirm is trusted (see the report). */
+  let trusted = false
+  await scenario(async (w) => {
+    w.callTimeoutMs = 10
+    const base = w.host()
+    const baseRemove = base.removeDir!
+    const checkedRemove = (dir: string) => {
+      if (!w.confirming && [...w.live.values()].some((t) => dirOf(t) === dir)) bad.push('live-removed:' + dir)
+      const saved = w.saved()
+      if (saved?.rec?.dir === dir || saved?.residues.some((r) => r.dir === dir)) bad.push('in-use:' + dir)
+      baseRemove(dir)
+    }
+    const baseCall = base.call
+    const jitteredCall = async (method: string, params?: unknown) => {
+      if (['settings.get', 'workspace.list', 'terminal.list', 'terminal.create'].includes(method)) await sleep(Math.floor(rand() * 4))
+      return baseCall(method, params)
+    }
+    // A restart ends the old process: its host calls fail from then on, and its pending creates never reach Orca.
+    let gen = 0
+    const hostFor = (g: number): DuetHost => ({
+      ...base,
+      call: async (method, params) => {
+        if (g !== gen) throw new Error('process ended')
+        return jitteredCall(method, params)
+      },
+      storageSet: async (key, value) => {
+        if (g !== gen) throw new Error('process ended')
+        return base.storageSet(key, value)
+      },
+      post: (panel) => {
+        if (g === gen) base.post(panel)
+      },
+      removeDir: (dir) => {
+        if (g === gen) checkedRemove(dir)
+      }
+    })
+    let duet = createDuetChannel(hostFor(gen))
+    const actions = ['open', 'open', 'close', 'close', 'confirm', 'restart', 'mode-create', 'mode-close', 'mode-list', 'user-delete', 'wait']
+    for (let step = 0; step < steps; step++) {
+      const action = pick(actions)
+      if (action === 'open') {
+        const mark = w.logs.length
+        const r = await duet.open('Boss')
+        last = { kind: 'open', ok: r.ok, mark }
+        trace.push(`${step} open=${r.message} phase=${w.saved()?.phase ?? 'off'}`)
+      }
+      if (action === 'close') {
+        const before = w.saved()?.rec?.id ?? null
+        const r = await duet.close()
+        last = { kind: 'close', ok: r.ok }
+        trace.push(`${step} close=${r.message} phase=${w.saved()?.phase ?? 'off'}`)
+        if (r.message === 'closed' && before && w.live.has(before)) bad.push('closed-but-live:' + before)
+      }
+      if (action === 'confirm') {
+        const before = w.saved()?.rec?.id ?? null
+        w.confirming = true
+        await duet.confirmClosed()
+        w.confirming = false
+        if (before && w.live.has(before) && w.saved()?.rec == null) trusted = true
+        last = null
+      }
+      if (action === 'restart') {
+        gen++
+        duet = createDuetChannel(hostFor(gen))
+        last = null
+      }
+      if (action === 'mode-create') {
+        const mode = Math.floor(rand() * 4)
+        w.onCreate = ({ title }) => {
+          const g = gen
+          if (mode === 0) return { terminalId: w.mk('w1', title) }
+          if (mode === 1) return new Promise(() => undefined)
+          if (mode === 2) throw Object.assign(new Error('refused'), { code: 'not_permitted' })
+          return new Promise((resolve) => setTimeout(() => {
+            if (g === gen) resolve({ terminalId: w.mk('w1', title) })
+          }, 40))
+        }
+      }
+      if (action === 'mode-close') {
+        const mode = Math.floor(rand() * 3)
+        w.onClose = (id) => {
+          w.closes.push(id)
+          if (mode === 0) {
+            w.live.delete(id)
+            return { closed: true as const }
+          }
+          if (mode === 1) throw Object.assign(new Error('busy'), { code: 'action_failed' })
+          return new Promise(() => undefined)
+        }
+      }
+      if (action === 'mode-list') w.listMode = pick(['ok', 'ok', 'throw', 'truncated'] as const)
+      if (action === 'user-delete' && w.live.size) {
+        w.live.delete(pick([...w.live.keys()]))
+        if (last?.kind === 'open') last = null
+      }
+      trace.push(`${step} ${action} gen=${gen} rec=${w.saved()?.rec?.id ?? '-'} live=${[...w.live.keys()].join(',') || '-'}`)
+      await settle(rand() * 8)
+    }
+    // Every answer comes back promptly from here on.
+    w.onCreate = ({ title }) => ({ terminalId: w.mk('w1', title) })
+    w.onClose = (id) => {
+      w.closes.push(id)
+      if (!w.live.has(id)) throw Object.assign(new Error('not found'), { code: 'action_failed' })
+      w.live.delete(id)
+      return { closed: true as const }
+    }
+    w.listMode = 'ok'
+    await settle(80)
+    logs.push(...w.logs)
+    const saved = w.saved()
+    const pending = saved !== null && ['closeFailed', 'unknown', 'confirming'].includes(saved.phase)
+    const residueIds = new Set((saved?.residues ?? []).map((r) => (r as { id: string | null }).id).filter(Boolean))
+    if (last?.kind === 'close' && !trusted) {
+      const left = [...w.live.values()].filter((t) => !residueIds.has(t.id)).map((t) => t.id)
+      if (left.length && !pending) bad.push('close-left-open:' + left.join(',') + ':' + (saved?.phase ?? 'off'))
+    }
+    // An open that is not shown must be explained: some warning was logged after the open started.
+    if (last?.kind === 'open' && last.ok && (saved?.phase ?? 'off') !== 'open' && !(w.logs.length > (last.mark ?? 0))) bad.push('open-not-open:' + (saved?.phase ?? 'off'))
+  })
+  if (bad.length) bad.push('trace: ' + trace.join(' | '), 'logs: ' + logs.join(' ; '))
+  return { seed, bad }
+}
+
+test('隨機事件順序 200 個固定種子：答案延遲與亂序，最後一次動作的結果必須成立', async () => {
+  const failures: { seed: number; bad: string[] }[] = []
+  for (let i = 0; i < 200; i++) {
+    const result = await runSequence(1000 + i * 7919, 16)
+    if (result.bad.length) failures.push(result)
+  }
+  assert.deepEqual(failures, [])
+})

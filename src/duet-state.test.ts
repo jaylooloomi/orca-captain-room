@@ -74,8 +74,8 @@ check('S1-E1 按開：先寫防護資料夾（guard），還沒有建立', model
 check('S1-E2 按關（沒有殘留）：沒有東西要關', model('off'), closeE, { phase: 'off', note: 'nothingToClose', kinds: [] })
 check('S1-E2 按關（有殘留）：只處理殘留，不動新通道', model('off', { residues: [residue({ id: 't9', outstanding: false })] }), closeE, { phase: 'off', note: 'closed', kinds: ['closeResidues'] })
 check('S1-E3 確認：沒有要確認的項目', model('off'), confirmNo, { phase: 'off', note: 'nothingToConfirm' })
-check('S1-guardOk：防護資料夾寫好後才建立（create）', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardOk', dir: DIR }, { phase: 'opening', kinds: ['create'], recNull: false })
-check('S1-guardFail：資料夾寫不出來，什麼都不建立', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardFail' }, { phase: 'off', note: 'openFailed', kinds: [] })
+check('S1-guardOk：防護資料夾寫好後才建立（create）', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardOk', nonce: OTHER, dir: DIR }, { phase: 'opening', kinds: ['create'], recNull: false })
+check('S1-guardFail：資料夾寫不出來，什麼都不建立', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardFail', nonce: OTHER }, { phase: 'off', note: 'openFailed', kinds: [] })
 impossible('S1-E4 create 成功（沒有等待中的建立）', model('off'), { t: 'createOk', nonce: NONCE, id: 't1' })
 impossible('S1-E5 create 明確失敗（沒有等待中的建立）', model('off'), { t: 'createFail', nonce: NONCE, explicit: true })
 impossible('S1-E6 create 逾時（沒有等待中的建立）', model('off'), { t: 'createTimeout', nonce: NONCE })
@@ -280,7 +280,7 @@ restartCell('S7-restart：保持關閉失敗', model('closeFailed', { rec: faile
 restartCell('S1-restart：沒有通道，什麼都不做', initialModel(), { phase: 'off', kinds: [] })
 restartCell('殘留（無編號、超過 24 小時）：重啟後清掉資料夾', withResidue(), { now: NOW + RESIDUE_TTL_MS + 1, residues: 0, removed: true })
 restartCell('殘留（無編號、未超過 24 小時）：重啟後保留', withResidue(), { now: NOW + 1000, residues: 1, removed: false })
-restartCell('殘留（有編號）：重啟後再關一次', withResidue({ id: 't9', outstanding: false }), { kinds: ['close'], residues: 1 })
+restartCell('殘留（有編號）：重啟後先查清單（不直接關），找到才關', withResidue({ id: 't9', outstanding: false }), { kinds: ['list'], residues: 1 })
 
 test('restart 之後 S5 的殘留不會因 24 小時規則動到新通道的資料夾', () => {
   const before = model('unknown', { rec: unknownRec({ dir: DIR }), residues: [residue({ dir: RESIDUE_DIR })] })
@@ -297,4 +297,62 @@ test('同一個終端機的 close 結果只影響它自己的紀錄：編號不�
   const r = step(model('closing', { rec: closingRec() }), { t: 'closeOk', id: 'other' }, NOW)
   assert.equal(r.model.phase, 'closing')
   assert.equal(r.acts.some((a) => a.k === 'remove'), false)
+})
+
+// ---- Round ten: the four timing issues from the coordinator ----
+
+// Item 1: a list answer for an open never re-enters or re-opens while a close is running; the last action wins.
+const openListNo: Ev = { t: 'listed', target: 'main', key: 't1', found: 'no', purpose: 'open', id: 't1' }
+const openListYes: Ev = { t: 'listed', target: 'main', key: 't1', found: 'yes', purpose: 'open', id: 't1' }
+const openListUnknown: Ev = { t: 'listed', target: 'main', key: 't1', found: 'unknown', purpose: 'open', id: 't1' }
+check('項目1 closing 中，open 的清單說還在：忽略，不切回已開', model('closing', { rec: closingRec() }), openListYes, { phase: 'closing', note: 'ignored', kinds: [], removed: false })
+check('項目1 closing 中，open 的清單讀不到：忽略，仍在關閉中', model('closing', { rec: closingRec() }), openListUnknown, { phase: 'closing', note: 'ignored', kinds: [], removed: false })
+check('項目1 closing 中，open 的清單沒有、沒有要求開啟：釋放，不重開', model('closing', { rec: closingRec() }), openListNo, { phase: 'off', note: 'gone', kinds: [], removed: true, recNull: true })
+check('項目1 closing 中，open 的清單沒有、有要求開啟：只重開一次', model('closing', { rec: closingRec(), openWanted: true }), openListNo, { phase: 'off', kinds: ['reopen'], removed: true })
+test('項目1 closeFailed 按開、再按關、清單說不在：不重開（最後一次是關）', () => {
+  const a = step(model('closeFailed', { rec: failedRec() }), openE, NOW)
+  const b = step(a.model, closeE, NOW)
+  const c = step(b.model, openListNo, NOW)
+  assert.equal(c.model.phase, 'off')
+  assert.deepEqual(c.acts.filter((x) => x.k === 'reopen'), [])
+})
+test('項目1 open 中按開、清單說不在：只重開一次（不重複）', () => {
+  const r = step(model('open', { rec: openedRec() }), openE, NOW)
+  const c = step(r.model, openListNo, NOW)
+  assert.deepEqual(c.acts.filter((x) => x.k === 'reopen').length, 1)
+})
+
+// Item 3: a close cancels an open whose guard folder is not yet written; the guard answer must match the open's nonce.
+test('項目3 關閉取消未完成的防護（preparing）：清掉 preparing，回報 openCancelled', () => {
+  const r = step(model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), closeE, NOW)
+  assert.equal(r.model.preparing, null)
+  assert.equal(r.acts.some((a) => a.k === 'note' && a.code === 'openCancelled'), true)
+  assert.deepEqual(r.acts.filter((a) => a.k === 'create'), [])
+})
+check('項目3 guardOk 的 nonce 不符（舊的防護）：不建立，丟掉資料夾', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardOk', nonce: NONCE, dir: DIR }, { phase: 'off', kinds: [], removed: true, recNull: true })
+check('項目3 guardOk 在取消後到達（沒有 preparing）：不建立，丟掉資料夾', model('off'), { t: 'guardOk', nonce: OTHER, dir: DIR }, { phase: 'off', kinds: [], removed: true, recNull: true })
+check('項目3 guardFail 的 nonce 不符：不改 preparing', model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardFail', nonce: NONCE }, { phase: 'off', note: 'ignored', kinds: [] })
+test('項目3 guardFail 的 nonce 不符：preparing 保留', () => {
+  const r = step(model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), { t: 'guardFail', nonce: NONCE }, NOW)
+  assert.deepEqual(r.model.preparing, { nonce: OTHER, ws: 'w1' })
+})
+test('項目3 取消後再按開：新的 open 用新的 nonce 寫防護', () => {
+  const a = step(model('off', { preparing: { nonce: OTHER, ws: 'w1' } }), closeE, NOW)
+  const b = step(a.model, { t: 'open', nonce: 'cccccccd', ws: 'w1' }, NOW)
+  assert.deepEqual(b.acts.filter((x) => x.k === 'guard'), [{ k: 'guard', nonce: 'cccccccd', ws: 'w1' }])
+})
+
+// Item 4: a residue whose close failed or timed out is checked in the list; if it is gone (closed by hand), it is released.
+check('項目4 殘留的關閉失敗：查清單（不再什麼都不做）', withResidue({ id: 't9', outstanding: false }), { t: 'closeFail', id: 't9' }, { note: 'residueCloseFailed', kinds: ['list'], removed: false, residues: 1 })
+check('項目4 殘留的關閉逾時：查清單', withResidue({ id: 't9', outstanding: false }), { t: 'closeTimeout', id: 't9' }, { note: 'residueCloseFailed', kinds: ['list'], removed: false, residues: 1 })
+check('項目4 殘留的清單沒有（已在 Orca 手動關掉）：刪殘留與資料夾', withResidue({ id: 't9', outstanding: false, closeFailed: true }), { t: 'listed', target: 'residue', key: 'cccccccc', found: 'no', purpose: 'residueCheck' }, { note: 'residueGone', removed: true, residues: 0 })
+check('項目4 殘留的清單沒有（重啟後）：刪殘留與資料夾', withResidue({ id: 't9', outstanding: false }), { t: 'listed', target: 'residue', key: 'cccccccc', found: 'no', purpose: 'residue' }, { note: 'residueGone', removed: true, residues: 0 })
+check('項目4 殘留的清單還有：保留、關閉失敗，不再自動重試', withResidue({ id: 't9', outstanding: false, closeFailed: true }), { t: 'listed', target: 'residue', key: 'cccccccc', found: 'yes', id: 't9', purpose: 'residueCheck' }, { note: 'residueCloseFailed', kinds: [], removed: false, residues: 1 })
+check('項目4 殘留的清單讀不到：保留', withResidue({ id: 't9', outstanding: false, closeFailed: true }), { t: 'listed', target: 'residue', key: 'cccccccc', found: 'unknown', purpose: 'residueCheck' }, { note: 'ignored', kinds: [], removed: false, residues: 1 })
+test('項目1 closeFailed 按開，之後關閉檢查說不在：開的請求保留，釋放後只重開一次', () => {
+  const a = step(model('closeFailed', { rec: failedRec() }), openE, NOW)
+  assert.equal(a.model.openWanted, true)
+  const b = step(a.model, { t: 'listed', target: 'main', key: 't1', found: 'no', purpose: 'closeCheck', id: 't1' }, NOW)
+  assert.equal(b.model.phase, 'off')
+  assert.deepEqual(b.acts.filter((x) => x.k === 'reopen').length, 1)
 })

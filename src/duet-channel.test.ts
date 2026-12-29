@@ -18,7 +18,7 @@ import { slash } from './duet-guard'
 import { duetText } from './status-label'
 
 const LOCALES = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
-const ALL_CODES = ['title', 'trust', 'consent', 'spawn', 'missing', 'old', 'noWorkspace', 'workspaceMissing', 'workspaceAmbiguous', 'openFailed', 'noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'checkingCreate', 'closingWillOpen', 'closing', 'closeFailedStill', 'stillThere', 'cannotCheck', 'notFoundYet', 'createFailed', 'createNoId', 'closeUnknown', 'residueKept', 'residueCloseFailed', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'confirmKeep', 'confirmKeepNote']
+const ALL_CODES = ['title', 'trust', 'consent', 'spawn', 'missing', 'old', 'noWorkspace', 'workspaceMissing', 'workspaceAmbiguous', 'openFailed', 'noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'checkingCreate', 'closingWillOpen', 'closing', 'closeFailedStill', 'stillThere', 'cannotCheck', 'notFoundYet', 'createFailed', 'createNoId', 'closeUnknown', 'residueKept', 'residueCloseFailed', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'confirmKeep', 'confirmKeepNote', 'openCancelled']
 const NOTICES = ['noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'checkingCreate', 'closingWillOpen', 'closing', 'closeFailedStill', 'stillThere', 'cannotCheck', 'notFoundYet', 'createFailed', 'createNoId', 'closeUnknown', 'residueKept', 'residueCloseFailed', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'confirmKeep', 'confirmKeepNote']
 const FAKE_ORCA = 'C:/fake/orca.exe'
 

@@ -59,6 +59,7 @@ const WARN_CODES: ReadonlySet<string> = new Set([
   'closeFailed',
   'closeUnknown',
   'residueKept',
+  'openCancelled',
   'residueCloseFailed',
   'recordFailed',
   'openFailed',
@@ -272,6 +273,8 @@ export function createDuetChannel(host: DuetHost) {
   /** The first answer of the create that the guard step started, so the guard step can wait for it. */
   let createOutcome: Promise<DuetResult> | null = null
   let activeWatch = 0
+  /** Counts every close request. An open that started before a close does not open after its precheck. */
+  let intent = 0
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const removeFolder = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
   const callMs = host.callTimeoutMs ?? CALL_MS
@@ -367,7 +370,10 @@ export function createDuetChannel(host: DuetHost) {
     for (const a of acts) execute(a)
     await sweepTrash()
     publish()
-    return result(recordFailed ? 'recordFailed' : code)
+    const out = result(recordFailed ? 'recordFailed' : code)
+    // A warning is logged too, so an open that a later step undoes (a reopen, say) still has its reason on record.
+    if (!out.ok) host.log('duet: ' + out.message)
+    return out
   }
 
   function dispatch(ev: Ev): Promise<DuetResult> {
@@ -411,12 +417,11 @@ export function createDuetChannel(host: DuetHost) {
         void open(lastFirstMate)
         return
       case 'closeResidues':
+        // Every residue is checked in the list first, as after a restart: a terminal closed by hand is released, not closed.
         for (const r of model.residues) {
-          if (r.id) startClose(r.id)
-          else
-            void lookup(r.ws, undefined, r.nonce).then((hit) =>
-              dispatch({ t: 'listed', target: 'residue', key: r.nonce, purpose: 'residue', found: hit.found, id: hit.id })
-            )
+          void lookup(r.ws, r.id ?? undefined, r.nonce).then((hit) =>
+            dispatch({ t: 'listed', target: 'residue', key: r.nonce, purpose: 'residue', found: hit.found, id: hit.id ?? r.id ?? undefined })
+          )
         }
         return
     }
@@ -440,11 +445,11 @@ export function createDuetChannel(host: DuetHost) {
   async function writeGuardFor(nonce: string): Promise<DuetResult> {
     const p = prepared.get(nonce)
     createOutcome = null
-    if (!p) return dispatch({ t: 'guardFail' })
+    if (!p) return dispatch({ t: 'guardFail', nonce })
     try {
       const guard = host.writeGuard ? host.writeGuard(p.boss, p.orca) : writeGuardDir(p.boss, p.orca)
       p.command = channelCommand(p.sessionName, guard.settings)
-      const reply = await dispatch({ t: 'guardOk', dir: guard.dir })
+      const reply = await dispatch({ t: 'guardOk', nonce, dir: guard.dir })
       return reply.message === 'opening' && createOutcome ? createOutcome : reply
     } catch (error) {
       prepared.delete(nonce)
@@ -456,7 +461,7 @@ export function createDuetChannel(host: DuetHost) {
           await sweepTrash()
         })
       }
-      return dispatch({ t: 'guardFail' })
+      return dispatch({ t: 'guardFail', nonce })
     }
   }
 
@@ -580,6 +585,7 @@ export function createDuetChannel(host: DuetHost) {
   /** Opens the channel, or shows its terminal when it is already open. The boss bot is the setting, else
    *  `firstMate`, else the first mate remembered by the panel. */
   async function open(firstMate = ''): Promise<DuetResult> {
+    const mine = intent
     await ready()
     if (firstMate) lastFirstMate = firstMate
     if (model.phase === 'off' && !model.preparing) {
@@ -587,6 +593,10 @@ export function createDuetChannel(host: DuetHost) {
       if (pre instanceof DuetError) {
         host.log('duet: ' + pre.message)
         return result(pre.message)
+      }
+      if (intent !== mine) {
+        host.log('duet: open cancelled by a close during its settings check')
+        return result('openCancelled')
       }
       const nonce = randomBytes(4).toString('hex')
       prepared.set(nonce, pre)
@@ -603,10 +613,12 @@ export function createDuetChannel(host: DuetHost) {
     return out
   }
 
-  /** Closes the channel's terminal. A close asked during an open is applied when that open's answer arrives. */
-  async function close(): Promise<DuetResult> {
-    await ready()
-    return dispatch({ t: 'close' })
+  /** Closes the channel's terminal. A close asked during an open is applied when that open's answer arrives. Dispatched
+   *  at once when the model is loaded, so it queues ahead of any guard answer that is still on its way. */
+  function close(): Promise<DuetResult> {
+    intent++
+    if (loaded) return dispatch({ t: 'close' })
+    return ready().then(() => dispatch({ t: 'close' }))
   }
 
   /** The person confirms, in Orca, that the channel's terminal is closed. The list is read first: a terminal that
