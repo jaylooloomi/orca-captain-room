@@ -498,7 +498,15 @@ test('random fake-clock host checks four safety rules across 20 seeds', async ()
       let lastClose = false,
         createdAtClose = 0
       const save = h.storageSet
+      // A refused write leaves disk behind the decision made during confirmation.
+      let confirming = false
+      const dismissedDuringConfirm = new Set<string>()
       h.storageSet = async (k, v) => {
+        if (confirming && k === KEY) {
+          for (const row of JSON.parse(String(v)).entries) {
+            if (row.dismissed) dismissedDuringConfirm.add(row.dir)
+          }
+        }
         if (random() < 20) await sleep(10)
         if (random() < 6) throw Error('write')
         return save(k, v)
@@ -575,13 +583,16 @@ test('random fake-clock host checks four safety rules across 20 seeds', async ()
           }
           if (random() < 20 && w.live.size) {
             const before = new Set(w.removed)
+            dismissedDuringConfirm.clear()
+            confirming = true
             const confirmed = channel.confirmClosed()
             for (let i = 0; i < 25; i++) await tick()
             await confirmed
+            confirming = false
             for (const id of w.live.keys()) {
               const e = w.entries().find((x: { dir: string }) => x.dir === folders.get(id))
-              if (e?.dismissed) exceptions.add(id)
               const dir = folders.get(id)!
+              if (e?.dismissed || dismissedDuringConfirm.has(dir)) exceptions.add(id)
               if (!before.has(dir) && w.removed.includes(dir)) {
                 // The last persisted snapshot can predate a failed save. Only a manual
                 // confirmation with an unrecognizable title may release a live folder.
