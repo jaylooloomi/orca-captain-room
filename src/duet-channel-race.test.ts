@@ -8,7 +8,7 @@ const TRUST = 'Trust C:/x? [y/N]'
 const READY = 'https://claude.ai/code/session_1'
 const MISSING = "claude : The term 'claude' is not recognized"
 
-function scripted() {
+function scripted(callTimeoutMs?: number) {
   const store = new Map<string, unknown>()
   const live = new Set<string>()
   const lines = new Map<string, string[]>()
@@ -19,19 +19,26 @@ function scripted() {
   const waits: Array<() => void> = []
   let next = 0
   let gateRead: Promise<void> | null = null
-  let gateCreate: Promise<void> | null = null
+  let gateCreate: { gate: Promise<void>; opens: boolean } | null = null
   const host: DuetHost = {
+    callTimeoutMs,
     call: async (method, params) => {
       const p = (params ?? {}) as { terminalId?: string }
       if (method === 'settings.get') return { settings: { duetWorkspace: 'duet' } }
       if (method === 'workspace.list') return { workspaces: [{ id: 'w1', name: 'duet' }] }
       if (method === 'terminal.create') {
-        if (gateCreate) {
-          const g = gateCreate
-          gateCreate = null
-          await g
-        }
         const id = 't' + ++next
+        if (gateCreate) {
+          // A held create either opens its terminal before it answers (opens) or never opens one.
+          const { gate, opens } = gateCreate
+          gateCreate = null
+          if (opens) {
+            live.add(id)
+            created.push(id)
+          }
+          await gate
+          return { terminalId: id }
+        }
         live.add(id)
         created.push(id)
         return { terminalId: id }
@@ -94,12 +101,14 @@ function scripted() {
       })
       return () => release()
     },
-    /** The next terminal create waits until the returned function is called. */
-    holdNextCreate(): () => void {
+    /** The next terminal create waits until the returned function is called. With opens, the terminal is running
+     *  while the create is still waiting, as when Orca is slow to answer. */
+    holdNextCreate(opens = true): () => void {
       let release: () => void = () => undefined
-      gateCreate = new Promise<void>((resolve) => {
+      const gate = new Promise<void>((resolve) => {
         release = () => resolve()
       })
+      gateCreate = { gate, opens }
       return () => release()
     }
   }
@@ -183,4 +192,71 @@ test('Duet 開啟途中按關閉：關閉排在開啟之後，新開的終端機
   assert.equal(h.store.get('duet.terminal'), undefined)
   assert.equal(h.store.get('duet.guardDir'), undefined)
   assert.equal(duet.state(), 'off')
+})
+
+test('Duet 紅燈還沒被監看讀到就重試：舊終端機仍會被關掉，舊監看之後不碰新終端機（R1 小修 4）', async () => {
+  const h = scripted()
+  h.lines.set('t1', [MISSING])
+  const duet = createDuetChannel(h.host)
+  assert.equal((await duet.open('Boss')).message, 'starting')
+  const oldDir = h.store.get('duet.guardDir') as string
+  h.lines.set('t2', [READY])
+  assert.equal((await duet.open('Boss')).message, 'starting', 'a retry before the watch has read the red light')
+  assert.deepEqual(h.closed, ['t1'], 'the red terminal is closed first')
+  assert.deepEqual(h.created, ['t1', 't2'])
+  assert.equal(h.store.get('duet.terminal'), 't2')
+  assert.equal(h.removed.includes(oldDir), true, 'the old folder is removed')
+  const before = h.reads.length
+  await h.tick()
+  assert.equal(h.reads.slice(before).every((r) => r === 't2'), true, 'the old watch reads nothing after the retry')
+  assert.equal(duet.state(), 'ready', 'the new terminal is watched and turns green')
+  await duet.close()
+})
+
+test('Duet 開、關、再開連按：最後一次按的開啟生效，不共用前面排隊中的開啟（R1 小修 2）', async () => {
+  const h = scripted()
+  const duet = createDuetChannel(h.host)
+  const [first, closing, last] = await Promise.all([duet.open('Boss'), duet.close(), duet.open('Boss')])
+  assert.equal(first.message, 'starting')
+  assert.equal(closing.message, 'closed')
+  assert.equal(last.message, 'starting', 'the last open is not lost to the close')
+  assert.deepEqual(h.created, ['t1', 't2'])
+  assert.equal(h.store.get('duet.terminal'), 't2')
+  assert.equal(duet.state(), 'starting', 'the light shows the channel that is open')
+  await duet.close()
+})
+
+test('Duet 連點兩次開啟仍只開一個終端機（R1 小修 2）', async () => {
+  const h = scripted()
+  const duet = createDuetChannel(h.host)
+  const [a, b] = await Promise.all([duet.open('Boss'), duet.open('Boss')])
+  assert.equal(a.message, 'starting')
+  assert.equal(b.message, 'starting')
+  assert.deepEqual(h.created, ['t1'], 'only one terminal')
+  await duet.close()
+})
+
+test('Duet terminal.create 不回應，但終端機其實已開：找回這個終端機並追蹤，之後仍可關閉（小修 3）', async () => {
+  const h = scripted(20)
+  const duet = createDuetChannel(h.host)
+  h.holdNextCreate(true)
+  const opened = await duet.open('Boss')
+  assert.equal(opened.message, 'starting', 'the open recovers the terminal that opened')
+  assert.equal(h.store.get('duet.terminal'), 't1', 'the recovered terminal is tracked')
+  assert.equal(h.live.has('t1'), true)
+  assert.equal((await duet.close()).message, 'closed', 'a later close still works')
+  assert.deepEqual(h.closed, ['t1'])
+  assert.equal(h.live.size, 0)
+})
+
+test('Duet terminal.create 不回應且終端機沒開：逾時後不卡住，之後的關閉仍會執行，資料夾被移除（小修 3）', async () => {
+  const h = scripted(20)
+  const duet = createDuetChannel(h.host)
+  const release = h.holdNextCreate(false)
+  const opened = await duet.open('Boss')
+  assert.equal(opened.ok, false, 'the open fails with a message, it does not hang')
+  assert.equal(opened.message, 'openFailed')
+  assert.equal(h.removed.length, 1, 'the folder of the create that never opened is removed')
+  assert.equal((await duet.close()).message, 'closed', 'the close after the stuck create still runs')
+  release()
 })

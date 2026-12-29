@@ -287,15 +287,14 @@
       [data-duet="ready"] .duetDot { background: #2e9e5b; }
       [data-duet="waiting"] .duetDot { background: #d89614; }
       [data-duet="failed"] .duetDot { background: var(--red); }
-      /* The reason for a failed click, under the light. Absolutely placed, so no other element moves. Long text
-         wraps inside the chip's width instead of being cut off; .alert gives it the panel's notice colour. */
+      /* The reason for a failed click: a full-width row under the header, in the normal flow. Long text wraps
+         onto more lines and the rows below move down; nothing in the header moves. While empty it has no height,
+         and it is never display:none, so role=status stays in place. .alert gives it the panel's notice colour. */
       .duetReason {
-        position: absolute; top: calc(100% + 4px); right: 0; z-index: 2;
-        width: max-content; max-width: min(240px, 90vw);
-        background: var(--bg); font-size: 12px; line-height: 1.35; opacity: 1;
+        flex: none; font-size: 12px; line-height: 1.35;
         overflow-wrap: anywhere; white-space: normal; text-align: start;
       }
-      .duetReason:empty { display: none; }
+      .duetReason:not(:empty) { padding: 4px 10px 6px; }
 
       time {
         font-size: 11px;

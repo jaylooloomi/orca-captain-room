@@ -32,6 +32,8 @@ export const DUET_SETTINGS = {
 const DEFAULT_SESSION = 'Orca Boss Channel'
 const WATCH_MS = 3000
 const WATCH_TRIES = 40
+/** How long one host call may take before the channel stops waiting for it. */
+const CALL_MS = 15000
 
 /** Keep only characters that PowerShell and bash read as plain text inside double quotes. Used for the
  *  session name only, because that name is typed into the terminal's command line. */
@@ -96,6 +98,9 @@ export class DuetError extends Error {
   dir?: string
 }
 
+/** A host call that did not answer in time. The call may still finish later. */
+export class CallTimeout extends Error {}
+
 export interface DuetHost {
   call(method: string, params?: unknown): Promise<unknown>
   storageGet(key: string): Promise<unknown>
@@ -112,6 +117,8 @@ export interface DuetHost {
   /** Removes a guard folder. Only called for folders isGuardFolder accepts. */
   removeDir?(dir: string): void
   wait?(ms: number): Promise<void>
+  /** How long one host call may take. The default is CALL_MS. */
+  callTimeoutMs?: number
 }
 
 const guardNames = ['settings.json', 'duet-orca.js', 'duet-guard.js'] as const
@@ -180,6 +187,17 @@ export function createDuetChannel(host: DuetHost) {
   let inFlight = 0
   const wait = host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const removeFolder = host.removeDir ?? ((dir: string) => rmSync(dir, { recursive: true, force: true }))
+  const callMs = host.callTimeoutMs ?? CALL_MS
+
+  /** Every host call waits at most callMs. A call that does not answer in time rejects with CallTimeout. The call
+   *  itself may still finish later, so a caller that creates something checks what exists before it decides. */
+  function call(method: string, params?: unknown): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new CallTimeout(method + ' did not answer')), callMs)
+    })
+    return Promise.race([host.call(method, params), late]).finally(() => clearTimeout(timer))
+  }
 
   interface Result {
     ok: boolean
@@ -198,20 +216,23 @@ export function createDuetChannel(host: DuetHost) {
   function serial<T>(run: () => Promise<T>): Promise<T> {
     inFlight++
     const result = chain.then(run)
+    // The count drops inside the callbacks of `result` itself, so it is already right when a caller that awaits
+    // `result` continues.
     const settled = result.then(
-      () => undefined,
-      () => undefined
+      () => {
+        inFlight--
+      },
+      () => {
+        inFlight--
+      }
     )
     chain = settled
-    void settled.then(() => {
-      inFlight--
-    })
     return result
   }
 
   async function settings(): Promise<Record<string, unknown>> {
     try {
-      const answer = (await host.call('settings.get')) as { settings?: Record<string, unknown> } | null
+      const answer = (await call('settings.get')) as { settings?: Record<string, unknown> } | null
       return answer?.settings ?? {}
     } catch {
       return {}
@@ -222,7 +243,7 @@ export function createDuetChannel(host: DuetHost) {
    *  channel cannot open inside a project the person did not choose. Names are compared as they are. */
   async function workspaceId(name: string): Promise<string> {
     if (name.trim() === '') throw new DuetError('noWorkspace')
-    const { workspaces } = (await host.call('workspace.list')) as { workspaces: { id: string; name: string }[] }
+    const { workspaces } = (await call('workspace.list')) as { workspaces: { id: string; name: string }[] }
     const hits = workspaces.filter((w) => w.name === name)
     if (hits.length === 1) return hits[0].id
     throw new DuetError(hits.length ? 'workspaceAmbiguous' : 'workspaceMissing')
@@ -233,7 +254,7 @@ export function createDuetChannel(host: DuetHost) {
     const workspace = await host.storageGet(WORKSPACE_KEY)
     if (typeof workspace !== 'string') return false
     try {
-      const { terminals, truncated } = (await host.call('terminal.list', { workspaceId: workspace })) as {
+      const { terminals, truncated } = (await call('terminal.list', { workspaceId: workspace })) as {
         terminals: { id: string }[]
         truncated: boolean
       }
@@ -294,7 +315,7 @@ export function createDuetChannel(host: DuetHost) {
     const value = await host.storageGet(DUET_KEY)
     if (typeof value !== 'string') return null
     try {
-      const { lines } = (await host.call('terminal.read', { terminalId: value, maxLines: 200 })) as { lines: string[] }
+      const { lines } = (await call('terminal.read', { terminalId: value, maxLines: 200 })) as { lines: string[] }
       return { terminalId: value, lines }
     } catch {
       if (await provenGone(value)) {
@@ -316,7 +337,7 @@ export function createDuetChannel(host: DuetHost) {
       if (!current()) return
       let lines: string[]
       try {
-        ;({ lines } = (await host.call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
+        ;({ lines } = (await call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
       } catch {
         if (!current()) return
         if (await provenGone(terminalId)) {
@@ -331,10 +352,23 @@ export function createDuetChannel(host: DuetHost) {
       set(next)
       if (DUET_ASKS.includes(next) && asked !== next) {
         asked = next
-        await host.call('terminal.focus', { terminalId }).catch(() => undefined)
+        await call('terminal.focus', { terminalId }).catch(() => undefined)
       }
       if (!current()) return
       if (next === 'ready' || next === 'missing' || next === 'old') return
+    }
+  }
+
+  /** The ids of the terminals in a workspace, or null when the list cannot be read or is cut short. */
+  async function terminalIds(workspace: string): Promise<string[] | null> {
+    try {
+      const { terminals, truncated } = (await call('terminal.list', { workspaceId: workspace })) as {
+        terminals: { id: string }[]
+        truncated: boolean
+      }
+      return truncated ? null : terminals.map((t) => t.id)
+    } catch {
+      return null
     }
   }
 
@@ -345,13 +379,13 @@ export function createDuetChannel(host: DuetHost) {
         const stale = running.lines ? readDuetState(running.lines) : null
         if (stale !== 'missing' && stale !== 'old') {
           if (running.lines) set(readDuetState(running.lines))
-          await host.call('terminal.focus', { terminalId: running.terminalId }).catch(() => undefined)
+          await call('terminal.focus', { terminalId: running.terminalId }).catch(() => undefined)
           return { ok: true, message: 'shown', state }
         }
         // claude was missing or too old in that terminal. Close it before opening a new one, so a retry after
         // the fix does not leave two. If it cannot be closed, say so and open nothing.
         try {
-          await host.call('terminal.close', { terminalId: running.terminalId })
+          await call('terminal.close', { terminalId: running.terminalId })
         } catch {
           if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
         }
@@ -384,17 +418,36 @@ export function createDuetChannel(host: DuetHost) {
         }
         throw error
       }
+      const before = await terminalIds(target)
       let terminalId: string
       try {
-        ;({ terminalId } = (await host.call('terminal.create', {
+        ;({ terminalId } = (await call('terminal.create', {
           workspaceId: target,
           title: 'Duet',
           command: channelCommand(String(cfg[DUET_SETTINGS.sessionName] ?? ''), guard.settings)
         })) as { terminalId: string })
       } catch (error) {
-        await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
-        await sweep()
-        throw error
+        if (!(error instanceof CallTimeout)) {
+          await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
+          await sweep()
+          throw error
+        }
+        // The create did not answer in time, but the terminal may have opened. A terminal that is new in this
+        // workspace is the one this open made, so it is tracked. If none is new and the list could be read, nothing
+        // opened and the folder is removed. Otherwise the state is unknown: the folder stays, because a terminal may
+        // be using it, and the person is told to check.
+        const after = await terminalIds(target)
+        const fresh = before && after ? after.filter((id) => !before.includes(id)) : null
+        if (fresh?.length === 1) {
+          terminalId = fresh[0]
+          host.log('duet: terminal.create did not answer in time; tracking the new terminal ' + terminalId)
+        } else if (fresh?.length === 0) {
+          await host.storageSet(PENDING_KEY, [...(await pendingDirs()), guard.dir])
+          await sweep()
+          throw error
+        } else {
+          throw new DuetError('createUnknown')
+        }
       }
       try {
         await host.storageSet(DIR_KEY, guard.dir)
@@ -404,7 +457,7 @@ export function createDuetChannel(host: DuetHost) {
         // The terminal runs but is not fully saved. If it closes, forget what was saved and queue its folder.
         // If it does not close, the saved keys stay, so the terminal is still tracked.
         try {
-          await host.call('terminal.close', { terminalId })
+          await call('terminal.close', { terminalId })
           await host.storageDelete(DIR_KEY).catch(() => undefined)
           await host.storageDelete(DUET_KEY).catch(() => undefined)
           await host.storageDelete(WORKSPACE_KEY).catch(() => undefined)
@@ -416,7 +469,7 @@ export function createDuetChannel(host: DuetHost) {
         throw error
       }
       set('starting')
-      await host.call('terminal.focus', { terminalId }).catch(() => undefined)
+      await call('terminal.focus', { terminalId }).catch(() => undefined)
       void watch(terminalId, guard.dir)
       return { ok: true, message: 'starting', state }
     } catch (error) {
@@ -430,10 +483,11 @@ export function createDuetChannel(host: DuetHost) {
    *  The boss bot is the setting, else `firstMate`, else the first mate remembered by the panel. */
   function open(firstMate = ''): Promise<Result> {
     if (opening) return opening
-    opening = serial(() => openOnce(firstMate)).finally(() => {
-      opening = null
+    const op: Promise<Result> = serial(() => openOnce(firstMate)).finally(() => {
+      if (opening === op) opening = null
     })
-    return opening
+    opening = op
+    return op
   }
 
   /** The panel tells the worker which pinned bot is the first mate, so the command palette can use it. */
@@ -445,11 +499,13 @@ export function createDuetChannel(host: DuetHost) {
   /** Closes the saved terminal. It waits for an open that is still running, so the terminal that open creates is
    *  closed too. A watch of the closed terminal is stopped before its record is cleared. */
   function close(): Promise<Result> {
+    // A close asked for now runs before any open asked later, so a later open does not share an earlier open's result.
+    opening = null
     return serial(async (): Promise<Result> => {
       const running = await saved()
       if (running) {
         try {
-          await host.call('terminal.close', { terminalId: running.terminalId })
+          await call('terminal.close', { terminalId: running.terminalId })
         } catch {
           if (!(await provenGone(running.terminalId))) return { ok: false, message: 'closeFailed', state }
         }
@@ -479,7 +535,7 @@ export function createDuetChannel(host: DuetHost) {
     const dir = typeof dirValue === 'string' ? dirValue : undefined
     let lines: string[]
     try {
-      ;({ lines } = (await host.call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
+      ;({ lines } = (await call('terminal.read', { terminalId, maxLines: 200 })) as { lines: string[] })
     } catch {
       if (!(await provenGone(terminalId))) return state
       await serial(() => forgetRecordNow(terminalId, dir))

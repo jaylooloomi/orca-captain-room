@@ -95,10 +95,6 @@ function duetButton(parent, firstMate) {
   }, 'duetButton')
   n.append(glyph('claude'))
   el('i', n, 'duetDot')
-  // Beside the light, not in the flow of the chip, so no other element moves. role=status makes a screen reader
-  // announce a new reason; a reason that is already there when the panel is drawn again is shown again.
-  const reason = el('small', parent, 'duetReason alert', duetFailure)
-  reason.setAttribute('role', 'status')
   paintDuet(n)
   return n
 }
@@ -1456,6 +1452,10 @@ function render() {
     s.dataset.tip = settings
     s.setAttribute('aria-label', settings)
     s.style.marginLeft = 'auto'
+    // The reason for a failed click goes on its own row under the header. It is not inside the header, which clips
+    // what overflows it. The row always exists, so role=status is in place; while empty it takes no height.
+    const reason = el('div', root, 'duetReason alert', duetFailure)
+    reason.setAttribute('role', 'status')
     const nav = el('nav', root)
     modes.forEach((name, i) => {
       {
