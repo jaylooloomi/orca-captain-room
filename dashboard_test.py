@@ -116,7 +116,7 @@ with sync_playwright() as engine:
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
-    if(k==="captain.duet.open"&&window.duetReply)return window.duetReply;
+    if(k==="captain.duet.open"&&window.duetReply){window.duetOpenCalls=(window.duetOpenCalls||0)+1;return window.duetReply}
     if(k.startsWith("captain.duet."))return {ok:true};
     window.last=v;return {ok:true}
     }}})
@@ -1198,6 +1198,45 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
             assert status.evaluate(FIT)=="",(width,text,status.evaluate(FIT))
             assert boxes()==before,("another element moved",width,text,before,boxes())
             duet.close()
+    # The badge hangs on the first mate's avatar. A click on the avatar away from the badge still opens the first mate
+    # and never the channel; a click on the badge only opens the channel; in edit mode (where the badge is not shown)
+    # the remove button is the element under the pointer and removes the first mate.
+    for width in (320, 900):
+        duet=browser.new_page(locale="zh-TW",viewport=dict(width=width,height=800))
+        duet.add_init_script(fixture+";window.duetReply={ok:true,state:'starting'}")
+        duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
+        duet.wait_for_selector(".duetBadge")
+        # The badge hangs on the avatar image's lower-right corner. The button is wider (it holds the name), so measure the image.
+        avatar=duet.locator(".pins .chip > button:not(.duetBadge) img, .pins .chip > button:not(.duetBadge) .icon").first
+        badge=duet.locator(".chip > .duetBadge").first
+        ab=avatar.bounding_box(); bb=badge.bounding_box()
+        assert ab and bb,(width,ab,bb)
+        assert bb["x"]+bb["width"]>ab["x"]+ab["width"]-2 and bb["y"]+bb["height"]>ab["y"]+ab["height"]/2,("badge not on the lower-right corner",width,ab,bb)
+        topmost=lambda x,y,sel: duet.evaluate("([x,y,s])=>{const e=document.elementFromPoint(x,y);return !!e&&!!e.closest(s)}",[x,y,sel])
+        ax,ay=ab["x"]+4,ab["y"]+4
+        assert topmost(ax,ay,'.pins .chip > button:not(.duetBadge)'),("avatar corner not reachable",width)
+        duet.evaluate("()=>{window.__last=window.last;window.__opens=window.duetOpenCalls||0}")
+        duet.mouse.click(ax,ay)
+        duet.wait_for_function("window.last&&window.last!==window.__last")
+        assert duet.evaluate("window.last.kind==='bot'"),("avatar click did not open the first mate",width)
+        assert duet.evaluate("(window.duetOpenCalls||0)===window.__opens"),("avatar click opened the channel",width)
+        cx,cy=bb["x"]+bb["width"]/2,bb["y"]+bb["height"]/2
+        assert topmost(cx,cy,'.duetBadge'),("badge centre is covered by something else",width)
+        duet.evaluate("()=>{window.__last=window.last;window.__opens=window.duetOpenCalls||0}")
+        duet.mouse.click(cx,cy)
+        duet.wait_for_function("(window.duetOpenCalls||0)===window.__opens+1")
+        assert duet.evaluate("window.last===window.__last"),("badge click also opened the first mate",width)
+        duet.locator(".settingsButton").click()
+        duet.wait_for_selector(".pins .chip .flat")
+        assert duet.locator(".chip > .duetBadge").count()==0,("badge shown in edit mode",width)
+        remove=duet.locator(".pins .chip .flat").first
+        rb=remove.bounding_box()
+        assert rb and topmost(rb["x"]+rb["width"]/2,rb["y"]+rb["height"]/2,'.pins .chip .flat'),("remove button not reachable in edit mode",width,rb)
+        before=duet.evaluate("db.preferences.pins.length")
+        if before>1:
+            remove.click()
+            duet.wait_for_function(f"db.preferences.pins.length==={before-1}")
+        duet.close()
     duet=browser.new_page(locale="zh-TW",viewport=dict(width=320,height=800))
     duet.add_init_script(fixture+";window.duetReply={ok:false,message:'noWorkspace',text:'REASON-NO-WORKSPACE-測試',state:'off'}")
     duet.goto((Path(__file__).parent/"src/dashboard.html").resolve().as_uri()+"#saved")
@@ -1209,7 +1248,7 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
     assert duet.locator(".duetReason").is_visible()
     duet.evaluate("window.duetReply={ok:false,message:'noWorkspace',text:'很長的原因'.repeat(40),state:'off'}")
     duet.locator(".duetBadge").first.click()
-    duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>200")
+    duet.wait_for_function("document.querySelector('.duetReason')?.textContent.length>=200")
     assert duet.locator(".duetReason").evaluate(FIT)=="",duet.locator(".duetReason").evaluate(FIT)
     duet.evaluate("window.duetReply={ok:true,state:'starting'}")
     duet.locator(".duetBadge").first.click()

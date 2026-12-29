@@ -84,7 +84,6 @@ function rememberDuetMate(firstMate) {
 // The badge sits on the first mate's avatar. It is a sibling of the avatar button inside the same chip, so it never
 // nests one button in another.
 function duetBadge(chip, firstMate) {
-  chip.classList.add('hasDuet')
   rememberDuetMate(firstMate)
   const n = btn(chip, '', async () => {
     try {

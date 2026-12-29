@@ -36,7 +36,13 @@ declare module 'node:path' {
   export function isAbsolute(path: string): boolean
 }
 
-declare const process: { env: Record<string, string | undefined>; platform: string; versions: Record<string, string | undefined> }
+declare const process: {
+  env: Record<string, string | undefined>
+  platform: string
+  versions: Record<string, string | undefined>
+  execPath: string
+  cwd(): string
+}
 
 // Used by the tests only (temporary folders and a small SQLite file).
 declare module 'node:fs' {
