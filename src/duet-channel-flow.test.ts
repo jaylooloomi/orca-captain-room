@@ -524,13 +524,22 @@ flow('random fake-clock host checks four safety rules', async (w, h, channel) =>
         await restart
       }
       if (random() < 20 && w.live.size) {
+        const before = new Set(w.removed)
         const confirmed = channel.confirmClosed()
         for (let i = 0; i < 25; i++) await tick()
         await confirmed
         for (const id of w.live.keys()) {
           const e = w.entries().find((x: { dir: string }) => x.dir === folders.get(id))
-          if (!e || e.dismissed) exceptions.add(id)
-          if (!e) released.add(id)
+          if (e?.dismissed) exceptions.add(id)
+          const dir = folders.get(id)!
+          if (!before.has(dir) && w.removed.includes(dir)) {
+            // The last persisted snapshot can predate a failed save. Only a manual
+            // confirmation with an unrecognizable title may release a live folder.
+            assert.equal(w.live.get(id)?.title, 'changed')
+            assert.ok(!e?.id)
+            exceptions.add(id)
+            released.add(id)
+          }
         }
       }
       if (lastClose) {
@@ -547,7 +556,7 @@ flow('random fake-clock host checks four safety rules', async (w, h, channel) =>
         assert.ok(existsSync(folders.get(id)!))
       }
     }
-    console.log('Duet checks', JSON.stringify(counts))
+    console.log('Duet checks', JSON.stringify({ ...counts, manualReleases: released.size }))
     for (const key of ['closed', 'single', 'folder', 'lastClose'] as const) assert.ok(counts[key] > 0)
   } finally {
     globalThis.setTimeout = set
@@ -664,4 +673,54 @@ flow('missing id and duplicate on list never focus arbitrary terminal', async (w
   assert.equal((await c.confirmClosed()).message, 'stillThere')
   await c.close()
   assert.equal(w.live.size, 2)
+})
+
+flow('legacy keys restore a live terminal without opening another', async (w, h, c) => {
+  w.store.set('duet.terminal', w.mk('w1', 'changed'))
+  w.store.set('duet.workspace', 'w1')
+  w.store.set('duet.guardDir', h.writeGuard!('Example', '/fake').dir)
+  await c.open()
+  assert.equal(w.creates.length, 0)
+  assert.equal(w.entries()[0].id, 't1')
+  await c.close()
+  assert.equal(w.removed.length, 1)
+})
+flow('old close failure and saved open request cannot trigger a new create', async (w, h, c) => {
+  w.store.set(
+    KEY,
+    JSON.stringify({
+      phase: 'closeFailed',
+      openWanted: true,
+      residues: [],
+      rec: { id: 'gone', ws: 'w1', nonce: 'old', dir: h.writeGuard!('Example', '/fake').dir }
+    })
+  )
+  await c.refresh()
+  assert.equal(w.creates.length, 0)
+  assert.equal(w.entries().length, 0)
+})
+flow('G2b close by title while create never answers', async (w, h, c) => {
+  w.onCreate = (p) => {
+    w.mk('w1', p.title)
+    return gate<{ terminalId: string }>().promise
+  }
+  await c.open()
+  assert.equal((await c.confirmClosed()).message, 'stillThere')
+  await c.close()
+  assert.equal(w.live.size, 0)
+})
+flow('a late arrival after confirmation cannot touch a newer terminal', async (w, h, c) => {
+  const g = gate<{ terminalId: string }>()
+  const create = w.onCreate
+  w.onCreate = () => g.promise
+  await c.open()
+  await c.confirmClosed()
+  w.onCreate = create
+  await c.open()
+  g.resolve({ terminalId: w.mk('w1', 'late') })
+  await settle()
+  assert.equal(w.live.size, 1)
+  assert.ok(w.live.has('t1'))
+  assert.ok(existsSync(w.dirs[1]))
+  assert.ok(!existsSync(w.dirs[0]))
 })

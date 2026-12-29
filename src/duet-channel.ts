@@ -517,7 +517,7 @@ export function createDuetChannel(host: DuetHost) {
 
   async function open(firstMate = '') {
     const ticket = intent
-    if (opening || closing) return result('retry')
+    if (opening || closing || entries.some((e) => e.closePending)) return result('retry')
     opening = true
     try {
       if (!(await ready())) return result('loadFailed')
