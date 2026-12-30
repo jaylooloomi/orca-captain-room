@@ -32,6 +32,13 @@ const MODEL_KEY = 'duet.channel'
 const MATE_KEY = 'duet.firstMate'
 /** Every guard folder starts with this, and is made directly inside the system temp folder. */
 export const GUARD_PREFIX = 'orca-duet-'
+const COMMAND_MAX = 4096
+
+// mkdtemp appends six characters. Check the actual path again at launch.
+export function sessionNameLimit() {
+  const path = join(tmpdir(), GUARD_PREFIX + 'XXXXXX', 'settings.json')
+  return Math.max(0, Math.min(512, COMMAND_MAX - channelCommand('x', path).length + 1))
+}
 export const DUET_SETTINGS = {
   workspace: 'duetWorkspace',
   bossBot: 'duetBossBot',
@@ -634,6 +641,12 @@ export function createDuetChannel(host: DuetHost) {
       if (ticket !== intent) return result('openCancelled')
       if (pre instanceof DuetError) return result(pre.message)
       const guard = host.writeGuard ? host.writeGuard(pre.boss, pre.orca) : writeGuardDir(pre.boss, pre.orca)
+      const command = channelCommand(pre.sessionName, guard.settings)
+      if (command.length > COMMAND_MAX) {
+        trash.add(guard.dir)
+        await save()
+        return result('sessionTooLong')
+      }
       const e = entry(randomBytes(8).toString('hex'), pre.ws, guard.dir)
       launching = e
       entries.push(e)
@@ -648,7 +661,6 @@ export function createDuetChannel(host: DuetHost) {
         await drop(e)
         return result(ticket !== intent || e.dismissed ? 'openCancelled' : 'recordFailed')
       }
-      const command = channelCommand(pre.sessionName, guard.settings)
       let answer: Promise<unknown>
       try {
         answer = host.call('terminal.create', { workspaceId: e.ws, title: 'Duet ' + e.nonce, command })

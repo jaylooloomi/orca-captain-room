@@ -154,6 +154,17 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         assert before==[n.bounding_box() for n in [workspace,boss,session]]
         assert menu.evaluate("n=>{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight && n.contains(document.elementFromPoint(r.x+10,r.y+20))}")
         setup.screenshot(path=out/f'duet-workspaces-{lang}.png')
+        # Wheel scrolling moves the viewport independently of keyboard focus.
+        menu.hover()
+        setup.mouse.wheel(0, 720)
+        setup.wait_for_function("popup.scrollTop>=700")
+        wheel_top=menu.evaluate('n=>n.scrollTop')
+        assert setup.evaluate("document.activeElement.getBoundingClientRect().bottom<popup.getBoundingClientRect().top")
+        for change in ["workspaces.push('Added')", "workspaces.pop()", "workspaces.shift()"]:
+            setup.evaluate("async()=>{"+change+";await readDuetSetup()}")
+            assert menu.evaluate('n=>n.scrollTop')==wheel_top, change
+            assert setup.evaluate("popup.contains(document.activeElement)&&!document.activeElement.disabled")
+        setup.evaluate("async()=>{workspaces.unshift('orca-duet-channel');await readDuetSetup()}")
         setup.keyboard.press('End')
         assert menu.evaluate("n=>n.scrollTop>0")
         setup.keyboard.press('Enter')
@@ -195,7 +206,8 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
           duetValues[name]='Updated'
           workspaces.splice(5,0,'Added')
           await readDuetSetup()
-          check(popup && document.activeElement.innerText==='Sandbox 40' && popup.scrollTop>=top && popup.innerText.includes('Added'),'live list')
+          check(popup && document.activeElement.innerText==='Sandbox 40' && popup.scrollTop>=top
+            && document.activeElement.getBoundingClientRect().bottom<=popup.getBoundingClientRect().bottom+1 && popup.innerText.includes('Added'),'live list')
           if(popup){
             workspaces.pop()
             await readDuetSetup()
@@ -243,7 +255,7 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         assert setup.evaluate("duetValues.duetSessionName==='Updated'")
         session.blur()
         assert setup.evaluate("async()=>{await setupWrites;return extraWrites===0}")
-        session.fill('x'*4097)
+        session.fill('x'*513)
         session.press('Enter')
         assert setup.locator('[data-error=duetSessionName]').inner_text()
         assert setup.evaluate("duetValues.duetSessionName==='Updated'")

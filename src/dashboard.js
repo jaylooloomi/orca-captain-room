@@ -1350,7 +1350,8 @@ async function readDuetSetup() {
 window.addEventListener('focus', () => { if (editing) void readDuetSetup() })
 
 function settingIssue(key, value) {
-  const limit = key === 'duetBossBot' ? 128 : 4096
+  const limit = key === 'duetBossBot' ? 128 : key === 'duetSessionName' ? (duetSetup?.sessionLimit ?? 512) : 4096
+  if (key === 'duetSessionName' && value.length > limit) return t('DuetShorten') + ' ' + limit
   return value.length > limit || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)
     ? t('DuetInvalid') + ' ' + limit : ''
 }
@@ -1406,6 +1407,10 @@ function syncSettingPicker() {
   const scroll = popup.scrollTop
   const previous = document.activeElement
   const index = [...popup.querySelectorAll('button:enabled')].indexOf(previous)
+  // A wheel scroll can leave keyboard focus outside the viewport.
+  const oldBounds = popup.getBoundingClientRect()
+  const oldRect = previous?.getBoundingClientRect()
+  const wasVisible = index >= 0 && oldRect.bottom > oldBounds.top && oldRect.top < oldBounds.bottom
   popup.dataset.version = version
   popup.replaceChildren()
   const options = []
@@ -1438,6 +1443,7 @@ function syncSettingPicker() {
   if (index < 0) return
   const next = options.find(n => n.value === previous.value) || options[Math.min(index, options.length - 1)]
   next.focus({ preventScroll: true })
+  if (!wasVisible) return
   const rect = next.getBoundingClientRect()
   const bounds = popup.getBoundingClientRect()
   if (rect.bottom > bounds.bottom) popup.scrollTop += rect.bottom - bounds.bottom

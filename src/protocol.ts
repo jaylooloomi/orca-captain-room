@@ -35,6 +35,7 @@ declare module 'orca' {
       output: {
         values: { duetWorkspace: string; duetBossBot: string; duetSessionName: string }
         workspaces: string[]
+        sessionLimit: number
         truncated: boolean
         problem: string
       }

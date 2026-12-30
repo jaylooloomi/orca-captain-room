@@ -132,7 +132,7 @@ test('Duet setup shares the three Orca settings and returns every workspace name
     assert.ok((await read()).problem)
     assert.equal(((await write({ key: 'unrelated', value: 'x' })) as { ok: boolean }).ok, false)
     assert.equal(settings.unrelated, undefined)
-    for (const [key, limit] of Object.entries({ duetWorkspace: 4096, duetBossBot: 128, duetSessionName: 4096 })) {
+    for (const [key, limit] of Object.entries({ duetWorkspace: 4096, duetBossBot: 128, duetSessionName: 512 })) {
       await write({ key, value: 'x'.repeat(limit) })
       assert.equal(settings[key].length, limit)
       for (const value of ['x'.repeat(limit + 1), 'a\nb', 'a\u0080b', 'a\u2028b', 'a\0b']) {

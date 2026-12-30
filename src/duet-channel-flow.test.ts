@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DuetError,
+  channelCommand,
   createDuetChannel,
   DUET_SETTINGS,
   writeGuardDir,
@@ -1132,4 +1133,24 @@ flow('workspace default is exact and never falls back to a focused workspace', a
   w.onCreate = (p) => ({ terminalId: w.mk(p.workspaceId, p.title) })
   await c.open()
   assert.equal(w.live.get('t1')?.ws, 'w1')
+})
+
+flow('Duet checks the full command including the guard path for legacy session names', async (w, h, c) => {
+  const call = h.call
+  const write = h.writeGuard!
+  const path = 'example/'.repeat(33) + 'settings.json'
+  const max = 4096 - channelCommand('x', path).length + 1
+  const settings = { duetWorkspace: 'duet', duetBossBot: 'Example', duetSessionName: '' }
+  h.call = async (m, p) => m === 'settings.get' ? { settings } : call(m, p)
+  h.writeGuard = (b, o) => ({ ...write(b, o), settings: path })
+  for (const size of [4096, max + 1]) {
+    settings.duetSessionName = 'x'.repeat(size)
+    assert.equal((await c.open()).message, 'sessionTooLong')
+    assert.equal(w.creates.length, 0)
+    assert.ok(!existsSync(w.dirs[w.dirs.length - 1]))
+  }
+  settings.duetSessionName = 'x'.repeat(max)
+  w.onCreate = (p) => ({ terminalId: w.mk(p.workspaceId, p.title) })
+  await c.open()
+  assert.equal(w.creates[0].length, 4096)
 })
