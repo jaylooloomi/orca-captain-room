@@ -1,5 +1,5 @@
 import { commandText, duetText, statusAction, startupLanguage, supportedLanguage } from './status-label'
-import { createDuetChannel } from './duet-channel'
+import { createDuetChannel, duetValues, DUET_SETTINGS, workspaceProblem } from './duet-channel'
 import type { PanelView } from './protocol'
 // CaptainRoom worker: wires the real CLI, host API, storage and timers into the refresher
 // (src/refresh.ts), and answers the panel's requests. `activate` takes its I/O as a parameter so
@@ -481,6 +481,22 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     post: (panel) => orca.panels.post('captain.duet', panel),
     log: (message) => orca.log(message),
     text: (code) => duetText(panelLanguage, code)
+  })
+  orca.panels.handle('captain.duet.setup', async () => {
+    const [{ settings }, list] = await Promise.all([
+      orca.host.call('settings.get', {}),
+      orca.host.call('workspace.list', {})
+    ])
+    const values = duetValues(settings)
+    const workspaces = list.workspaces.map((w) => w.name)
+    const code = workspaceProblem(values.duetWorkspace, workspaces, list.truncated)
+    return { values, workspaces, truncated: !!list.truncated, problem: code ? duetText(panelLanguage, code) : '' }
+  })
+  orca.panels.handle('captain.duet.set', async ({ key, value }: { key: string; value: unknown }) => {
+    if (!Object.values(DUET_SETTINGS).some((allowed) => allowed === key) || typeof value !== 'string') {
+      return { ok: false }
+    }
+    return orca.host.call('settings.set', { key, value })
   })
   orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh(), ...(await duet.panelNow()) }))
   orca.panels.handle('captain.duet.firstMate', ({ firstMate }: { firstMate?: string }) => {

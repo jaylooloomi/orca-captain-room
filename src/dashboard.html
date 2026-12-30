@@ -61,6 +61,7 @@
         opacity: 0.69;
       }
       button,
+      .duetSetup input,
       select {
         font: inherit;
         color: inherit;
@@ -514,6 +515,13 @@
         box-shadow: 0 6px 24px #0003;
         padding: 6px;
       }
+      .duetSetup small { display: block; margin: 8px 0 4px; }
+      .duetSetup button, .duetSetup input { width: 100%; min-height: 28px; }
+      .duetSetup input { cursor: text; }
+      .duetSetup button { justify-content: space-between; text-align: start; }
+      .duetSetup button svg { transform: rotate(-90deg); flex: none; }
+      .setupStatus { overflow-wrap: anywhere; font-size: 12px; }
+      .picker [role=option]:disabled { opacity: .65; }
       .picker small {
         display: block;
         padding: 3px 6px;
@@ -535,6 +543,7 @@
         overflow-wrap: anywhere;
         text-align: left;
       }
+      .picker [aria-selected='true'],
       .picker [aria-checked='true'] {
         background: var(--hover);
       }

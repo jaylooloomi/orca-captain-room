@@ -38,6 +38,22 @@ export const DUET_SETTINGS = {
   sessionName: 'duetSessionName'
 } as const
 const DEFAULT_SESSION = 'Orca Boss Channel'
+
+export function duetValues(settings: Record<string, unknown>) {
+  return {
+    duetWorkspace: String(settings.duetWorkspace ?? 'orca-duet-channel'),
+    duetBossBot: String(settings.duetBossBot ?? ''),
+    duetSessionName: String(settings.duetSessionName ?? DEFAULT_SESSION)
+  }
+}
+
+// The setting stores a name. A partial list cannot establish uniqueness.
+export function workspaceProblem(name: string, names: string[], truncated = false) {
+  if (!name.trim()) return 'noWorkspace'
+  if (truncated) return 'setupUnavailable'
+  const count = names.filter((candidate) => candidate === name).length
+  return count === 1 ? '' : count ? 'workspaceAmbiguous' : 'workspaceMissing'
+}
 const WATCH_MS = 3000
 const WATCH_TRIES = 40
 /** How long one host call may take before the channel stops waiting for it. */
@@ -407,10 +423,11 @@ export function createDuetChannel(host: DuetHost) {
 
   async function precheck(): Promise<Prepared | DuetError> {
     try {
-      const answer = (await call('settings.get').catch(() => null)) as { settings?: Record<string, unknown> } | null
-      const cfg = answer?.settings ?? {}
-      const target = await workspaceIdFor(String(cfg[DUET_SETTINGS.workspace] ?? ''))
-      const configured = String(cfg[DUET_SETTINGS.bossBot] ?? '')
+      const answer = (await call('settings.get').catch(() => null)) as { settings?: Record<string, unknown> }
+      if (!answer?.settings) throw new DuetError('setupUnavailable')
+      const cfg = duetValues(answer.settings)
+      const target = await workspaceIdFor(cfg.duetWorkspace)
+      const configured = cfg.duetBossBot
       let boss = ''
       if (configured.trim() !== '') {
         boss = validBoss(configured)
@@ -420,7 +437,7 @@ export function createDuetChannel(host: DuetHost) {
       }
       if (!boss) throw new DuetError('noBoss')
       const orca = host.orcaPath ? host.orcaPath() : resolveOrca()
-      return { ws: target, boss, orca, sessionName: String(cfg[DUET_SETTINGS.sessionName] ?? '') }
+      return { ws: target, boss, orca, sessionName: cfg.duetSessionName }
     } catch (error) {
       if (error instanceof DuetError) return error
       host.log('duet: ' + (error instanceof Error ? error.message : String(error)))
@@ -432,10 +449,19 @@ export function createDuetChannel(host: DuetHost) {
    *  channel cannot open inside a project the person did not choose. Names are compared as they are. */
   async function workspaceIdFor(name: string): Promise<string> {
     if (name.trim() === '') throw new DuetError('noWorkspace')
-    const { workspaces } = (await call('workspace.list')) as { workspaces: { id: string; name: string }[] }
-    const hits = workspaces.filter((w) => w.name === name)
-    if (hits.length === 1) return hits[0].id
-    throw new DuetError(hits.length ? 'workspaceAmbiguous' : 'workspaceMissing')
+    const list = (await call('workspace.list').catch(() => null)) as {
+      workspaces: { id: string; name: string }[]
+      truncated?: boolean
+    }
+    if (!Array.isArray(list?.workspaces)) throw new DuetError('setupUnavailable')
+    const { workspaces, truncated } = list
+    const problem = workspaceProblem(
+      name,
+      workspaces.map((w) => w.name),
+      truncated
+    )
+    if (problem) throw new DuetError(problem)
+    return workspaces.find((w) => w.name === name)!.id
   }
 
   async function lookup(

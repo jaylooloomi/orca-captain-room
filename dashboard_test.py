@@ -47,6 +47,9 @@ for name, state in {"waiting": "waiting", "plain": "waiting", "unavailable": "un
     if not isinstance(fixture, dict) or fixture.get("state") != state:
         raise RuntimeError(f"待答測試資料缺少 {name} 或狀態不符，預期為 {state}")
 
+manifest=json.loads(Path('orca-plugin.json').read_text(encoding='utf8'))
+defaults={s['key']:s['default'] for s in manifest['contributes']['settings']}
+assert defaults['duetWorkspace']=='orca-duet-channel'
 out = Path(tempfile.mkdtemp(prefix="captain-"))
 print(out)
 with sync_playwright() as engine:
@@ -85,6 +88,8 @@ with sync_playwright() as engine:
     mail[5].agents=["claude","codex","gemini","antigravity"]
     mail[5].workerCount=4
     bots[0].workers[0].agent="codex"
+    window.duetValues={duetWorkspace:'orca-duet-channel',duetBossBot:'',duetSessionName:'Orca Boss Channel'}
+    window.workspaces=['orca-duet-channel','Example One','Example Two','Duplicate','Duplicate',...Array.from({length:40},(_,i)=>'Sandbox '+(i+1))]
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
@@ -114,6 +119,8 @@ with sync_playwright() as engine:
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
+    if(k==="captain.duet.setup")return {values:duetValues,workspaces,truncated:false,problem:''}
+    if(k==="captain.duet.set"){duetValues[v.key]=v.value;return {ok:true}}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
     if(k==="captain.duet.open"&&window.duetReply){window.duetOpenCalls=(window.duetOpenCalls||0)+1;return window.duetReply}
@@ -121,6 +128,56 @@ with sync_playwright() as engine:
     window.last=v;return {ok:true}
     }}})
     """
+    # Settings use the same floating picker as the pin list.
+    for lang in ['zh-TW','en']:
+        setup=browser.new_page(locale=lang,viewport=dict(width=420,height=800))
+        setup.set_default_timeout(4000)
+        setup.add_init_script(fixture+'''
+if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.workers.forEach(w=>w.title='Sample task '+i)})''')
+        setup.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
+        setup.locator('.settingsButton').click()
+        workspace=setup.locator('button[data-setting=duetWorkspace]')
+        boss=setup.locator('button[data-setting=duetBossBot]')
+        session=setup.locator('.duetSetup input')
+        setup.wait_for_function("document.querySelector('.duetSetup button')?.innerText.includes('orca-duet-channel')")
+        assert session.input_value()=='Orca Boss Channel'
+        assert setup.evaluate("document.querySelector('[data-setting=duetBossBot]').innerText.includes(bots.find(b=>b.id===prefs.pins[0]).name)")
+        workspace.scroll_into_view_if_needed()
+        setup.screenshot(path=out/f'duet-before-{lang}.png')
+        workspace.focus()
+        before=[n.bounding_box() for n in [workspace,boss,session]]
+        workspace.press('ArrowDown')
+        menu=setup.locator('.picker[role=listbox]')
+        assert menu.locator('[role=option]').count()==46
+        assert menu.locator(':disabled').count()==2
+        assert menu.evaluate("n=>getComputedStyle(n).position==='fixed' && n.scrollHeight>n.clientHeight")
+        assert before==[n.bounding_box() for n in [workspace,boss,session]]
+        assert menu.evaluate("n=>{const r=n.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight && n.contains(document.elementFromPoint(r.x+10,r.y+20))}")
+        setup.screenshot(path=out/f'duet-workspaces-{lang}.png')
+        setup.keyboard.press('End')
+        assert menu.evaluate("n=>n.scrollTop>0")
+        setup.keyboard.press('Enter')
+        setup.wait_for_function("duetValues.duetWorkspace==='Sandbox 40'")
+        boss.click()
+        assert menu.locator('[role=option]').count()==14
+        setup.keyboard.press('ArrowDown')
+        setup.keyboard.press('Enter')
+        setup.wait_for_function("duetValues.duetBossBot===bots[0].name")
+        session.fill('Example session')
+        session.press('Enter')
+        setup.wait_for_function("duetValues.duetSessionName==='Example session'")
+        setup.evaluate("Object.assign(duetValues,{duetWorkspace:'Example Two',duetBossBot:'',duetSessionName:'External edit'});window.dispatchEvent(new Event('focus'))")
+        setup.wait_for_function("document.querySelector('.duetSetup button').innerText==='Example Two'")
+        assert session.input_value()=='External edit'
+        assert setup.evaluate("document.querySelector('[data-setting=duetBossBot]').innerText.includes(bots.find(b=>b.id===prefs.pins[0]).name)")
+        workspace.click()
+        setup.keyboard.press('Escape')
+        assert not menu.count() and workspace.evaluate('n=>n===document.activeElement')
+        workspace.click()
+        setup.keyboard.press('Home')
+        setup.keyboard.press('Enter')
+        setup.wait_for_function("duetValues.duetWorkspace===''")
+        setup.close()
     layout=browser.new_page(locale="zh-TW")
     layout.add_init_script(fixture)
     layout.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
@@ -1076,7 +1133,7 @@ with sync_playwright() as engine:
         return nodes.length>0&&nodes.every(n=>n.src===icons[icon])
       }
       window.retryAvatar=async()=>{
-        const [fn,ms]=[...delays][0]
+        const [fn,ms]=[...delays].find(([fn])=>fn!==readDuetSetup)
         delays.delete(fn)
         await fn()
         return ms
@@ -1112,7 +1169,7 @@ with sync_playwright() as engine:
           window.avatarReply=async()=>({dataUrl:'data:image/png;base64,AA=='})
           await setAvatar('demo-b')
         }""")
-        page.wait_for_function("delays.size===1")
+        page.wait_for_function("[...delays.keys()].filter(fn=>fn!==readDuetSetup).length===1")
         assert page.evaluate("shows('D1')&&picker.isConnected&&document.activeElement===focused")
         page.evaluate("()=>{window.avatarReply=async v=>({dataUrl:v.reload?icons.E1:icons.A1})}")
         assert page.evaluate("retryAvatar()")==5000

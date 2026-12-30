@@ -51,7 +51,15 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 1. 建一個專用的空資料夾，例如 `C:\orca-duet-channel`，把 [CLAUDE.template.md](CLAUDE.template.md) 複製進去、改名為 `CLAUDE.md`。它告訴通道裡的 Claude 能做什麼。注意：範本檔留在 repo 裡不會被載入；複製後的 `CLAUDE.md` 會被 Claude Code 每次開場載入。
 2. 在 Orca 把這個資料夾加成工作區。
 3. 更新船長室外掛後，Orca 會因為權限增加而重新要求同意：增加三項（`terminal:send`、`terminal:read`、`settings:own`），共七項。
-4. 在船長室的外掛設定，把「Duet 工作區」填成第 2 步那個工作區在側欄的名字。**這是必填**：沒填就不開通道，也不會改用目前聚焦的工作區。「老闆 Bot」留空就用固定列第一位大副。
+4. 按船長室齒輪，在下方的「Duet 通道」設定工作區、老闆 Bot 和 Duet 裡看到的名稱。選擇後會寫回 Orca 的外掛設定。名稱輸入後按 Enter 或離開欄位即可儲存。已開啟的通道會在下次建立時套用新設定。
+
+| 欄位 | 預設與選擇方式 |
+| --- | --- |
+| 工作區 | 預設為 `orca-duet-channel`，需自行在 Orca 建立。也可選其他工作區。選「不選擇（停用）」或在外掛設定清空就不開通道。 |
+| 老闆 Bot | 預設使用固定列的第一位大副，選單顯示目前人選。也可指定一位 Bot。 |
+| Duet 裡看到的名稱 | 預設為 `Orca Boss Channel`。 |
+
+工作區以完整名稱比對。找不到、名稱重複或清單被截斷時不會開啟，也不會改用目前聚焦的工作區。請在 Orca 改名或回到船長室設定重新選擇。可用方向鍵移動、Enter 選擇、Esc 關閉選單。
 
 ## 兩層限制
 

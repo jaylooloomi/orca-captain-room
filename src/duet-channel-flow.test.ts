@@ -1108,3 +1108,28 @@ flow('connected ignores a startup read returning after the URL', async (w, h, c)
   assert.equal(c.state(), 'ready')
   assert.equal(focuses, 0)
 })
+
+flow('workspace default is exact and never falls back to a focused workspace', async (w, h, c) => {
+  const call = h.call
+  const settings: Record<string, string> = { duetBossBot: 'Example' }
+  let truncated = false
+  const workspaces = [{ id: 'other', name: 'Other', focused: true }]
+  h.call = async (m, p) =>
+    m === 'settings.get' ? { settings } : m === 'workspace.list' ? { workspaces, truncated } : call(m, p)
+  assert.equal((await c.open()).message, 'workspaceMissing')
+  workspaces.push({ id: 'w1', name: 'orca-duet-channel', focused: false })
+  settings.duetWorkspace = ''
+  assert.equal((await c.open()).message, 'noWorkspace')
+  delete settings.duetWorkspace
+  workspaces.push({ id: 'w2', name: 'orca-duet-channel', focused: false })
+  assert.equal((await c.open()).message, 'workspaceAmbiguous')
+  assert.equal(w.creates.length, 0)
+  workspaces.pop()
+  truncated = true
+  assert.equal((await c.open()).message, 'setupUnavailable')
+  assert.equal(w.creates.length, 0)
+  truncated = false
+  w.onCreate = (p) => ({ terminalId: w.mk(p.workspaceId, p.title) })
+  await c.open()
+  assert.equal(w.live.get('t1')?.ws, 'w1')
+})
