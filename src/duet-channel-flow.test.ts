@@ -1154,3 +1154,25 @@ flow('Duet checks the full command including the guard path for legacy session n
   await c.open()
   assert.equal(w.creates[0].length, 4096)
 })
+
+flow('unknown startup focuses once, then menu and consent focus before connecting', async (w, h, c) => {
+  let line = 'Unrecognized startup'
+  let focuses = 0
+  const call = h.call
+  h.call = async (m, p) => {
+    if (m === 'terminal.read') return { lines: [line] }
+    if (m === 'terminal.focus') focuses++
+    return call(m, p)
+  }
+  await c.open()
+  await settle()
+  assert.equal(await c.refresh(), 'inspect')
+  assert.equal(focuses, 1)
+  for (const [text, state] of [['Trust this folder?', 'trustMenu'], ['Trust this folder? Yes', 'starting'],
+    ['Enable Remote Control? (y/n)', 'consent'], ['https://claude.ai/code/session_example', 'ready']]) {
+    line = text
+    assert.equal(await c.refresh(), state)
+  }
+  assert.equal(focuses, 3)
+  assert.equal(w.live.size, 1)
+})

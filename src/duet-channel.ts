@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
 import { EXPLICIT_CREATE_FAILURE, entry, restore, type Entry } from './duet-state'
 
-export type DuetState = 'off' | 'starting' | 'ready' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
+export type DuetState = 'off' | 'starting' | 'ready' | 'trustMenu' | 'inspect' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
 
 /** What the panel shows: the badge state, the confirm button (if any), and a standing notice (if any). */
 export interface DuetPanel {
@@ -90,20 +90,26 @@ export function channelCommand(sessionName: string, settingsPath: string): strin
 }
 
 const STATE_MARKS: ReadonlyArray<readonly [DuetState, RegExp]> = [
-  ['trust', /Trust .*\[y\/N\]/i],
-  ['consent', /Enable Remote Control\?/i],
-  ['spawn', /Spawn mode for this project/i],
+  ['trustMenu', /Trust this folder\?\s*$/i],
+  ['trust', /Trust .*\[y\/N\]\s*$/i],
+  ['consent', /Enable Remote Control\?\s*(?:\(y\/n\))?\s*$/i],
+  ['spawn', /Spawn mode for this project[?:]?\s*$/i],
+  ['starting', /(?:Trust this folder\?|Trust .*\[y\/N\]|Enable Remote Control\?\s*(?:\(y\/n\))?)\s*(?:yes|no|y|n)\s*$/i],
   ['missing', /not recognized|command not found|\u7121\u6cd5\u8fa8\u8b58/i],
   ['old', /unknown option/i],
-  ['ready', /https:\/\/claude\.ai\/code\S*/]
+  ['ready', /https:\/\/claude\.ai\/code\/[a-zA-Z0-9_-]+/]
 ]
 
 /** What the terminal's output says about the channel. The newest matching line decides, so a trust prompt that
  *  was answered and followed by the session URL reads as ready. Lines are in order, oldest first. */
 export function readDuetState(lines: string[]): DuetState {
   let state: DuetState = 'starting'
+  let connected = false
   let at = -1
   lines.forEach((line, index) => {
+    if (/^[\s·✔✓]*Connected\s*·/i.test(line)) connected = true
+    if (connected && /https:\/\/claude\.ai\/code\?environment=env_[\w-]+/.test(line)) state = 'ready'
+    if (/^\s*[yn]\s*$/i.test(line) && (state === 'trust' || state === 'consent')) state = 'starting'
     for (const [name, mark] of STATE_MARKS) {
       if (mark.test(line) && index >= at) {
         state = name
@@ -135,7 +141,7 @@ export function resolveOrca(
 }
 
 /** The states that need the person at the terminal; status-label.ts has their text. */
-export const DUET_ASKS: readonly DuetState[] = ['trust', 'consent', 'spawn', 'missing', 'old']
+export const DUET_ASKS: readonly DuetState[] = ['trustMenu', 'inspect', 'trust', 'consent', 'spawn', 'missing', 'old']
 
 /** A failure the person can act on, as a code; status-label.ts has its text. `dir`, when set, is a guard folder
  *  that was created and must be removed later, so it is never left behind. */
@@ -504,7 +510,7 @@ export function createDuetChannel(host: DuetHost) {
       const r = (await call('terminal.read', { terminalId: e.id, maxLines: 200 })) as { lines: string[] }
       if (current() !== e || e.closeWanted || watching !== e || e.connected) return
       const next = readDuetState(r.lines)
-      if (next === output) return
+      if (next === output || (next === 'starting' && output === 'inspect')) return
       output = next
       if (next === 'ready') {
         e.connected = true
@@ -522,10 +528,18 @@ export function createDuetChannel(host: DuetHost) {
     watching = e
     output = e.connected ? 'ready' : 'starting'
     if (e.connected) return
+    let unknown = 0
     for (let i = 0; i < WATCH_TRIES; i++) {
       await wait(WATCH_MS)
       if (current() !== e || e.closeWanted) return
       await read(e)
+      if (current() !== e || e.closeWanted || watching !== e) return
+      unknown = state() === 'starting' ? unknown + 1 : 0
+      if (unknown === 5) {
+        output = 'inspect'
+        publish()
+        await call('terminal.focus', { terminalId: e.id }).catch(() => {})
+      }
       if (['ready', 'missing', 'old'].includes(output)) return
     }
   }

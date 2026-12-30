@@ -56,7 +56,7 @@ test('Duet 徽章狀態看最新的提示：信任提示答完後出現網址就
   assert.equal(readDuetState(['https://claude.ai/code/session_1', 'Trust C:/x? [y/N]']), 'trust')
   assert.equal(readDuetState(["claude : The term 'claude' is not recognized", 'Enable Remote Control? (y/n)', 'https://claude.ai/code/s']), 'ready')
   assert.equal(readDuetState(["claude : The term 'claude' is not recognized", '', 'PS C:\\> ']), 'missing')
-  assert.equal(readDuetState(['Trust C:/x? [y/N]', 'y', 'Enable Remote Control? (y/n)', 'y']), 'consent')
+  assert.equal(readDuetState(['Trust C:/x? [y/N]', 'y', 'Enable Remote Control? (y/n)', 'y']), 'starting')
   assert.equal(readDuetState([]), 'starting')
 })
 
@@ -172,4 +172,23 @@ test('guard cleanup rejects junctions, traversal and nested lookalikes',()=>{
     else rmSync(link,{force:true})
     rmSync(root,{recursive:true,force:true})
   }
+})
+
+test('Duet 2.1.358 prompts and progressive connection output', () => {
+  const lines = ['Quick safety check: is this a project you created or one you trust?', 'Folder: example']
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, 'Trust this folder?', '❯ No, cancel', '  Yes, I trust this folder',
+    'enter to confirm · esc to cancel']), 'trustMenu')
+  lines.push('Trust this folder? Yes')
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, 'Enable Remote Control? (y/n)']), 'consent')
+  lines.push('Enable Remote Control? (y/n) y', 'visit claude.ai/code in a browser', 'visit https://claude.ai/code')
+  assert.equal(readDuetState(lines), 'starting')
+  const url = 'Continue coding in the Claude mobile app or https://claude.ai/code?environment=env_example'
+  assert.equal(readDuetState([url]), 'starting')
+  lines.push('·✔· Connected · example', 'Capacity: 1/32 · New sessions will be created in the current directory')
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, url]), 'ready')
+  assert.equal(readDuetState(['Spawn mode for this project: same-dir']), 'starting')
+  assert.equal(readDuetState(['Trust example? [y/N] y']), 'starting')
 })

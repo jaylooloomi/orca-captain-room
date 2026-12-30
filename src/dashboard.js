@@ -53,7 +53,8 @@ let duetCanClose = false
 const duetLook = (s) =>
   s === 'ready' ? ['ready', 'DuetReady']
     : s === 'starting' ? ['starting', 'DuetStarting']
-      : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
+      : s === 'inspect' ? ['waiting', 'DuetInspect']
+      : s === 'trustMenu' || s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
         : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
           : ['off', 'DuetOff']
 // The reason a click could not open the channel (for example, no workspace set). It is shown on its own row under
@@ -76,8 +77,10 @@ function paintDuet(n) {
 }
 function paintReason(note) {
   const notice = duetNotice ? duetMessage(duetNotice) : ''
-  const text = [...new Set([notice, duetFailure].filter(Boolean))].join(' ')
-  note.classList.toggle('alert', !!text && duetNotice !== 'closing')
+  const guide = { trustMenu: 'DuetMenu', trust: 'DuetType', consent: 'DuetType', spawn: 'DuetSpawn', inspect: 'DuetInspect' }[duetState]
+  const hint = guide && !duetNotice ? t(guide) : ''
+  const text = [...new Set([notice, duetFailure, hint].filter(Boolean))].join(' ')
+  note.classList.toggle('alert', !!(notice || duetFailure) && duetNotice !== 'closing')
   if (!duetConfirm) {
     if (!text && duetCanClose && note.childElementCount === 1 && note.firstElementChild.matches('.duetClose')) return
     note.replaceChildren()
@@ -1352,8 +1355,9 @@ window.addEventListener('focus', () => { if (editing) void readDuetSetup() })
 function settingIssue(key, value) {
   const limit = key === 'duetBossBot' ? 128 : key === 'duetSessionName' ? (duetSetup?.sessionLimit ?? 512) : 4096
   if (key === 'duetSessionName' && value.length > limit) return t('DuetShorten') + ' ' + limit
-  return value.length > limit || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)
-    ? t('DuetInvalid') + ' ' + limit : ''
+  if (value.length > limit) return t('DuetLimit') + ' ' + limit
+  return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)
+    ? t('DuetInvalid') : ''
 }
 function writeDuetSetting(key, value) {
   clearTimeout(setupTimer)
@@ -1385,7 +1389,7 @@ function settingChoices(key) {
   for (const name of names) counts.set(name, (counts.get(name) || 0) + 1)
   return [['', label], ...names.map(name => {
     const reason = counts.get(name) > 1 ? t('DuetDuplicate') : settingIssue(key, name)
-    return [name, reason ? name + ' · ' + reason : name, !!reason || !name.trim() || (!boss && duetSetup.truncated)]
+    return [name, reason ? reason + ' · ' + name.slice(0, 80) : name, !!reason || !name.trim() || (!boss && duetSetup.truncated)]
   })]
 }
 function openSettingPicker(trigger, key) {
@@ -1464,7 +1468,7 @@ function paintDuetSetup() {
   }
   const boss = duetSetup?.values.duetBossBot
   const matches = bots.filter(b => b.name === boss).length
-  box.querySelector('.bossStatus').textContent = !boss || matches === 1 ? '' : t(matches ? 'DuetDuplicate' : 'Missingbot')
+  box.querySelector('.bossStatus').textContent = boss && settingIssue('duetBossBot', boss) || (!boss || matches === 1 ? '' : t(matches ? 'DuetDuplicate' : 'Missingbot'))
   for (const status of box.querySelectorAll('[data-error]')) {
     const message = setupFailures.get(status.dataset.error)
     status.textContent = message || ''

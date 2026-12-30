@@ -271,6 +271,13 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         setup.keyboard.press('Escape')
         setup.evaluate("async()=>{duetValues.duetBossBot='Gone';await readDuetSetup()}")
         assert setup.locator('.bossStatus').inner_text()
+        height=boss.bounding_box()['height']
+        setup.evaluate("async()=>{duetValues.duetBossBot='B'.repeat(160);workspaces.push('W'.repeat(4100));await readDuetSetup()}")
+        assert '128' in setup.locator('.bossStatus').inner_text() and boss.bounding_box()['height']==height
+        workspace.click()
+        assert '4096' in menu.locator('button').last.inner_text()[:32]
+        setup.keyboard.press('Escape')
+        assert '512' not in setup.evaluate("settingIssue('duetSessionName','x'+String.fromCharCode(7))")
         setup.close()
     layout=browser.new_page(locale="zh-TW")
     layout.add_init_script(fixture)
@@ -1457,7 +1464,7 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
       await snapshot()
       await c.open()
       await snapshot()
-      line='Trust project? [y/N]'
+      line='Trust this folder?'
       await snapshot()
       line='https://claude.ai/code/live'
       await snapshot()
@@ -1484,7 +1491,12 @@ console.log(JSON.stringify(locales.map((l) => duetText(l, 'noWorkspace'))))
             colors.append(color)
             reason=duet.locator('.duetReason')
             assert reason.locator('.duetConfirm,.duetConfirmNote').count()==0
-            assert reason.inner_text().strip()==('' if look=='off' else '關閉')
+            if look=='waiting':
+                assert '↓ 選 Yes' in reason.inner_text() and 'Enter' in reason.inner_text()
+            else:
+                assert reason.inner_text().strip()==('' if look=='off' else '關閉')
+            if look=='starting':
+                assert badge.locator('.duetDot').evaluate('n=>getComputedStyle(n).outlineStyle')=='dashed'
             assert reason.locator('.duetClose').count()==int(look!='off')
             assert not reason.evaluate("n=>n.classList.contains('alert')")
             duet.screenshot(path=out/f'duet-{theme}-{i}-{look}.png')
