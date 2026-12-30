@@ -135,6 +135,122 @@ const VIEW_LINES = [
   '}'
 ]
 
+// Runs inside the generated wrapper. Keep the channel ledger separate from
+// the three immutable guard files. Each send owns one file, including races.
+const MAIL_SOURCE = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const terminal = process.env.ORCA_TERMINAL_HANDLE;
+const unsupported = 'Cannot verify replies with this Orca version. Check Orca.';
+const uncertain = 'A question could not be tracked. Check Orca before resending.';
+const keyFile = path.join(__dirname, 'reply.key');
+function privateRead(file, max) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > max) throw Error();
+  return fs.readFileSync(file, 'utf8');
+}
+function ledgerKey(create) {
+  if (create) {
+    try { fs.writeFileSync(keyFile, crypto.randomBytes(32).toString('hex'), {flag:'wx', mode:0o600}); }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  const key = privateRead(keyFile, 64);
+  if (!/^[a-f0-9]{64}$/.test(key)) throw Error();
+  return key;
+}
+function signature(key, file, data) {
+  return crypto.createHmac('sha256', key).update(JSON.stringify([__dirname, file, data])).digest('hex');
+}
+function validId(id) {
+  return typeof id === 'string' && /^msg_[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+function remember(id) {
+  const file = 'reply-' + crypto.randomBytes(16).toString('hex') + '.json';
+  const data = JSON.stringify({terminal, id, title:rest[0]});
+  const mac = signature(ledgerKey(true), file, data);
+  fs.writeFileSync(path.join(__dirname, file), JSON.stringify({data, mac}), {flag:'wx', mode:0o600});
+}
+function questions() {
+  const known = new Map();
+  let lost = false;
+  for (const file of fs.readdirSync(__dirname)) {
+    if (!/^reply-[a-f0-9]{32}\.json$/.test(file)) continue;
+    const {data, mac} = JSON.parse(privateRead(path.join(__dirname,file), 32768));
+    if (typeof data !== 'string' || mac !== signature(ledgerKey(false),file,data)) throw Error();
+    const q = JSON.parse(data);
+    if (q.terminal !== terminal) continue;
+    if (q.id === null) lost = true;
+    else if (validId(q.id)) known.set(q.id, q.title);
+  }
+  return {known,lost};
+}
+function cleanMail(text) {
+  return text.split(terminal).join('[redacted]').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,' ')
+    .replace(/(?:orca_session_id:|terminal:|msg_|task_|dispatch:|bot:|env_)[^\s]+|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi,'[redacted]')
+    .replace(/(?:[a-z]:[\\/]|\\\\|\/|~[\\/])\S+/gi,'[path]');
+}
+function showInbox() {
+  if (!terminal || terminal.startsWith('-') || terminal.startsWith('@')) return unsupported;
+  let ledger;
+  try { ledger = questions(); } catch { return uncertain; }
+  const {known,lost} = ledger;
+  if (!known.size) return lost ? uncertain : 'No tracked questions. No replies.';
+  const wait = Number(rest[1] || 0);
+  const deadline = Date.now() + wait;
+  for (;;) {
+    const r = invoke(['orchestration','inbox','--terminal',terminal,'--full','--json','--environment','local'],
+      wait ? Math.max(1,deadline-Date.now()) : CONFIG.timeout);
+    if (r.error?.code === 'ETIMEDOUT') return 'Reply check timed out. Check Orca.';
+    if (r.error || r.status !== 0) fail('Orca inbox unavailable. Check Orca.');
+    let envelope;
+    try { envelope = JSON.parse(r.stdout); } catch { fail('Invalid Orca response. Check Orca.'); }
+    if (envelope?.ok === false) fail('Orca inbox unavailable. Check Orca.');
+    const rows = envelope?.result?.messages;
+    if (envelope?.ok !== true || !Array.isArray(rows)) return unsupported;
+    const replies = [];
+    let size = 0;
+    for (const row of rows) {
+      if (row?.type !== 'status' || row.to_handle !== terminal || typeof row.body !== 'string' || !row.body.trim()) continue;
+      let payload = row.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch { continue; }
+      }
+      const id = payload?.requestId;
+      if (!known.has(id)) continue;
+      const question = cleanMail(known.get(id));
+      const body = cleanMail(row.body);
+      const format = end => JSON.stringify({question,reply:body.slice(0,end)});
+      const reply = format(body.length);
+      if (size + reply.length > 8000) {
+        // Keep every emitted line valid JSON even when escaping expands the body.
+        let lo = 0, hi = Math.min(8000, body.length);
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (size + format(mid).length <= 8000) lo = mid;
+          else hi = mid - 1;
+        }
+        if (lo) replies.push(format(lo));
+        replies.push('[truncated]');
+        break;
+      }
+      size += reply.length + 1;
+      replies.push(reply);
+    }
+    if (replies.length) {
+      if (lost) replies.push(uncertain);
+      return replies.join('\n');
+    }
+    if (lost) return uncertain;
+    if (!wait) return 'Waiting for replies. If Orca lacks reply details, check Orca.';
+    const left = deadline - Date.now();
+    if (left <= 0) return 'Reply check timed out. Check Orca.';
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.min(left,1000));
+    if (Date.now() >= deadline) return 'Reply check timed out. Check Orca.';
+  }
+}
+`
+
 /** The wrapper: the only program the channel's Claude may run. It checks its own arguments again. */
 export function wrapperSource(boss: string, options: WrapperOptions = {}): string {
   const config = JSON.stringify({ boss, orca: options.orca ?? 'orca', pre: options.pre ?? [], timeout: options.timeoutMs ?? 120000 })
@@ -156,7 +272,7 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     '  const body = rest[1];',
     "  if (bad(title) || TITLE_PREFIX.length + title.length > " + SUBJECT_MAX + ") fail('title must be 1 to " + (SUBJECT_MAX - TITLE_PREFIX.length) + " characters and not start with - or @');",
     "  if (bad(body) || ASK_PREFIX.length + 1 + body.length > " + BODY_MAX + ") fail('body is empty, too long with the reminder, or starts with - or @');",
-    "  orcaArgs = ['orchestration', 'send', '--to', 'bot:' + CONFIG.boss, '--type', 'question', '--subject', TITLE_PREFIX + title, '--body', ASK_PREFIX + '\\n' + body, '--environment', 'local'];",
+    "  orcaArgs = ['orchestration', 'send', '--to', 'bot:' + CONFIG.boss, '--type', 'question', '--subject', TITLE_PREFIX + title, '--body', ASK_PREFIX + '\\n' + body, '--environment', 'local', '--json'];",
     "} else if (sub === 'status' && rest.length === 0) {",
     "  orcaArgs = ['status', '--environment', 'local', '--json'];",
     "} else if (sub === 'bot-list' && rest.length === 0) {",
@@ -164,10 +280,7 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     "} else if (sub === 'worktree-ps' && rest.length === 0) {",
     "  orcaArgs = ['worktree', 'ps', '--environment', 'local', '--json'];",
     "} else if (sub === 'check') {",
-    "  if (rest.length === 0) orcaArgs = ['orchestration', 'check', '--environment', 'local'];",
-    "  else if (rest.length === 2 && rest[0] === '--timeout-ms' && /^[0-9]{1,6}$/.test(rest[1]) && Number(rest[1]) <= " + CHECK_MAX_MS + ")",
-    "    orcaArgs = ['orchestration', 'check', '--wait', '--timeout-ms', rest[1], '--environment', 'local'];",
-    "  else fail('check takes no options, or --timeout-ms with a number');",
+    "  if (rest.length && !(rest.length === 2 && rest[0] === '--timeout-ms' && /^[0-9]{1,6}$/.test(rest[1]) && Number(rest[1]) <= " + CHECK_MAX_MS + ")) fail('check takes no options, or --timeout-ms with a number');",
     '} else {',
     "  fail('unknown duet-orca command');",
     '}',
@@ -175,11 +288,17 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     'const env = Object.assign({}, process.env);',
     'delete env.ORCA_ENVIRONMENT;',
     'delete env.ORCA_PAIRING_CODE;',
-    "const r = spawnSync(CONFIG.orca, CONFIG.pre.concat(orcaArgs), { env: env, encoding: 'utf8', shell: false, timeout: CONFIG.timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });",
+    MAIL_SOURCE,
+    "function invoke(args, timeout) { return spawnSync(CONFIG.orca, CONFIG.pre.concat(args), { env: env, encoding: 'utf8', shell: false, timeout: Math.min(timeout, CONFIG.timeout), windowsHide: true, maxBuffer: 16 * 1024 * 1024 }); }",
+    "if (sub === 'check') {",
+    "  try { process.stdout.write(showInbox() + '\\n'); } catch { fail('Cannot verify replies. Check Orca.'); }",
+    "} else {",
+    "const r = invoke(orcaArgs, CONFIG.timeout);",
     "const isView = sub === 'status' || sub === 'bot-list' || sub === 'worktree-ps';",
     '// Nothing below calls process.exit after a write: a large stdout must finish flushing first.',
     // A timed-out ask may already have been sent, so it is not the same as a failure: do not send it again yet.
     "if (r.error && sub === 'ask' && r.error.code === 'ETIMEDOUT') {",
+    "  try { remember(null); } catch {}",
     "  process.stderr.write('duet-orca: \u4e0d\u78ba\u5b9a\u662f\u5426\u5df2\u5bc4\u51fa\uff0c\u5148\u4e0d\u8981\u91cd\u5bc4\\n');",
     '  process.exitCode = 2;',
     '} else if (r.error) {',
@@ -194,16 +313,15 @@ export function wrapperSource(boss: string, options: WrapperOptions = {}): strin
     "  else { process.stdout.write(shown + '\\n'); process.exitCode = 0; }",
     // ask prints only fixed text. Orca's own stdout and stderr can carry paths or ids, so they are never shown.
     "} else if (sub === 'ask') {",
-    "  if (!r.error && r.status === 0) { process.stdout.write('duet-orca: question sent to the boss bot\\n'); process.exitCode = 0; }",
-    "  else { process.stderr.write('duet-orca: the question was not sent\\n'); process.exitCode = 2; }",
-    "} else if (sub === 'check') {",
-    // The inbox text is the point of check, so stdout passes through unchanged. Stderr may carry paths: not shown.
-    "  if (r.status !== 0) { process.stderr.write('duet-orca: orca check failed\\n'); process.exitCode = 2; }",
-    "  else { process.stdout.write(r.stdout || ''); process.exitCode = 0; }",
-    '} else {',
-    '  process.stdout.write(r.stdout || "");',
-    '  process.stderr.write(r.stderr || "");',
-    '  process.exitCode = r.status === null ? 2 : r.status;',
+    "  if (r.status !== 0) fail('the question was not sent');",
+    "  let receipt;",
+    "  try { receipt = JSON.parse(r.stdout); } catch {}",
+    "  if (receipt?.ok === false) fail('the question was not sent');",
+    "  const id = receipt?.result?.messageId;",
+    "  const tracked = terminal && receipt?.ok === true && validId(id);",
+    "  try { remember(tracked ? id : null); } catch { fail(uncertain); }",
+    "  process.stdout.write('duet-orca: question sent to the boss bot\\n' + (tracked ? '' : uncertain + '\\n'));",
+    '}',
     '}',
     ''
   ].join('\n')

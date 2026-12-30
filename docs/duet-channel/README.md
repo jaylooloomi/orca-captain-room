@@ -120,7 +120,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 - **同一台電腦上的其他程式**仍然可以改那個私有資料夾裡的檔案。這些限制防的是 Duet 的 Claude 出錯或被誘導，不是擋住有能力在你帳號底下改檔的惡意程式。
 - **寄出的內容**是 Duet 的 Claude 寫的，包裝程式只檢查格式，不檢查內容。老闆 Bot 收到的文字可能包含 Claude 從對話中得到的任何東西。
 - **老闆 Bot 本身有完整的主人權限**，收到問題後可能照做。固定提醒只是提醒，不是阻擋。
-- **對話會存在 Anthropic 的伺服器上**。通道裡的 Claude 讀到的 Orca 資訊、它寄出的問題與收到的信件，都會成為 claude.ai 上的對話內容的一部分。
+- **對話會存在 Anthropic 的伺服器上**。通道裡的 Claude 讀到的 Orca 資訊、它寄出的問題與查到的老闆回覆，都會成為 claude.ai 上的對話內容的一部分。
 - **CLAUDE.md 與自動記憶會被載入**。通道資料夾裡的 `CLAUDE.md`，以及使用者層的 CLAUDE.md 與自動記憶，每次開場都會進入上下文。
 - **私有資料夾的路徑在暫存資料夾裡，路徑含使用者名稱**（Windows 的 `%TEMP%` 底下，`orca-duet-` 開頭）。包裝程式的 `ask` 只輸出固定訊息，不會把路徑印出來，但 hook 與權限規則的錯誤訊息可能含路徑。
 - **通道要靠 `node`**。沒有 `node` 就不會寄出任何東西，這是故意的失敗方式。
@@ -133,7 +133,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
   - `worktree-ps`：只有工作區名稱（`displayName`）、專案名稱（`repo`），以及每個 agent 的種類（`agentType`）、狀態（`working`、`blocked`、`waiting`、`done`，其他一律為 unknown）和幾分鐘前活動（`updatedAt`）。Bot 的資料夾（`folder-workspace`）與封存的工作區不列。
   - 下列欄位會外洩內容，一律不輸出：`prompt`、`lastAssistantMessage`、`taskTitle`、`conversationName`、agent 的 `displayName`、`toolName`、`toolInput`、`activity.title`、`botLatestRequest`、`preview`、`comment`，另外路徑、branch、bot home、id、handle、終端機與 pid 也不輸出。
   - `worktree-ps` 的回應標明 `truncated` 為 true 時，輸出會有 `truncated: true` 與 `note` 欄位，說明清單不完整，不假裝是全部。
-  - `check`：**原樣**輸出收到的信件內容。收回信就是它的功能，所以信件內容（可能含老闆或其他人寫的字）會送到 claude.ai。
+  - `check`：以唯讀方式查詢本終端機的信箱，不標記為已處理。只顯示收件人為本終端機、回覆編號精確對應本次通道問題的狀態信。問題標題和老闆的回覆內容仍會送到 claude.ai；不輸出信件中繼資料。請勿在回覆中包含機密。每次最多顯示約 8000 字，截斷會標示 `[truncated]`。
   - `ask`：只輸出固定的成功或失敗訊息，不輸出 Orca 的 stdout 或 stderr（它們可能含路徑或 id）。逾時（120 秒）另有一句「不確定是否已寄出，先不要重寄」，與確定失敗分開，因為信可能已經寄出。
 - **Claude Code 自己送出的內容（不經過包裝程式，包裝程式無法過濾）**：使用者與工作區的 CLAUDE.md、自動記憶、對話內容（包括 Claude 讀到的 Orca 資訊與寄出的問題）、hook 與權限規則的錯誤訊息。開場時放進對話的包裝程式路徑，含 Windows 使用者名稱的暫存路徑，之後每個指令都會帶著它。對話內容會存在 Anthropic 的伺服器上。
 - 工作區與終端機清單由外掛在本機用來找通道的終端機，不送出。
@@ -156,7 +156,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 - **彎引號**：PowerShell 把 `“ ”` 也當引號，`cleanArg` 不會濾掉它們。只有使用者自己的設定會影響，風險低，留待下一版。
 - **查詢欄位名稱**已對照 Orca 1.4.322 的 `--json` 輸出核對（只核對名稱與型別）。Orca 之後改欄位名稱時，包裝程式會報錯，不會輸出原文。
 - **Windows 的 shell**：權限實測用的是本機 Git Bash 的 Bash 工具；PowerShell 工具已明確拒絕。
-- **老闆回信**：從通道寄出後，回信用 `check` 立刻查看，或用 `check --timeout-ms 5000`（最多 100000 毫秒）等待。這個流程還沒實測。
+- **老闆回信**：從通道寄出後，回信用 `check` 立刻查看，或用 `check --timeout-ms 5000`（最多 100000 毫秒）等待。同一回覆只要仍在信箱就會再次顯示，依原問題標題區分。每次開啟通道會在私有資料夾分別保存問題編號及標題，隨資料夾清除。寄送逾時、紀錄受損或舊版 Orca 無法核對時，請到 Orca 確認，不要直接重寄。
 - **閒置回收**：Orca 閒置 5 分鐘會停掉背景程式，但它開的終端機不會跟著關。船長室有狀態列項目，啟用期間背景程式一直在跑。
 - **關掉 Orca**：通道跑在 Orca 的終端機裡，Orca 關了通道就斷了，重開後再按一次徽章。
 - **遠端附檔**：照片 Claude 看得到。其他檔案預期讀不到：Remote Control 把它們以 `@` 引用傳入，而通道關掉了 `@` 又拒絕 Read。這是設計，不是錯誤。附檔仍會存到本機的 `~/.claude/uploads/`（路徑含使用者名稱）。是否如此、`@` 的關閉是否適用於這種引用，尚未實測。

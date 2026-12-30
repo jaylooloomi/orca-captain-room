@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { spawnSync } from 'node:child_process'
-import { rmSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, rmSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ASK_PREFIX, BODY_MAX, guardSettings, hookSource, validBoss, wrapperSource } from './duet-guard'
@@ -185,7 +185,7 @@ test('Duet hook 的 session 模式把包裝程式路徑告訴通道裡的 Claude
 test('Duet 包裝程式固定老闆與 --type question、--environment local，並清掉連線環境變數', () => {
   const { result: ok, record } = runRecorded(BOSS, ['ask', '標題', '內容'], { ORCA_ENVIRONMENT: 'prod', ORCA_PAIRING_CODE: 'orca://pair?x' })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.deepEqual(record.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '[Duet] 標題', '--body', ASK_PREFIX + '\n內容', '--environment', 'local'])
+  assert.deepEqual(record.argv, ['orchestration', 'send', '--to', 'bot:' + BOSS, '--type', 'question', '--subject', '[Duet] 標題', '--body', ASK_PREFIX + '\n內容', '--environment', 'local', '--json'])
   assert.equal(record.env, null)
   assert.equal(record.pairing, null)
   assert.equal(runRecorded(BOSS, ['check', '--timeout-ms', '5000']).result.status, 0)
@@ -215,7 +215,7 @@ test('Duet ask 只輸出固定訊息，Orca 的 stdout 與 stderr 不外露（�
   const okWrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [passing] }))
   const ok = spawnSync(process.execPath, [okWrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
   assert.equal(ok.status, 0)
-  assert.equal(ok.stdout, 'duet-orca: question sent to the boss bot\n')
+  assert.ok(ok.stdout.includes('Check Orca') && !ok.stdout.includes('PRIVATE'))
   assert.equal(ok.stderr, '')
 })
 
@@ -414,17 +414,72 @@ test('Duet 查詢輸出很大時仍完整寫完；超過緩衝上限就報錯，
   const got = JSON.parse(out.stdout)
   assert.equal(got.result.worktrees.length, 30000)
   assert.equal(got.result.worktrees[29999].workspace, 'ws-29999-' + 'x'.repeat(60))
-  const huge = runView(['check'], 'y'.repeat(17 * 1024 * 1024))
+  const huge = runView(['status'], 'y'.repeat(17 * 1024 * 1024))
   assert.equal(huge.status, 2)
   assert.equal(huge.stdout, '')
   assert.ok(huge.stderr.includes('too large'), huge.stderr)
 })
 
-test('Duet check 原樣輸出信件內容，因為收回信就是它的功能；等待上限 100000 毫秒', () => {
-  const mail = '{"messages":[{"subject":"回覆","body":"老闆說：好"}]}'
-  const out = runView(['check'], mail)
-  assert.equal(out.status, 0, out.stderr)
-  assert.equal(out.stdout, mail)
-  assert.equal(runView(['check', '--timeout-ms', '100000'], mail).status, 0)
-  assert.equal(runView(['check', '--timeout-ms', '100001'], mail).status, 2)
+test('Duet checks only signed local questions using the non-consuming full inbox', () => {
+  const terminal = 'terminal:example'
+  const fake = scriptFile('fake-orca.js', [
+    "const a=process.argv.slice(2)",
+    "if(a[1]==='send' && a.includes('--json')) console.log(JSON.stringify({ok:true,result:{messageId:process.env.ID}}))",
+    "else if(a.join(' ')==='orchestration inbox --terminal terminal:example --full --json --environment local'){",
+    "  if(process.env.BOX==='fail'){console.error('SECRET');process.exit(1)}",
+    "  process.stdout.write(require('fs').readFileSync(process.env.BOX))",
+    "}else process.exit(3)"
+  ].join('\n'))
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
+  const box = scriptFile('inbox.json', answer({ messages: [] }))
+  const run = (args: string[], id = '', target = terminal, file = box) =>
+    spawnSync(process.execPath, [wrapper, ...args], {
+      encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, ID: id, ORCA_TERMINAL_HANDLE: target, BOX: file }
+    })
+  const check = () => run(['check'])
+  assert.ok(check().stdout.includes('No tracked'))
+  for (const title of ['One', 'Two']) {
+    const sent = run(['ask', title, 'Question'], 'msg_' + title)
+    assert.equal(sent.stdout, 'duet-orca: question sent to the boss bot\n')
+  }
+  assert.ok(check().stdout.includes('Waiting'))
+  assert.ok(run(['check', '--timeout-ms', '5']).stdout.includes('timed out'))
+  assert.equal(run(['check', '--timeout-ms', '100001']).status, 2)
+  const row = { type: 'status', from_handle: 'orca_session_id:SECRET', to_handle: terminal,
+    subject: 'Re: [Duet] One', payload: JSON.stringify({requestId:'msg_One'}), body: 'First' }
+  const unrelated = [
+    { ...row, to_handle: 'terminal:other', body: 'SECRET' },
+    { ...row, type: 'question', body: 'SECRET' },
+    { ...row, payload: '{bad', body: 'SECRET' },
+    { ...row, payload: { requestId: 'msg_One_extra' }, body: 'SECRET' },
+    { ...row, payload: null, body: 'SECRET' }
+  ]
+  const inbox = (messages: unknown[]) => writeFileSync(box, answer({ messages }))
+  inbox(unrelated)
+  assert.equal(check().stdout, 'Waiting for replies. If Orca lacks reply details, check Orca.\n')
+  inbox([...unrelated, row, { ...row, payload: {requestId:'msg_Two'}, body:'Second' }])
+  const expected = '{"question":"One","reply":"First"}\n{"question":"Two","reply":"Second"}\n'
+  assert.equal(check().stdout, expected)
+  assert.equal(check().stdout, expected)
+  assert.equal(run(['check', '--timeout-ms', '100000']).stdout, expected)
+  assert.ok(run(['check'], '', 'terminal:other').stdout.includes('No tracked'))
+  inbox([{ ...row, body: 'orca_session_id:SECRET msg_One /example/SECRET ' + 'x'.repeat(9000) }])
+  const long = check().stdout
+  assert.ok(long.includes('[truncated]') && long.length < 8100 && !long.includes('SECRET') && !long.includes('msg_'))
+  assert.ok(JSON.parse(long.split('\n')[0]).reply.includes('[redacted]'))
+  writeFileSync(box, 'SECRET')
+  assert.equal(check().stderr, 'duet-orca: Invalid Orca response. Check Orca.\n')
+  writeFileSync(box, answer({ legacy: 'SECRET' }))
+  assert.ok(check().stdout.includes('version'))
+  assert.equal(run(['check'], '', terminal, 'fail').stderr, 'duet-orca: Orca inbox unavailable. Check Orca.\n')
+  inbox([row])
+  const dir = join(wrapper, '..')
+  const records = readdirSync(dir, { withFileTypes: true }).map(entry => entry.name).filter(name => name.startsWith('reply-'))
+  assert.equal(records.length, 2)
+  const file = join(dir, records[0])
+  writeFileSync(file, readFileSync(file, 'utf8').replace('msg_', 'msg_forged'))
+  assert.ok(check().stdout.includes('could not be tracked'))
+  writeFileSync(file, '{')
+  assert.ok(check().stdout.includes('could not be tracked'))
 })

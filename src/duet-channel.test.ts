@@ -129,6 +129,7 @@ test('Duet 每種語言的文字不混入其他文字系統的外文（韓文混
 test('Duet 權限檔寫完會讀回比對，被改過就不一樣', () => {
   const dir = slash(mkdtempSync(join(tmpdir(), 'orca-duet-test-')))
   const written = writeGuardDir('00-老闆', FAKE_ORCA, dir)
+  writeFileSync(join(written.dir, 'reply-example.json'), '{}')
   assert.ok(guardFilesMatch(written.dir, '00-老闆', FAKE_ORCA))
   assert.equal(guardFilesMatch(written.dir, '00-老闆', 'C:/other/orca.exe'), false, 'another orca path does not match')
   writeFileSync(join(written.dir, 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}')

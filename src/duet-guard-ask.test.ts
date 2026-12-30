@@ -53,10 +53,12 @@ test('Duet ask 逾時：只說不確定是否已寄出、先不要重寄，不�
   const secret = 'C:/Users/example/private/ID-SLOW'
   const slow = scriptFile('fake-orca.js', `process.stdout.write(${JSON.stringify(secret)}); setTimeout(() => undefined, 5000)`)
   const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [slow], timeoutMs: 300 }))
-  const out = spawnSync(process.execPath, [wrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8' })
+  const out = spawnSync(process.execPath, [wrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: 'terminal:example' } })
   assert.equal(out.status, 2)
   assert.equal(out.stderr, 'duet-orca: 不確定是否已寄出，先不要重寄\n')
   assert.equal(out.stdout, '')
   assert.equal(out.stderr.includes('the question was not sent'), false)
   assert.equal(out.stderr.includes('private'), false)
+  const check = spawnSync(process.execPath, [wrapper, 'check'], { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: 'terminal:example' } })
+  assert.ok(check.stdout.includes('Check Orca') && !check.stdout.includes('private'))
 })
