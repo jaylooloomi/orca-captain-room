@@ -120,7 +120,7 @@ with sync_playwright() as engine:
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
     if(k==="captain.duet.setup")return {values:duetValues,workspaces,truncated:false,problem:''}
-    if(k==="captain.duet.set"){duetValues[v.key]=v.value;return {ok:true}}
+    if(k==="captain.duet.set"){if(window.saveHook && !await saveHook(v))return {ok:false};duetValues[v.key]=v.value;return {ok:true}}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
     if(k==="captain.duet.open"&&window.duetReply){window.duetOpenCalls=(window.duetOpenCalls||0)+1;return window.duetReply}
@@ -177,6 +177,88 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         setup.keyboard.press('Home')
         setup.keyboard.press('Enter')
         setup.wait_for_function("duetValues.duetWorkspace===''")
+        failures=setup.evaluate('''async()=>{
+          const failures=[]
+          const check=(ok,name)=>{if(!ok) failures.push(name)}
+          const trigger=key=>document.querySelector('[data-setting="'+key+'"]')
+          const ws='duetWorkspace', boss='duetBossBot', name='duetSessionName'
+          const choose=(key,index)=>{
+            trigger(key).click()
+            popup.querySelectorAll('button')[index].click()
+          }
+          const settle=async()=>{await setupWrites; await readDuetSetup()}
+          await settle()
+          trigger(ws).click()
+          const last=popup.lastElementChild
+          last.focus()
+          const top=popup.scrollTop
+          duetValues[name]='Updated'
+          workspaces.splice(5,0,'Added')
+          await readDuetSetup()
+          check(popup && document.activeElement.innerText==='Sandbox 40' && popup.scrollTop>=top && popup.innerText.includes('Added'),'live list')
+          if(popup){
+            workspaces.pop()
+            await readDuetSetup()
+            check(document.activeElement.innerText==='Sandbox 39','removed focus')
+            closePicker()
+          }
+          for(const [first,second] of [[1,0],[0,1]]){
+            duetValues[ws]=second?'orca-duet-channel':''
+            await readDuetSetup()
+            let release
+            window.saveHook=()=>new Promise(resolve=>{release=resolve})
+            choose(ws,first)
+            await Promise.resolve()
+            choose(ws,second)
+            window.saveHook=null
+            release(true)
+            await settle()
+            check(duetValues[ws]===(second?'orca-duet-channel':''),'last choice '+second)
+          }
+          let finish
+          window.saveHook=v=>v.key===name?new Promise(resolve=>{finish=resolve}):true
+          writeDuetSetting(name,'Rejected')
+          await Promise.resolve()
+          choose(ws,2)
+          finish(false)
+          await settle()
+          const error=k=>document.querySelector('[data-error="'+k+'"]')?.innerText
+          check(error(name)&&duetValues[ws]==='Example One','independent error')
+          window.saveHook=()=>false
+          choose(ws,3)
+          choose(boss,1)
+          await settle()
+          check([ws,boss,name].every(error),'three errors')
+          window.saveHook=null
+          choose(ws,3)
+          await settle()
+          check(!error(ws)&&error(boss)&&error(name),'only successful field clears')
+          return failures
+        }''')
+        assert not failures, failures
+        setup.evaluate("window.saveHook=()=>{window.extraWrites++;return true};window.extraWrites=0")
+        session.fill('Cancel this')
+        session.press('Escape')
+        assert session.is_visible() and session.input_value()=='Updated'
+        assert setup.evaluate("duetValues.duetSessionName==='Updated'")
+        session.blur()
+        assert setup.evaluate("async()=>{await setupWrites;return extraWrites===0}")
+        session.fill('x'*4097)
+        session.press('Enter')
+        assert setup.locator('[data-error=duetSessionName]').inner_text()
+        assert setup.evaluate("duetValues.duetSessionName==='Updated'")
+        assert setup.evaluate("async()=>{await setupWrites;return extraWrites===0}")
+        setup.locator('[data-error=duetBossBot] button').click()
+        assert not setup.locator('[data-error=duetBossBot]').inner_text()
+        boss.click()
+        setup.keyboard.press('End')
+        focused=setup.evaluate("document.activeElement.value")
+        setup.evaluate("()=>{bots[1].name=bots[0].name;render()}")
+        assert setup.evaluate("document.activeElement.value")==focused and focused
+        assert menu.locator(':disabled').count()==2
+        setup.keyboard.press('Escape')
+        setup.evaluate("async()=>{duetValues.duetBossBot='Gone';await readDuetSetup()}")
+        assert setup.locator('.bossStatus').inner_text()
         setup.close()
     layout=browser.new_page(locale="zh-TW")
     layout.add_init_script(fixture)

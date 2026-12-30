@@ -56,7 +56,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 | 欄位 | 預設與選擇方式 |
 | --- | --- |
 | 工作區 | 預設為 `orca-duet-channel`，需自行在 Orca 建立。也可選其他工作區。選「不選擇（停用）」或在外掛設定清空就不開通道。 |
-| 老闆 Bot | 預設使用固定列的第一位大副，選單顯示目前人選。也可指定一位 Bot。 |
+| 老闆 Bot | 預設使用固定列的第一位大副，選單顯示目前人選。也可依名稱指定一位 Bot。Bot 改名後請重新選擇，同名的 Bot 無法單獨指定。 |
 | Duet 裡看到的名稱 | 預設為 `Orca Boss Channel`。 |
 
 工作區以完整名稱比對。找不到、名稱重複或清單被截斷時不會開啟，也不會改用目前聚焦的工作區。請在 Orca 改名或回到船長室設定重新選擇。可用方向鍵移動、Enter 選擇、Esc 關閉選單。

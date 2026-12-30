@@ -1,3 +1,4 @@
+import { BOSS_MAX } from './duet-guard'
 import { commandText, duetText, statusAction, startupLanguage, supportedLanguage } from './status-label'
 import { createDuetChannel, duetValues, DUET_SETTINGS, workspaceProblem } from './duet-channel'
 import type { PanelView } from './protocol'
@@ -496,6 +497,8 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     if (!Object.values(DUET_SETTINGS).some((allowed) => allowed === key) || typeof value !== 'string') {
       return { ok: false }
     }
+    const limit = key === DUET_SETTINGS.bossBot ? BOSS_MAX : 4096
+    if (value.length > limit || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return { ok: false }
     return orca.host.call('settings.set', { key, value })
   })
   orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh(), ...(await duet.panelNow()) }))
