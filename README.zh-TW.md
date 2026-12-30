@@ -42,6 +42,7 @@
 - **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
 - **Duet 通道（預覽）。** 大副頭像右下角的 Claude 徽章按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude Duet 能讀 Orca、寄問題給老闆 Bot。通道裡的 Claude 靠兩層限制（權限規則和 hook）只能跑一個包裝指令。還沒在真的 Orca 或真正的 remote-control 會話上實測，也還沒寄過真的訊息。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
+- **Codex 通道（預覽）。** [建立私人資料夾](docs/codex-channel/README.md)，從手機透過桌面 Codex 提問。寄送需要直接輸入 JSON 到標準輸入。回信請在 Orca 查看。無徽章，桌面和手機尚未實測。
 
 <table>
   <tr>
