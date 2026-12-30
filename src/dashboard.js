@@ -53,7 +53,8 @@ let duetCanClose = false
 const duetLook = (s) =>
   s === 'ready' ? ['ready', 'DuetReady']
     : s === 'starting' ? ['starting', 'DuetStarting']
-      : s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
+      : s === 'inspect' ? ['waiting', 'DuetInspect']
+      : s === 'trustMenu' || s === 'trust' || s === 'consent' || s === 'spawn' ? ['waiting', 'DuetWaiting']
         : s === 'missing' || s === 'old' ? ['failed', 'DuetFailed']
           : ['off', 'DuetOff']
 // The reason a click could not open the channel (for example, no workspace set). It is shown on its own row under
@@ -76,8 +77,10 @@ function paintDuet(n) {
 }
 function paintReason(note) {
   const notice = duetNotice ? duetMessage(duetNotice) : ''
-  const text = [...new Set([notice, duetFailure].filter(Boolean))].join(' ')
-  note.classList.toggle('alert', !!text && duetNotice !== 'closing')
+  const guide = { trustMenu: 'DuetMenu', trust: 'DuetType', consent: 'DuetType', spawn: 'DuetSpawn', inspect: 'DuetInspect' }[duetState]
+  const hint = guide && !duetNotice ? t(guide) : ''
+  const text = [...new Set([notice, duetFailure, hint].filter(Boolean))].join(' ')
+  note.classList.toggle('alert', !!(notice || duetFailure) && duetNotice !== 'closing')
   if (!duetConfirm) {
     if (!text && duetCanClose && note.childElementCount === 1 && note.firstElementChild.matches('.duetClose')) return
     note.replaceChildren()
@@ -1047,7 +1050,10 @@ function inbox() {
       }
     }
   }
-  if (editing) return resetControls(list)
+  if (editing) {
+    duetControls(list)
+    return resetControls(list)
+  }
   for (const m of filter === 'done' ? recentRows() : mail) {
     if (filter !== 'all' && filter !== m.status) continue
     const b = bots.find((b) => b.name === m.botName),
@@ -1103,18 +1109,21 @@ const defaults = () => ({ pins: [], hiddenGroups: [], showLoose: true, showCrew:
 const available = (ids) => ids.filter((id) => bots.some((b) => b.id === id))
 const addTitle = t('Pinbots')
 const lastReason = t('Keepatleastonefirstmate')
-function closePicker() {
+function pickerTrigger() {
+  return root.querySelector(popup?.dataset.setting ? '[data-setting="' + popup.dataset.setting + '"]' : '.plus')
+}
+function closePicker(restoreFocus = true) {
+  const trigger = pickerTrigger()
   popup?.remove()
   popup = null
-  const plus = root.querySelector('.plus')
-  plus?.setAttribute('aria-expanded', 'false')
-  plus?.focus({ preventScroll: true })
+  trigger?.setAttribute('aria-expanded', 'false')
+  if (restoreFocus) trigger?.focus({ preventScroll: true })
 }
 function positionPicker() {
   if (!popup) return
-  const plus = root.querySelector('.plus')
-  if (!plus) return closePicker()
-  const box = plus.getBoundingClientRect()
+  const trigger = pickerTrigger()
+  if (!trigger) return closePicker()
+  const box = trigger.getBoundingClientRect()
   const below = innerHeight - box.bottom - 10,
     above = box.top - 10
   popup.style.maxHeight = Math.min(360, Math.max(below, above)) + 'px'
@@ -1124,6 +1133,7 @@ function positionPicker() {
 function syncPicker() {
   if (!popup) return
   if (!prefs) return closePicker()
+  if (popup.dataset.setting) return syncSettingPicker()
   const key = JSON.stringify(bots.map((b) => [b.id, b.name]))
   if (popup.dataset.roster !== key) {
     const scroll = popup.scrollTop,
@@ -1188,7 +1198,8 @@ function addButton(parent) {
     parent,
     '',
     () => {
-      if (popup) return closePicker()
+      if (popup && !popup.dataset.setting) return closePicker()
+      if (popup) closePicker()
       popup = el('div', document.body, 'picker')
       popup.setAttribute('role', 'group')
       popup.setAttribute('aria-label', addTitle)
@@ -1202,7 +1213,7 @@ function addButton(parent) {
   plus.append(glyph('plus'))
   plus.dataset.tip = addTitle
   plus.setAttribute('aria-label', addTitle)
-  plus.setAttribute('aria-expanded', !!popup)
+  plus.setAttribute('aria-expanded', !!popup && !popup.dataset.setting)
 }
 document.addEventListener('keydown', (e) => {
   if (popup && e.key === 'Escape') {
@@ -1211,7 +1222,7 @@ document.addEventListener('keydown', (e) => {
   } else if (editing && !dragging && e.key === 'Escape') showSettings()
 })
 document.addEventListener('click', (e) => {
-  if (popup && !popup.contains(e.target) && !e.target.closest('.plus')) closePicker()
+  if (popup && !popup.contains(e.target) && !e.target.closest('.plus,[data-setting]')) closePicker(!popup.dataset.setting)
 })
 window.addEventListener('resize', positionPicker)
 function choice(parent, name, on, change, b) {
@@ -1251,6 +1262,7 @@ async function resetRoom() {
     prefs = null
     seen = {}
     editing = false
+    clearTimeout(setupTimer)
     draft = defaults()
     step = 1
     mode = 0
@@ -1293,7 +1305,10 @@ function departmentChoices(parent, options, change) {
 let editing = false, mailScroll = 0
 function showSettings() {
   if (!editing) mailScroll = root.querySelector('.list').scrollTop
+  if (popup) closePicker()
   editing = !editing
+  if (editing) void readDuetSetup()
+  else clearTimeout(setupTimer)
   confirming = false
   render()
   if (!editing) root.querySelector('.list').scrollTop = mailScroll
@@ -1308,6 +1323,207 @@ function mark(n, key) {
   if (prefs[key]) badge.append(glyph('check'))
   n.setAttribute('aria-pressed', prefs[key])
   n.onclick = () => save({ ...prefs, [key]: !prefs[key] })
+}
+// Orca owns the settings. Refresh only while the settings view is visible.
+let duetSetup, setupError = '', setupRevision = 0, setupTimer
+const setupFailures = new Map()
+let setupWrites = Promise.resolve(), sessionDraft
+async function readDuetSetup() {
+  clearTimeout(setupTimer)
+  if (!editing || hidden) return
+  const revision = ++setupRevision
+  try {
+    await setupWrites
+    const data = await orca.plugin.request('captain.duet.setup')
+    if (revision !== setupRevision || !editing) return
+    if (!data?.values) throw Error()
+    if (JSON.stringify(data) !== JSON.stringify(duetSetup) || setupError) {
+      duetSetup = data
+      setupError = ''
+      paintDuetSetup()
+    }
+  } catch {
+    if (revision !== setupRevision) return
+    setupError = t('Readfailedretrying')
+    paintDuetSetup()
+  } finally {
+    if (revision === setupRevision && editing && !hidden) setupTimer = setTimeout(readDuetSetup, 4000)
+  }
+}
+window.addEventListener('focus', () => { if (editing) void readDuetSetup() })
+
+function settingIssue(key, value) {
+  const limit = key === 'duetBossBot' ? 128 : key === 'duetSessionName' ? (duetSetup?.sessionLimit ?? 512) : 4096
+  if (key === 'duetSessionName' && value.length > limit) return t('DuetShorten') + ' ' + limit
+  if (value.length > limit) return t('DuetLimit') + ' ' + limit
+  return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)
+    ? t('DuetInvalid') : ''
+}
+function writeDuetSetting(key, value) {
+  clearTimeout(setupTimer)
+  const revision = ++setupRevision
+  setupWrites = setupWrites.then(async () => {
+    const issue = settingIssue(key, value)
+    try {
+      if (issue) throw Error()
+      const result = await orca.plugin.request('captain.duet.set', { key, value })
+      if (!result?.ok) throw Error()
+      duetSetup.values[key] = value
+      setupFailures.delete(key)
+    } catch {
+      setupFailures.set(key, issue || t('SavefailedChangesreverted'))
+    }
+    paintDuetSetup()
+  })
+  void setupWrites.then(() => {
+    if (revision === setupRevision) void readDuetSetup()
+  })
+}
+function settingChoices(key) {
+  const boss = key === 'duetBossBot'
+  const firstId = available(prefs.pins)[0]
+  const first = bots.find(b => b.id === firstId)
+  const label = boss ? t('DuetFirst') + ' · ' + (first?.name || t('Missingbot')) : t('DuetClear')
+  const names = boss ? bots.map(b => b.name) : duetSetup.workspaces
+  const counts = new Map()
+  for (const name of names) counts.set(name, (counts.get(name) || 0) + 1)
+  return [['', label], ...names.map(name => {
+    const reason = counts.get(name) > 1 ? t('DuetDuplicate') : settingIssue(key, name)
+    return [name, reason ? reason + ' · ' + name.slice(0, 80) : name, !!reason || !name.trim() || (!boss && duetSetup.truncated)]
+  })]
+}
+function openSettingPicker(trigger, key) {
+  if (popup?.dataset.setting === key) return closePicker()
+  if (popup) closePicker()
+  popup = el('div', document.body, 'picker')
+  popup.dataset.setting = key
+  popup.setAttribute('role', 'listbox')
+  popup.setAttribute('aria-label', trigger.getAttribute('aria-label'))
+  trigger.setAttribute('aria-expanded', 'true')
+  syncSettingPicker()
+}
+function syncSettingPicker() {
+  const key = popup.dataset.setting
+  const choices = settingChoices(key)
+  const version = JSON.stringify([choices, duetSetup.values[key]])
+  if (popup.dataset.version === version) return positionPicker()
+  const initial = !popup.dataset.version
+  const scroll = popup.scrollTop
+  const previous = document.activeElement
+  const index = [...popup.querySelectorAll('button:enabled')].indexOf(previous)
+  // A wheel scroll can leave keyboard focus outside the viewport.
+  const oldBounds = popup.getBoundingClientRect()
+  const oldRect = previous?.getBoundingClientRect()
+  const wasVisible = index >= 0 && oldRect.bottom > oldBounds.top && oldRect.top < oldBounds.bottom
+  popup.dataset.version = version
+  popup.replaceChildren()
+  const options = []
+  for (const [value, text, disabled] of choices) {
+    const selected = !disabled && value === duetSetup.values[key]
+    const option = btn(popup, text, () => {
+      closePicker()
+      writeDuetSetting(key, value)
+    }, 'flat')
+    option.setAttribute('role', 'option')
+    option.setAttribute('aria-selected', selected)
+    option.disabled = !!disabled
+    option.value = value
+    option.tabIndex = -1
+    if (selected) el('i', option).append(glyph('check'))
+    if (!disabled) options.push(option)
+  }
+  popup.onkeydown = e => {
+    const index = options.indexOf(document.activeElement)
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[e.key]
+    if (e.key === 'Tab') return closePicker()
+    if (typeof next !== 'number') return
+    e.preventDefault()
+    options[(next + options.length) % options.length].focus()
+  }
+  positionPicker()
+  const selected = options.find(n => n.getAttribute('aria-selected') === 'true') || options[0]
+  if (initial) return selected.focus()
+  popup.scrollTop = scroll
+  if (index < 0) return
+  const next = options.find(n => n.value === previous.value) || options[Math.min(index, options.length - 1)]
+  next.focus({ preventScroll: true })
+  if (!wasVisible) return
+  const rect = next.getBoundingClientRect()
+  const bounds = popup.getBoundingClientRect()
+  if (rect.bottom > bounds.bottom) popup.scrollTop += rect.bottom - bounds.bottom
+  else if (rect.top < bounds.top) popup.scrollTop -= bounds.top - rect.top
+}
+function paintDuetSetup() {
+  const box = root.querySelector('.duetSetup')
+  if (!box) return
+  box.querySelector('.setupStatus').textContent = setupError || duetSetup?.problem || ''
+  for (const trigger of box.querySelectorAll('button[data-setting]')) {
+    const key = trigger.dataset.setting
+    const value = duetSetup?.values[key]
+    const text = !duetSetup ? t('Loading') : value || settingChoices(key)[0][1]
+    trigger.disabled = !duetSetup
+    trigger.querySelector('span').textContent = text
+    trigger.dataset.tip = text
+    trigger.setAttribute('aria-label', t(key) + ' · ' + text)
+  }
+  const boss = duetSetup?.values.duetBossBot
+  const matches = bots.filter(b => b.name === boss).length
+  box.querySelector('.bossStatus').textContent = boss && settingIssue('duetBossBot', boss) || (!boss || matches === 1 ? '' : t(matches ? 'DuetDuplicate' : 'Missingbot'))
+  for (const status of box.querySelectorAll('[data-error]')) {
+    const message = setupFailures.get(status.dataset.error)
+    status.textContent = message || ''
+    if (message) btn(status, t('Cancel'), () => {
+      setupFailures.delete(status.dataset.error)
+      paintDuetSetup()
+    }, 'flat')
+  }
+  if (popup?.dataset.setting) syncSettingPicker()
+  const input = box.querySelector('input')
+  input.disabled = !duetSetup
+  input.value = sessionDraft ?? duetSetup?.values.duetSessionName ?? ''
+}
+function duetControls(parent) {
+  const box = card(parent, t('DuetSetup'))
+  box.classList.add('duetSetup')
+  for (const key of ['duetWorkspace', 'duetBossBot']) {
+    el('small', box, '', t(key))
+    const trigger = btn(box, t('Loading'), () => openSettingPicker(trigger, key))
+    trigger.dataset.setting = key
+    trigger.setAttribute('aria-haspopup', 'listbox')
+    trigger.setAttribute('aria-expanded', popup?.dataset.setting === key)
+    trigger.append(glyph('chevron-left'))
+    trigger.onkeydown = e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        openSettingPicker(trigger, key)
+      }
+    }
+    el('div', box, 'alert').dataset.error = key
+    if (key === 'duetBossBot') el('div', box, 'bossStatus alert').setAttribute('role', 'status')
+    if (key === 'duetWorkspace') el('div', box, 'setupStatus alert').setAttribute('role', 'status')
+  }
+  const field = el('label', box)
+  el('small', field, '', t('duetSessionName'))
+  const input = el('input', field)
+  input.type = 'text'
+  input.oninput = () => { sessionDraft = input.value }
+  input.onchange = () => {
+    if (sessionDraft === undefined) return
+    sessionDraft = undefined
+    writeDuetSetting('duetSessionName', input.value)
+  }
+  el('div', box, 'alert').dataset.error = 'duetSessionName'
+  input.onkeydown = e => {
+    if (e.key === 'Enter') input.blur()
+    if (e.key !== 'Escape') return
+    e.stopPropagation()
+    e.preventDefault()
+    sessionDraft = undefined
+    setupFailures.delete('duetSessionName')
+    paintDuetSetup()
+  }
+  parent.onscroll = () => { if (popup?.dataset.setting) positionPicker() }
+  paintDuetSetup()
 }
 function resetControls(f) {
     if (prefs.groupOrder?.length)
@@ -1737,6 +1953,7 @@ async function heartbeat() {
 }
 function pause() {
   hidden = true
+  clearTimeout(setupTimer)
   for (const retry of retries.values()) clearTimeout(retry.timer)
   retries.clear()
   clearInterval(beat)
@@ -1746,6 +1963,7 @@ function pause() {
 function resume() {
   if (!hidden && beat) return
   hidden = false
+  if (editing) void readDuetSetup()
   beat = setInterval(heartbeat, 60000)
   void refresh()
 }

@@ -56,7 +56,7 @@ test('Duet 徽章狀態看最新的提示：信任提示答完後出現網址就
   assert.equal(readDuetState(['https://claude.ai/code/session_1', 'Trust C:/x? [y/N]']), 'trust')
   assert.equal(readDuetState(["claude : The term 'claude' is not recognized", 'Enable Remote Control? (y/n)', 'https://claude.ai/code/s']), 'ready')
   assert.equal(readDuetState(["claude : The term 'claude' is not recognized", '', 'PS C:\\> ']), 'missing')
-  assert.equal(readDuetState(['Trust C:/x? [y/N]', 'y', 'Enable Remote Control? (y/n)', 'y']), 'consent')
+  assert.equal(readDuetState(['Trust C:/x? [y/N]', 'y', 'Enable Remote Control? (y/n)', 'y']), 'starting')
   assert.equal(readDuetState([]), 'starting')
 })
 
@@ -129,6 +129,7 @@ test('Duet 每種語言的文字不混入其他文字系統的外文（韓文混
 test('Duet 權限檔寫完會讀回比對，被改過就不一樣', () => {
   const dir = slash(mkdtempSync(join(tmpdir(), 'orca-duet-test-')))
   const written = writeGuardDir('00-老闆', FAKE_ORCA, dir)
+  writeFileSync(join(written.dir, 'reply-example.json'), '{}')
   assert.ok(guardFilesMatch(written.dir, '00-老闆', FAKE_ORCA))
   assert.equal(guardFilesMatch(written.dir, '00-老闆', 'C:/other/orca.exe'), false, 'another orca path does not match')
   writeFileSync(join(written.dir, 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}')
@@ -171,5 +172,39 @@ test('guard cleanup rejects junctions, traversal and nested lookalikes',()=>{
     if(process.platform==='win32') rmdirSync(link)
     else rmSync(link,{force:true})
     rmSync(root,{recursive:true,force:true})
+  }
+})
+
+test('Duet 2.1.358 prompts and progressive connection output', () => {
+  const lines = ['Quick safety check: is this a project you created or one you trust?', 'Folder: example']
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, 'Trust this folder?', '❯ No, cancel', '  Yes, I trust this folder',
+    'enter to confirm · esc to cancel']), 'trustMenu')
+  lines.push('Trust this folder? Yes')
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, 'Enable Remote Control? (y/n)']), 'consent')
+  lines.push('Enable Remote Control? (y/n) y', 'visit claude.ai/code in a browser', 'visit https://claude.ai/code')
+  assert.equal(readDuetState(lines), 'starting')
+  const url = 'Continue coding in the Claude mobile app or https://claude.ai/code?environment=env_example'
+  assert.equal(readDuetState([url]), 'starting')
+  lines.push('·✔· Connected · example', 'Capacity: 1/32 · New sessions will be created in the current directory')
+  assert.equal(readDuetState(lines), 'starting')
+  assert.equal(readDuetState([...lines, url]), 'ready')
+  assert.equal(readDuetState(['Spawn mode for this project: same-dir']), 'starting')
+  assert.equal(readDuetState(['Trust example? [y/N] y']), 'starting')
+})
+
+test('Duet accepts decorated Connected headings and wrapped environment URLs only after a heading', () => {
+  const url = 'Continue coding in the Claude mobile app or https://claude.ai/code?environment='
+  const live = url + 'env_abc123'
+  for (const prefix of ['\u00b7\u2714\ufe0e\u00b7 ', '✔\ufe0f ', '', '⠋ ◌ ', '🔄 ']) {
+    const heading = prefix + 'Connected \u00b7 demo'
+    assert.equal(readDuetState(['Enable Remote Control? (y/n) y', heading, live]), 'ready', prefix)
+    assert.equal(readDuetState([heading, url, 'env_abc123']), 'ready')
+    assert.equal(readDuetState([heading, url + 'env_', 'abc123']), 'ready')
+    assert.equal(readDuetState([heading, url + 'env_']), 'starting')
+  }
+  for (const prefix of ['When Connected', 'Not Connected', '文字 Connected', '2 Connected', 'Disconnected']) {
+    assert.equal(readDuetState([prefix + ' · demo', live]), 'starting')
   }
 })

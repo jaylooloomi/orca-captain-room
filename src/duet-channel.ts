@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
 import { EXPLICIT_CREATE_FAILURE, entry, restore, type Entry } from './duet-state'
 
-export type DuetState = 'off' | 'starting' | 'ready' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
+export type DuetState = 'off' | 'starting' | 'ready' | 'trustMenu' | 'inspect' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
 
 /** What the panel shows: the badge state, the confirm button (if any), and a standing notice (if any). */
 export interface DuetPanel {
@@ -32,12 +32,35 @@ const MODEL_KEY = 'duet.channel'
 const MATE_KEY = 'duet.firstMate'
 /** Every guard folder starts with this, and is made directly inside the system temp folder. */
 export const GUARD_PREFIX = 'orca-duet-'
+const COMMAND_MAX = 4096
+
+// mkdtemp appends six characters. Check the actual path again at launch.
+export function sessionNameLimit() {
+  const path = join(tmpdir(), GUARD_PREFIX + 'XXXXXX', 'settings.json')
+  return Math.max(0, Math.min(512, COMMAND_MAX - channelCommand('x', path).length + 1))
+}
 export const DUET_SETTINGS = {
   workspace: 'duetWorkspace',
   bossBot: 'duetBossBot',
   sessionName: 'duetSessionName'
 } as const
 const DEFAULT_SESSION = 'Orca Boss Channel'
+
+export function duetValues(settings: Record<string, unknown>) {
+  return {
+    duetWorkspace: String(settings.duetWorkspace ?? 'orca-duet-channel'),
+    duetBossBot: String(settings.duetBossBot ?? ''),
+    duetSessionName: String(settings.duetSessionName ?? DEFAULT_SESSION)
+  }
+}
+
+// The setting stores a name. A partial list cannot establish uniqueness.
+export function workspaceProblem(name: string, names: string[], truncated = false) {
+  if (!name.trim()) return 'noWorkspace'
+  if (truncated) return 'setupUnavailable'
+  const count = names.filter((candidate) => candidate === name).length
+  return count === 1 ? '' : count ? 'workspaceAmbiguous' : 'workspaceMissing'
+}
 const WATCH_MS = 3000
 const WATCH_TRIES = 40
 /** How long one host call may take before the channel stops waiting for it. */
@@ -67,20 +90,36 @@ export function channelCommand(sessionName: string, settingsPath: string): strin
 }
 
 const STATE_MARKS: ReadonlyArray<readonly [DuetState, RegExp]> = [
-  ['trust', /Trust .*\[y\/N\]/i],
-  ['consent', /Enable Remote Control\?/i],
-  ['spawn', /Spawn mode for this project/i],
+  ['trustMenu', /Trust this folder\?\s*$/i],
+  ['trust', /Trust .*\[y\/N\]\s*$/i],
+  ['consent', /Enable Remote Control\?\s*(?:\(y\/n\))?\s*$/i],
+  ['spawn', /Spawn mode for this project[?:]?\s*$/i],
+  ['starting', /(?:Trust this folder\?|Trust .*\[y\/N\]|Enable Remote Control\?\s*(?:\(y\/n\))?)\s*(?:yes|no|y|n)\s*$/i],
   ['missing', /not recognized|command not found|\u7121\u6cd5\u8fa8\u8b58/i],
   ['old', /unknown option/i],
-  ['ready', /https:\/\/claude\.ai\/code\S*/]
+  ['ready', /https:\/\/claude\.ai\/code\/[a-zA-Z0-9_-]+/]
 ]
 
 /** What the terminal's output says about the channel. The newest matching line decides, so a trust prompt that
  *  was answered and followed by the session URL reads as ready. Lines are in order, oldest first. */
 export function readDuetState(lines: string[]): DuetState {
   let state: DuetState = 'starting'
+  let connected = false
   let at = -1
   lines.forEach((line, index) => {
+    // Terminal decorations can include spinners and Unicode presentation selectors.
+    if (/^[^\p{L}\p{N}]*Connected\s*·/iu.test(line)) connected = true
+    if (connected) {
+      const url = /https:\/\/claude\.ai\/code\?environment=(\S*)\s*$/.exec(line)
+      if (url) {
+        // Join only an incomplete environment prefix and a single wrapped token.
+        const tail = url[1]
+        const continuation = lines[index + 1]?.trim() ?? ''
+        const id = 'env_'.startsWith(tail) && /^[\w-]+$/.test(continuation) ? tail + continuation : tail
+        if (/^env_[\w-]+$/.test(id)) state = 'ready'
+      }
+    }
+    if (/^\s*[yn]\s*$/i.test(line) && (state === 'trust' || state === 'consent')) state = 'starting'
     for (const [name, mark] of STATE_MARKS) {
       if (mark.test(line) && index >= at) {
         state = name
@@ -112,7 +151,7 @@ export function resolveOrca(
 }
 
 /** The states that need the person at the terminal; status-label.ts has their text. */
-export const DUET_ASKS: readonly DuetState[] = ['trust', 'consent', 'spawn', 'missing', 'old']
+export const DUET_ASKS: readonly DuetState[] = ['trustMenu', 'inspect', 'trust', 'consent', 'spawn', 'missing', 'old']
 
 /** A failure the person can act on, as a code; status-label.ts has its text. `dir`, when set, is a guard folder
  *  that was created and must be removed later, so it is never left behind. */
@@ -407,10 +446,11 @@ export function createDuetChannel(host: DuetHost) {
 
   async function precheck(): Promise<Prepared | DuetError> {
     try {
-      const answer = (await call('settings.get').catch(() => null)) as { settings?: Record<string, unknown> } | null
-      const cfg = answer?.settings ?? {}
-      const target = await workspaceIdFor(String(cfg[DUET_SETTINGS.workspace] ?? ''))
-      const configured = String(cfg[DUET_SETTINGS.bossBot] ?? '')
+      const answer = (await call('settings.get').catch(() => null)) as { settings?: Record<string, unknown> }
+      if (!answer?.settings) throw new DuetError('setupUnavailable')
+      const cfg = duetValues(answer.settings)
+      const target = await workspaceIdFor(cfg.duetWorkspace)
+      const configured = cfg.duetBossBot
       let boss = ''
       if (configured.trim() !== '') {
         boss = validBoss(configured)
@@ -420,7 +460,7 @@ export function createDuetChannel(host: DuetHost) {
       }
       if (!boss) throw new DuetError('noBoss')
       const orca = host.orcaPath ? host.orcaPath() : resolveOrca()
-      return { ws: target, boss, orca, sessionName: String(cfg[DUET_SETTINGS.sessionName] ?? '') }
+      return { ws: target, boss, orca, sessionName: cfg.duetSessionName }
     } catch (error) {
       if (error instanceof DuetError) return error
       host.log('duet: ' + (error instanceof Error ? error.message : String(error)))
@@ -432,10 +472,19 @@ export function createDuetChannel(host: DuetHost) {
    *  channel cannot open inside a project the person did not choose. Names are compared as they are. */
   async function workspaceIdFor(name: string): Promise<string> {
     if (name.trim() === '') throw new DuetError('noWorkspace')
-    const { workspaces } = (await call('workspace.list')) as { workspaces: { id: string; name: string }[] }
-    const hits = workspaces.filter((w) => w.name === name)
-    if (hits.length === 1) return hits[0].id
-    throw new DuetError(hits.length ? 'workspaceAmbiguous' : 'workspaceMissing')
+    const list = (await call('workspace.list').catch(() => null)) as {
+      workspaces: { id: string; name: string }[]
+      truncated?: boolean
+    }
+    if (!Array.isArray(list?.workspaces)) throw new DuetError('setupUnavailable')
+    const { workspaces, truncated } = list
+    const problem = workspaceProblem(
+      name,
+      workspaces.map((w) => w.name),
+      truncated
+    )
+    if (problem) throw new DuetError(problem)
+    return workspaces.find((w) => w.name === name)!.id
   }
 
   async function lookup(
@@ -471,7 +520,7 @@ export function createDuetChannel(host: DuetHost) {
       const r = (await call('terminal.read', { terminalId: e.id, maxLines: 200 })) as { lines: string[] }
       if (current() !== e || e.closeWanted || watching !== e || e.connected) return
       const next = readDuetState(r.lines)
-      if (next === output) return
+      if (next === output || (next === 'starting' && output === 'inspect')) return
       output = next
       if (next === 'ready') {
         e.connected = true
@@ -489,10 +538,18 @@ export function createDuetChannel(host: DuetHost) {
     watching = e
     output = e.connected ? 'ready' : 'starting'
     if (e.connected) return
+    let unknown = 0
     for (let i = 0; i < WATCH_TRIES; i++) {
       await wait(WATCH_MS)
       if (current() !== e || e.closeWanted) return
       await read(e)
+      if (current() !== e || e.closeWanted || watching !== e) return
+      unknown = state() === 'starting' ? unknown + 1 : 0
+      if (unknown === 5) {
+        output = 'inspect'
+        publish()
+        await call('terminal.focus', { terminalId: e.id }).catch(() => {})
+      }
       if (['ready', 'missing', 'old'].includes(output)) return
     }
   }
@@ -608,6 +665,12 @@ export function createDuetChannel(host: DuetHost) {
       if (ticket !== intent) return result('openCancelled')
       if (pre instanceof DuetError) return result(pre.message)
       const guard = host.writeGuard ? host.writeGuard(pre.boss, pre.orca) : writeGuardDir(pre.boss, pre.orca)
+      const command = channelCommand(pre.sessionName, guard.settings)
+      if (command.length > COMMAND_MAX) {
+        trash.add(guard.dir)
+        await save()
+        return result('sessionTooLong')
+      }
       const e = entry(randomBytes(8).toString('hex'), pre.ws, guard.dir)
       launching = e
       entries.push(e)
@@ -622,7 +685,6 @@ export function createDuetChannel(host: DuetHost) {
         await drop(e)
         return result(ticket !== intent || e.dismissed ? 'openCancelled' : 'recordFailed')
       }
-      const command = channelCommand(pre.sessionName, guard.settings)
       let answer: Promise<unknown>
       try {
         answer = host.call('terminal.create', { workspaceId: e.ws, title: 'Duet ' + e.nonce, command })

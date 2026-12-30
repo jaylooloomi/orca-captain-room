@@ -61,6 +61,7 @@
         opacity: 0.69;
       }
       button,
+      .duetSetup input,
       select {
         font: inherit;
         color: inherit;
@@ -292,7 +293,7 @@
       .duetBadge:enabled:hover .duetDot { transform: scale(1.15); }
       .duetBadge:focus-visible { outline: 2px solid var(--orca-ring, #478bf5); outline-offset: 1px; }
       [data-keyboard] .duetBadge:focus-visible .duetDot { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--orca-accent, #6e7bff); }
-      [data-duet="starting"] .duetDot { background: var(--orca-accent, #6e7bff); }
+      [data-duet="starting"] .duetDot { background: var(--orca-accent, #6e7bff); outline: 2px dashed var(--orca-ring, #478bf5); outline-offset: 1px; }
       [data-duet="ready"] .duetDot { background: #2e9e5b; }
       [data-duet="waiting"] .duetDot { background: #d89614; animation: duetPulse 1.6s ease-in-out infinite; }
       [data-duet="failed"] .duetDot { background: var(--red); }
@@ -514,6 +515,14 @@
         box-shadow: 0 6px 24px #0003;
         padding: 6px;
       }
+      .duetSetup small { display: block; margin: 8px 0 4px; }
+      .duetSetup button, .duetSetup input { width: 100%; min-height: 28px; }
+      .duetSetup input { cursor: text; }
+      .duetSetup button { justify-content: space-between; text-align: start; }
+      .duetSetup button > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+      .duetSetup button svg { transform: rotate(-90deg); flex: none; }
+      .setupStatus { overflow-wrap: anywhere; font-size: 12px; }
+      .picker [role=option]:disabled { opacity: .65; }
       .picker small {
         display: block;
         padding: 3px 6px;
@@ -535,6 +544,7 @@
         overflow-wrap: anywhere;
         text-align: left;
       }
+      .picker [aria-selected='true'],
       .picker [aria-checked='true'] {
         background: var(--hover);
       }

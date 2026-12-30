@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DuetError,
+  channelCommand,
   createDuetChannel,
   DUET_SETTINGS,
   writeGuardDir,
@@ -1107,4 +1108,91 @@ flow('connected ignores a startup read returning after the URL', async (w, h, c)
   await settle(3)
   assert.equal(c.state(), 'ready')
   assert.equal(focuses, 0)
+})
+
+flow('workspace default is exact and never falls back to a focused workspace', async (w, h, c) => {
+  const call = h.call
+  const settings: Record<string, string> = { duetBossBot: 'Example' }
+  let truncated = false
+  const workspaces = [{ id: 'other', name: 'Other', focused: true }]
+  h.call = async (m, p) =>
+    m === 'settings.get' ? { settings } : m === 'workspace.list' ? { workspaces, truncated } : call(m, p)
+  assert.equal((await c.open()).message, 'workspaceMissing')
+  workspaces.push({ id: 'w1', name: 'orca-duet-channel', focused: false })
+  settings.duetWorkspace = ''
+  assert.equal((await c.open()).message, 'noWorkspace')
+  delete settings.duetWorkspace
+  workspaces.push({ id: 'w2', name: 'orca-duet-channel', focused: false })
+  assert.equal((await c.open()).message, 'workspaceAmbiguous')
+  assert.equal(w.creates.length, 0)
+  workspaces.pop()
+  truncated = true
+  assert.equal((await c.open()).message, 'setupUnavailable')
+  assert.equal(w.creates.length, 0)
+  truncated = false
+  w.onCreate = (p) => ({ terminalId: w.mk(p.workspaceId, p.title) })
+  await c.open()
+  assert.equal(w.live.get('t1')?.ws, 'w1')
+})
+
+flow('Duet checks the full command including the guard path for legacy session names', async (w, h, c) => {
+  const call = h.call
+  const write = h.writeGuard!
+  const path = 'example/'.repeat(33) + 'settings.json'
+  const max = 4096 - channelCommand('x', path).length + 1
+  const settings = { duetWorkspace: 'duet', duetBossBot: 'Example', duetSessionName: '' }
+  h.call = async (m, p) => m === 'settings.get' ? { settings } : call(m, p)
+  h.writeGuard = (b, o) => ({ ...write(b, o), settings: path })
+  for (const size of [4096, max + 1]) {
+    settings.duetSessionName = 'x'.repeat(size)
+    assert.equal((await c.open()).message, 'sessionTooLong')
+    assert.equal(w.creates.length, 0)
+    assert.ok(!existsSync(w.dirs[w.dirs.length - 1]))
+  }
+  settings.duetSessionName = 'x'.repeat(max)
+  w.onCreate = (p) => ({ terminalId: w.mk(p.workspaceId, p.title) })
+  await c.open()
+  assert.equal(w.creates[0].length, 4096)
+})
+
+flow('unknown startup focuses once, then menu and consent focus before connecting', async (w, h, c) => {
+  let line = 'Unrecognized startup'
+  let focuses = 0
+  const call = h.call
+  h.call = async (m, p) => {
+    if (m === 'terminal.read') return { lines: [line] }
+    if (m === 'terminal.focus') focuses++
+    return call(m, p)
+  }
+  await c.open()
+  await settle()
+  assert.equal(await c.refresh(), 'inspect')
+  assert.equal(focuses, 1)
+  for (const [text, state] of [['Trust this folder?', 'trustMenu'], ['Trust this folder? Yes', 'starting'],
+    ['Enable Remote Control? (y/n)', 'consent'], ['https://claude.ai/code/session_example', 'ready']]) {
+    line = text
+    assert.equal(await c.refresh(), state)
+  }
+  assert.equal(focuses, 3)
+  assert.equal(w.live.size, 1)
+})
+
+flow('text presentation check mark persists connected without a fallback focus', async (w, h, c) => {
+  const call = h.call
+  let focuses = 0
+  h.call = async (m, p) => {
+    if (m === 'terminal.read') return { lines: [
+      'Enable Remote Control? (y/n) y',
+      '\u00b7\u2714\ufe0e\u00b7 Connected \u00b7 demo',
+      'Continue coding in the Claude mobile app or https://claude.ai/code?environment=env_abc123'
+    ] }
+    if (m === 'terminal.focus') focuses++
+    return call(m, p)
+  }
+  await c.open()
+  await settle()
+  assert.equal(w.entries()[0].connected, true)
+  assert.equal(c.state(), 'ready')
+  assert.equal(focuses, 0)
+  assert.equal(await createDuetChannel(h).refresh(), 'ready')
 })

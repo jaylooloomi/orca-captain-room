@@ -31,6 +31,16 @@ declare module 'orca' {
     /** One bot's picture as a data URL, or null with the reason it cannot be shown. */
     'captain.avatar': { input: { botId: string; key?: string; reload?: boolean }; output: AvatarResult }
     /** The Duet channel's state, after checking that its terminal is still there. */
+    'captain.duet.setup': {
+      output: {
+        values: { duetWorkspace: string; duetBossBot: string; duetSessionName: string }
+        workspaces: string[]
+        sessionLimit: number
+        truncated: boolean
+        problem: string
+      }
+    }
+    'captain.duet.set': { input: { key: string; value: string }; output: { ok: boolean } }
     'captain.duet.state': { output: { state: DuetState; confirm: 'delete' | 'keep' | null; notice: string | null } }
     /** Opens the Duet channel, or shows its terminal. `firstMate` is the default boss bot. `text` is the reason
      *  in the panel's language, for the light's tooltip when it failed. */

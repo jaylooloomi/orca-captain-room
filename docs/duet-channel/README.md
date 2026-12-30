@@ -6,17 +6,17 @@
 
 ## 徽章顏色
 
-徽章位於頭像右下角，可點範圍和圓點同為 16px。正常啟動、等候回答或已連線時只顯示一般的「關閉」按鈕。
+徽章位於頭像右下角，可點範圍和圓點同為 16px。啟動中會出現虛線外圈。等待回答時，面板會顯示操作提示，也可以按「關閉」。
 
 | 顏色 | 意思 | 按一下 |
 |---|---|---|
 | 灰 | 沒開 | 開通道 |
-| 主色 | 啟動中或待確認 | 依提示等候或查看 Orca |
-| 綠 | 終端機最後顯示的是 claude.ai/code 網址（見已知限制：claude 結束後仍可能維持綠色徽章） | 切到終端機 |
-| 黃 | 終端在等你回答（信任資料夾、開啟 Remote Control、spawn mode），徽章會輕微閃動（系統設定為減少動態效果時不閃） | 切到終端機 |
+| 主色加虛線外圈 | 啟動中或待確認 | 依提示等候或查看 Orca |
+| 綠 | 終端機曾顯示連線畫面（見已知限制：claude 結束後仍可能維持綠色徽章） | 切到終端機 |
+| 橘 | 終端在等你回答（信任資料夾、開啟 Remote Control、spawn mode），徽章會輕微閃動（系統設定為減少動態效果時不閃） | 切到終端機 |
 | 紅 | 找不到 claude、版本太舊或關閉失敗 | 啟動錯誤時先關舊終端機，完成後再按一次。關閉失敗請按「關閉」重試 |
 
-徽章狀態看終端機最新的提示：回答完信任提示後出現網址，徽章會轉綠。按徽章失敗時，原因會顯示在面板標題列下方的一整行（role="status"，螢幕報讀軟體會不會念出，尚未實測），長文字換行；標題列、大副、齒輪和徽章的位置不會變，下方內容會往下移。換了狀態或再次成功就消失。
+徽章狀態看終端機最新的提示：看到 Connected 和帶有 environment 的連線網址，或舊版工作階段專屬網址，徽章才會轉綠。一般說明網址不算。按徽章失敗時，原因會顯示在面板標題列下方的一整行（role="status"，螢幕報讀軟體會不會念出，尚未實測），長文字換行；標題列、大副、齒輪和徽章的位置不會變，下方內容會往下移。換了狀態或再次成功就消失。
 
 命令面板也有「船長室：開啟 Duet 通道」和「船長室：關閉 Duet 通道」。命令面板開啟時，老闆 Bot 用外掛設定；沒設定就用上次固定的第一位大副。
 
@@ -28,14 +28,15 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 
 沒有 `--restricted`、沒有 `--tools`，`remote-control` 也不支援這兩個參數。所有限制都在 `--settings` 檔案裡。
 
-## 第一次啟動要回答的兩題
+## 第一次啟動
 
-官方文件（Remote Control 與 Security 頁）寫明兩題的規則：
+按徽章後，遇到需要回答的問題會自動切到終端機。請先核對資料夾和提示，再決定是否同意。
 
-- `Trust <資料夾>? [y/N]`：回答 y 會記住，但若資料夾是使用者的家目錄，不會寫入磁碟，每次啟動都會再問。
-- `Enable Remote Control? (y/n)`：Remote Control 的一次性確認。
+1. Claude Code 2.1.358 顯示 `Trust this folder?` 時，預設是 No。若信任該資料夾，按 ↓ 選 Yes，再按 Enter。舊版顯示 `Trust <資料夾>? [y/N]` 時，輸入 y 再按 Enter。
+2. 看到 `Enable Remote Control? (y/n)` 時，若同意開啟遠端控制，輸入 y 再按 Enter。
+3. 若出現 `Spawn mode for this project`，選擇 `same-dir`。已回答或已記住的問題可能不再出現。
 
-所以要夜間無人使用，先在白天按一次徽章、兩題都回 y，之後再開通道通常不會再問。這是依官方文件，在本通道的實機上還沒實測。事先在那個資料夾開一次 `claude` 接受信任，是否可行，未實測。指令帶了 `--spawn same-dir`，是否就不再問 spawn 模式，未實測。
+若連續五次監看仍無法辨識畫面（通常約 15 秒），船長室會切到終端機並提示查看。通道會保持開啟，請依終端機內容操作。
 
 ## 安裝
 
@@ -51,7 +52,15 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 1. 建一個專用的空資料夾，例如 `C:\orca-duet-channel`，把 [CLAUDE.template.md](CLAUDE.template.md) 複製進去、改名為 `CLAUDE.md`。它告訴通道裡的 Claude 能做什麼。注意：範本檔留在 repo 裡不會被載入；複製後的 `CLAUDE.md` 會被 Claude Code 每次開場載入。
 2. 在 Orca 把這個資料夾加成工作區。
 3. 更新船長室外掛後，Orca 會因為權限增加而重新要求同意：增加三項（`terminal:send`、`terminal:read`、`settings:own`），共七項。
-4. 在船長室的外掛設定，把「Duet 工作區」填成第 2 步那個工作區在側欄的名字。**這是必填**：沒填就不開通道，也不會改用目前聚焦的工作區。「老闆 Bot」留空就用固定列第一位大副。
+4. 按船長室齒輪，在下方的「Duet 通道」設定工作區、老闆 Bot 和 Duet 裡看到的名稱。選擇後會寫回 Orca 的外掛設定。名稱輸入後按 Enter 或離開欄位即可儲存。已開啟的通道會在下次建立時套用新設定。
+
+| 欄位 | 預設與選擇方式 |
+| --- | --- |
+| 工作區 | 預設為 `orca-duet-channel`，需自行在 Orca 建立。也可選其他工作區。選「不選擇（停用）」或在外掛設定清空就不開通道。 |
+| 老闆 Bot | 預設使用固定列的第一位大副，選單顯示目前人選。也可依名稱指定一位 Bot。Bot 改名後請重新選擇，同名的 Bot 無法單獨指定。 |
+| Duet 裡看到的名稱 | 預設為 `Orca Boss Channel`。 |
+
+工作區以完整名稱比對。找不到、名稱重複或清單被截斷時不會開啟，也不會改用目前聚焦的工作區。請在 Orca 改名或回到船長室設定重新選擇。可用方向鍵移動、Enter 選擇、Esc 關閉選單。
 
 ## 兩層限制
 
@@ -111,7 +120,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 - **同一台電腦上的其他程式**仍然可以改那個私有資料夾裡的檔案。這些限制防的是 Duet 的 Claude 出錯或被誘導，不是擋住有能力在你帳號底下改檔的惡意程式。
 - **寄出的內容**是 Duet 的 Claude 寫的，包裝程式只檢查格式，不檢查內容。老闆 Bot 收到的文字可能包含 Claude 從對話中得到的任何東西。
 - **老闆 Bot 本身有完整的主人權限**，收到問題後可能照做。固定提醒只是提醒，不是阻擋。
-- **對話會存在 Anthropic 的伺服器上**。通道裡的 Claude 讀到的 Orca 資訊、它寄出的問題與收到的信件，都會成為 claude.ai 上的對話內容的一部分。
+- **對話會存在 Anthropic 的伺服器上**。通道裡的 Claude 讀到的 Orca 資訊、它寄出的問題與查到的老闆回覆，都會成為 claude.ai 上的對話內容的一部分。
 - **CLAUDE.md 與自動記憶會被載入**。通道資料夾裡的 `CLAUDE.md`，以及使用者層的 CLAUDE.md 與自動記憶，每次開場都會進入上下文。
 - **私有資料夾的路徑在暫存資料夾裡，路徑含使用者名稱**（Windows 的 `%TEMP%` 底下，`orca-duet-` 開頭）。包裝程式的 `ask` 只輸出固定訊息，不會把路徑印出來，但 hook 與權限規則的錯誤訊息可能含路徑。
 - **通道要靠 `node`**。沒有 `node` 就不會寄出任何東西，這是故意的失敗方式。
@@ -124,7 +133,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
   - `worktree-ps`：只有工作區名稱（`displayName`）、專案名稱（`repo`），以及每個 agent 的種類（`agentType`）、狀態（`working`、`blocked`、`waiting`、`done`，其他一律為 unknown）和幾分鐘前活動（`updatedAt`）。Bot 的資料夾（`folder-workspace`）與封存的工作區不列。
   - 下列欄位會外洩內容，一律不輸出：`prompt`、`lastAssistantMessage`、`taskTitle`、`conversationName`、agent 的 `displayName`、`toolName`、`toolInput`、`activity.title`、`botLatestRequest`、`preview`、`comment`，另外路徑、branch、bot home、id、handle、終端機與 pid 也不輸出。
   - `worktree-ps` 的回應標明 `truncated` 為 true 時，輸出會有 `truncated: true` 與 `note` 欄位，說明清單不完整，不假裝是全部。
-  - `check`：**原樣**輸出收到的信件內容。收回信就是它的功能，所以信件內容（可能含老闆或其他人寫的字）會送到 claude.ai。
+  - `check`：以唯讀方式查詢本終端機的信箱，不標記為已處理。只顯示收件人為本終端機、回覆編號精確對應本次通道問題的狀態信。問題標題和老闆的回覆內容仍會送到 claude.ai；不輸出信件中繼資料。請勿在回覆中包含機密。每次最多顯示約 8000 字，截斷會標示 `[truncated]`。
   - `ask`：只輸出固定的成功或失敗訊息，不輸出 Orca 的 stdout 或 stderr（它們可能含路徑或 id）。逾時（120 秒）另有一句「不確定是否已寄出，先不要重寄」，與確定失敗分開，因為信可能已經寄出。
 - **Claude Code 自己送出的內容（不經過包裝程式，包裝程式無法過濾）**：使用者與工作區的 CLAUDE.md、自動記憶、對話內容（包括 Claude 讀到的 Orca 資訊與寄出的問題）、hook 與權限規則的錯誤訊息。開場時放進對話的包裝程式路徑，含 Windows 使用者名稱的暫存路徑，之後每個指令都會帶著它。對話內容會存在 Anthropic 的伺服器上。
 - 工作區與終端機清單由外掛在本機用來找通道的終端機，不送出。
@@ -141,13 +150,13 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
   - `duet-guard.js` 不存在時，所有 Bash 呼叫都被擋，包括合法的。
   - `settings.json` 不存在時，claude 直接結束並顯示 Settings file not found。這支持「資料夾不見時不會在沒有保護下啟動」，但 remote-control 路徑還沒測。
   - Orca 1.4.322 真機上，`orca status`、`bot-list`、`worktree-ps` 都正常。
-- **綠色徽章不代表還連著**：綠色徽章只看終端機最後顯示過的網址。claude 結束但終端機還在時，無法可靠地從輸出看出，徽章會維持綠色。
+- **綠色徽章不代表還連著**：綠色徽章只表示曾辨識到連線畫面。claude 結束但終端機還在時，無法可靠地從輸出看出，徽章會維持綠色。
 - **Windows 的 Git Bash 會改寫像路徑的參數**：例如 `ask "Hi" "/help 是什麼"` 可能被改成 Git 安裝路徑開頭的文字。這一版未處理。
 - **合法文字被拒**：內容不能有 `$`、反引號、反斜線或換行，所以「費用 $5」寄不出去。這一版保留這個限制，留待下一版。
 - **彎引號**：PowerShell 把 `“ ”` 也當引號，`cleanArg` 不會濾掉它們。只有使用者自己的設定會影響，風險低，留待下一版。
 - **查詢欄位名稱**已對照 Orca 1.4.322 的 `--json` 輸出核對（只核對名稱與型別）。Orca 之後改欄位名稱時，包裝程式會報錯，不會輸出原文。
 - **Windows 的 shell**：權限實測用的是本機 Git Bash 的 Bash 工具；PowerShell 工具已明確拒絕。
-- **老闆回信**：從通道寄出後，回信用 `check` 立刻查看，或用 `check --timeout-ms 5000`（最多 100000 毫秒）等待。這個流程還沒實測。
+- **老闆回信**：從通道寄出後，回信用 `check` 立刻查看，或用 `check --timeout-ms 5000`（最多 100000 毫秒）等待。同一回覆只要仍在信箱就會再次顯示，依原問題標題區分。每次開啟通道會在私有資料夾分別保存問題編號及標題，隨資料夾清除。寄送逾時、紀錄受損或舊版 Orca 無法核對時，請到 Orca 確認，不要直接重寄。
 - **閒置回收**：Orca 閒置 5 分鐘會停掉背景程式，但它開的終端機不會跟著關。船長室有狀態列項目，啟用期間背景程式一直在跑。
 - **關掉 Orca**：通道跑在 Orca 的終端機裡，Orca 關了通道就斷了，重開後再按一次徽章。
 - **遠端附檔**：照片 Claude 看得到。其他檔案預期讀不到：Remote Control 把它們以 `@` 引用傳入，而通道關掉了 `@` 又拒絕 Read。這是設計，不是錯誤。附檔仍會存到本機的 `~/.claude/uploads/`（路徑含使用者名稱）。是否如此、`@` 的關閉是否適用於這種引用，尚未實測。
