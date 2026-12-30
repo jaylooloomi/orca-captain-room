@@ -107,8 +107,18 @@ export function readDuetState(lines: string[]): DuetState {
   let connected = false
   let at = -1
   lines.forEach((line, index) => {
-    if (/^[\s·✔✓]*Connected\s*·/i.test(line)) connected = true
-    if (connected && /https:\/\/claude\.ai\/code\?environment=env_[\w-]+/.test(line)) state = 'ready'
+    // Terminal decorations can include spinners and Unicode presentation selectors.
+    if (/^[^\p{L}\p{N}]*Connected\s*·/iu.test(line)) connected = true
+    if (connected) {
+      const url = /https:\/\/claude\.ai\/code\?environment=(\S*)\s*$/.exec(line)
+      if (url) {
+        // Join only an incomplete environment prefix and a single wrapped token.
+        const tail = url[1]
+        const continuation = lines[index + 1]?.trim() ?? ''
+        const id = 'env_'.startsWith(tail) && /^[\w-]+$/.test(continuation) ? tail + continuation : tail
+        if (/^env_[\w-]+$/.test(id)) state = 'ready'
+      }
+    }
     if (/^\s*[yn]\s*$/i.test(line) && (state === 'trust' || state === 'consent')) state = 'starting'
     for (const [name, mark] of STATE_MARKS) {
       if (mark.test(line) && index >= at) {

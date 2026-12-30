@@ -1176,3 +1176,23 @@ flow('unknown startup focuses once, then menu and consent focus before connectin
   assert.equal(focuses, 3)
   assert.equal(w.live.size, 1)
 })
+
+flow('text presentation check mark persists connected without a fallback focus', async (w, h, c) => {
+  const call = h.call
+  let focuses = 0
+  h.call = async (m, p) => {
+    if (m === 'terminal.read') return { lines: [
+      'Enable Remote Control? (y/n) y',
+      '\u00b7\u2714\ufe0e\u00b7 Connected \u00b7 demo',
+      'Continue coding in the Claude mobile app or https://claude.ai/code?environment=env_abc123'
+    ] }
+    if (m === 'terminal.focus') focuses++
+    return call(m, p)
+  }
+  await c.open()
+  await settle()
+  assert.equal(w.entries()[0].connected, true)
+  assert.equal(c.state(), 'ready')
+  assert.equal(focuses, 0)
+  assert.equal(await createDuetChannel(h).refresh(), 'ready')
+})

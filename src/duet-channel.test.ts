@@ -193,3 +193,18 @@ test('Duet 2.1.358 prompts and progressive connection output', () => {
   assert.equal(readDuetState(['Spawn mode for this project: same-dir']), 'starting')
   assert.equal(readDuetState(['Trust example? [y/N] y']), 'starting')
 })
+
+test('Duet accepts decorated Connected headings and wrapped environment URLs only after a heading', () => {
+  const url = 'Continue coding in the Claude mobile app or https://claude.ai/code?environment='
+  const live = url + 'env_abc123'
+  for (const prefix of ['\u00b7\u2714\ufe0e\u00b7 ', '✔\ufe0f ', '', '⠋ ◌ ', '🔄 ']) {
+    const heading = prefix + 'Connected \u00b7 demo'
+    assert.equal(readDuetState(['Enable Remote Control? (y/n) y', heading, live]), 'ready', prefix)
+    assert.equal(readDuetState([heading, url, 'env_abc123']), 'ready')
+    assert.equal(readDuetState([heading, url + 'env_', 'abc123']), 'ready')
+    assert.equal(readDuetState([heading, url + 'env_']), 'starting')
+  }
+  for (const prefix of ['When Connected', 'Not Connected', '文字 Connected', '2 Connected', 'Disconnected']) {
+    assert.equal(readDuetState([prefix + ' · demo', live]), 'starting')
+  }
+})
