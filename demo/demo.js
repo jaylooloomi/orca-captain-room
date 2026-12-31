@@ -26,13 +26,13 @@ const [
 const [tools, waiting, mainChat, logs, auto] = chromeText[lang].split('|')
 const tasks = jobs.split(' '),
   departments = names.split(' '),
-  questions = { 2: q1, 5: q2 }
+  questions = { 1: q2, 3: q1 }
 const icon = (n) => '<i style="--icon:url(svg/' + n + '.svg)"></i>'
 const bots = departments.map((role, i) => ({
   id: 'b' + i,
-  name: i ? ['', 'Mira', 'Nori', 'Sol', 'Kai', 'Luna', 'Rio'][i] : role,
+  name: i ? ['', 'Mira', 'Sol', 'Luna', 'Rio'][i] : role,
   reachable: true,
-  avatarKey: 'mascot:' + 'ABDEFGH'[i] + '1',
+  avatarKey: 'mascot:' + 'ABEGH'[i] + '1',
   workers: [],
 }))
 const mail = bots
@@ -256,11 +256,11 @@ function chat(i, reply = false) {
           .join('') +
         '</ul><strong>' +
         wait +
-        '</strong><ul><li>Nori · ' +
-        q1 +
-        '</li><li>Luna · ' +
-        q2 +
-        '</li></ul><small>' +
+        '</strong><ul>' +
+        Object.entries(questions)
+          .map(([k, q]) => '<li>' + bots[k].name + ' · ' + q + '</li>')
+          .join('') +
+        '</ul><small>' +
         ['copy', 'thumbs-up', 'thumbs-down', 'rotate-ccw'].map(icon).join('　') +
         '　09:48</small>') +
     '</summary><form><textarea placeholder="' +
