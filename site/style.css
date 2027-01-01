@@ -520,3 +520,217 @@ code {
     mask-image: radial-gradient(ellipse 50% 43% at 50% 57%, black, transparent);
   }
 }
+
+/* The phone channel: a chat on the phone, the badge it lights up on the computer, and the course between them. */
+.features #phone {
+  grid-template-columns: 51% minmax(0, 1fr);
+}
+#phone::before {
+  transform: scaleX(-1);
+}
+#phone figure {
+  order: -1;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 0.86fr);
+  align-items: center;
+  font-size: 15px;
+  line-height: 1.5;
+}
+#phone small b {
+  order: 1;
+  padding: 1px 10px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+#phone p,
+.phone span,
+.phone q {
+  text-wrap: pretty;
+}
+#phone p + p {
+  margin-top: 12px;
+}
+#phone .note {
+  font-size: 15px;
+  line-height: 1.6;
+}
+#phone p + .note {
+  margin-top: 18px;
+}
+#phone .note + .note {
+  margin-top: 8px;
+}
+.guide {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 6px 0;
+  color: var(--gold);
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.phone,
+.mate {
+  background: var(--box);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px #dca55577,
+    0 16px 36px #0004;
+  overflow-wrap: anywhere;
+}
+.phone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 16px 28px;
+  border-radius: 30px;
+}
+.phone .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  margin: 0 -16px 4px;
+  padding: 18px 16px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+}
+#phone svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #d97757;
+  fill: currentColor;
+}
+#phone svg[hidden] {
+  display: none;
+}
+.phone .me {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px;
+  background: color-mix(in srgb, var(--gold) 20%, var(--box));
+}
+.phone q {
+  padding-left: 12px;
+  border-left: 2px solid var(--gold);
+  quotes: none;
+}
+.mate {
+  padding: 16px;
+  border-radius: 13px;
+}
+.mate > span,
+#phone figcaption {
+  color: var(--soft);
+  font-size: 13px;
+}
+.chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: fit-content;
+  margin: 8px 0 16px;
+  padding: 8px 14px 10px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 10%, var(--box));
+}
+/* From the phone, across the gap and the card's padding, to the first mate. */
+.chip::before {
+  content: '';
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  width: 44px;
+  border-top: 2px dashed var(--gold);
+}
+.face {
+  position: relative;
+  flex: none;
+  height: 32px;
+}
+.features #phone img {
+  width: 32px;
+  height: 32px;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+.face .dot {
+  position: absolute;
+  left: 20px;
+  top: 16px;
+  box-shadow: 0 0 0 2px var(--box);
+}
+.dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 42%, var(--box));
+}
+#phone .dot svg {
+  width: 14px;
+  height: 14px;
+  color: #fff;
+}
+.dot.wait {
+  background: #6e7bff;
+  outline: 2px dashed #478bf5;
+  outline-offset: 1px;
+}
+.dot.on {
+  background: #2e9e5b;
+}
+.mate ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 0 0 3px;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.mate li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#phone figcaption {
+  grid-column: 1/-1;
+  margin-top: 16px;
+  text-align: center;
+}
+@media (max-width: 950px) {
+  .features #phone {
+    grid-template-columns: 1fr;
+  }
+  #phone figure {
+    order: 0;
+    width: 100%;
+    max-width: 560px;
+    justify-self: center;
+  }
+}
+@media (max-width: 560px) {
+  #phone figure {
+    grid-template-columns: minmax(0, 320px);
+    justify-content: center;
+  }
+  .chip::before {
+    content: none;
+  }
+  .course {
+    height: 28px;
+    margin-left: 56px;
+    border-left: 2px dashed var(--gold);
+  }
+}
