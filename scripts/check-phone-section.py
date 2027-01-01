@@ -1,4 +1,4 @@
-# Measure the phone channel section of site/ in every language, width and theme, and save its screenshots.
+# Measure the phone channel and permissions sections of site/ in every language, width and theme, and save its screenshots.
 #
 # Usage (from the repository root):
 #   python scripts/check-phone-section.py --out shots-tmp   (delete the folder after review)
@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import functools
 import http.server
+import json
 import sys
 import threading
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 SITE = Path(__file__).resolve().parents[1] / 'site'
+MANIFEST = json.loads((SITE.parent / 'orca-plugin.json').read_text(encoding='utf8'))
 LANGS = 'en zh zh-Hant ko ja es fr pt ru tr de'.split()
 WIDTHS = [360, 768, 1024, 1440]
 
@@ -29,27 +31,30 @@ MEASURE = r"""() => {
     const o = box(other)
     if (!same(o.left, r.left) || !same(o.right, r.right)) bad.push('edges differ from ' + (other.id || other.tagName))
   }
-  for (const el of own.querySelectorAll('*')) {
+  for (const el of document.querySelectorAll('#phone *, #permissions *')) {
     if (el.closest('svg')) continue
+    const r = box(el.closest('#phone, #permissions'))
     const b = box(el), name = el.tagName + '.' + el.className + '[' + (el.dataset.i ?? '') + ']'
     if (b.left < r.left - 1 || b.right > r.right + 1 || b.top < r.top || b.bottom > r.bottom) bad.push('outside section ' + name)
     if (getComputedStyle(el).display !== 'inline' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
         && !el.matches('.face, i')) bad.push('overflow ' + name)
     if (el.dataset.i && !el.textContent.trim()) bad.push('no text ' + name)
   }
-  for (const holder of own.querySelectorAll('.phone, .mate, .chip, li, .me')) {
+  for (const holder of document.querySelectorAll('.phone, .mate, .chip, #phone li, .me, #permissions :is(p, dt, dd)')) {
     const range = document.createRange()
     range.selectNodeContents(holder)
     const h = box(holder)
     for (const t of range.getClientRects())
       if (t.left < h.left - 1 || t.right > h.right + 1 || t.bottom > h.bottom + 1) { bad.push('text leaves ' + holder.className); break }
   }
-  const parts = ['#phone', '#phone h2', '.phone', '.mate', '.chip', '#phone ol', '#phone figcaption', '#install']
-  const layout = parts.map(s => { const b = box(document.querySelector(s)); return Math.round(b.top + scrollY) })
+  const wanted = WANTED, shown = [...document.querySelectorAll('#permissions dt')].map(e => e.textContent)
+  if (shown.join() !== wanted.join()) bad.push('permissions differ from the manifest: ' + shown)
+  const parts = ['#phone', '#phone h2', '.phone', '.mate', '.chip', '#phone ol', '#phone figcaption', '#phone .body', '#install', '#permissions', '#permissions dt', '#permissions dd', 'footer']
+  const layout = parts.flatMap(s => [...document.querySelectorAll(s)].map(e => Math.round(box(e).top + scrollY)))
   // The paragraphs flow inside one reserved block. Report how much of it the current language leaves empty.
-  const spare = Math.round(box(document.querySelector('#phone [data-fit]')).bottom - box(document.querySelector('.guide')).bottom)
+  const spare = Math.round(box(document.querySelector('#phone .body')).bottom - box(document.querySelector('.guide')).bottom)
   return { bad, layout, spare, height: Math.round(r.height) }
-}"""
+}""".replace('WANTED', json.dumps([c['kind'] for c in MANIFEST['capabilities']]))
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -94,7 +99,7 @@ async def measure(browser, url, width, theme, errors, problems):
     await page.context.close()
 
 
-async def shoot(browser, url, lang, width, theme, out, errors, full=False):
+async def shoot(browser, url, lang, width, theme, out, errors, full=False, part='phone'):
     page = await open_page(browser, url + '?lang=' + lang, width, theme, errors)
     await page.evaluate('document.fonts.ready')
     for image in await page.locator('.features img').all():
@@ -106,9 +111,9 @@ async def shoot(browser, url, lang, width, theme, out, errors, full=False):
         await page.evaluate('scrollTo(0, 0)')
         await page.screenshot(path=out / f'page-{lang}-{width}-{theme}.png', full_page=True)
     else:
-        box = await page.evaluate("""() => { const b = document.querySelector('#phone').getBoundingClientRect()
-          return { x: 0, y: b.top + scrollY - 24, width: innerWidth, height: b.height + 48 } }""")
-        await page.screenshot(path=out / f'phone-{lang}-{width}-{theme}.png', full_page=True, clip=box)
+        box = await page.evaluate("""part => { const b = document.querySelector('#' + part).getBoundingClientRect()
+          return { x: 0, y: b.top + scrollY - 24, width: innerWidth, height: b.height + 48 } }""", part)
+        await page.screenshot(path=out / f'{part}-{lang}-{width}-{theme}.png', full_page=True, clip=box)
     await page.context.close()
 
 
@@ -132,6 +137,7 @@ async def main():
         jobs = [measure(browser, url, w, t, errors, problems) for w in WIDTHS for t in themes]
         jobs += [shoot(browser, url, l, w, t, out, errors) for l in ['zh-Hant', 'en'] for w in [1440, 390] for t in themes]
         jobs.append(shoot(browser, url, 'zh-Hant', 1440, 'dark', out, errors, full=True))
+        jobs += [shoot(browser, url, 'zh-Hant', w, 'dark', out, errors, part='permissions') for w in [1440, 390]]
         await asyncio.gather(*map(run, jobs))
         await browser.close()
     server.shutdown()
