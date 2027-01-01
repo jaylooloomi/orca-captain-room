@@ -38,7 +38,7 @@ picker.value = [url.searchParams.get('lang'), read('lang'), preferred, 'en'].fin
 let light = read('theme') === 'light',
   copyTimer
 // Wait until a crop approaches the viewport, including on a language change.
-const crops = [...document.querySelectorAll('.features img')]
+const crops = [...document.querySelectorAll('.features article > img')]
 const nearby = new IntersectionObserver(
   (entries) => {
     for (const { target, isIntersecting } of entries) {
@@ -99,15 +99,16 @@ render()
 
 // Measure the translated blocks with their actual font and wrapping width.
 // The temporary copies never participate in normal flow or accessibility.
-const blocks = [...document.querySelectorAll('.content :is(h2,p,dd)[data-i]')]
+const blocks = [...document.querySelectorAll('.content :is(:is(h2,p,dd)[data-i]:not([data-fit] *),[data-fit])')]
 const catalog = Object.entries(translations).map(([lang, words]) => [lang, words.split('|')])
 function fitLanguages() {
   const widths = blocks.map((el) => el.getBoundingClientRect().width)
   const probes = blocks.map((el, i) =>
     catalog.map(([lang, text]) => {
-      const probe = el.cloneNode(false)
+      const probe = el.cloneNode(true)
       probe.lang = lang
-      probe.textContent = text[el.dataset.i]
+      for (const node of el.dataset.i ? [probe] : probe.querySelectorAll('[data-i]'))
+        node.textContent = text[node.dataset.i]
       probe.style.cssText =
         'position:fixed;visibility:hidden;top:0;left:0;min-height:0;width:' + widths[i] + 'px'
       el.after(probe)

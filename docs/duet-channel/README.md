@@ -2,7 +2,7 @@
 
 船長室固定列第一位大副頭像右下角有一個 Claude 小徽章，像通知圓點。按頭像照舊開大副，按徽章就在 Orca 的終端機裡啟動 `claude remote-control`。Claude Duet 會透過這個 Claude Code 讀 Orca 的資訊，並把問題寄給老闆 Bot。方向是 Duet 找老闆，不是老闆主動連 Duet。
 
-> **狀態：未實機驗證。** 下面的權限設計在本機用 `claude -p` 實測過，但 `claude remote-control` 這條路徑、真的 Orca、真的寄信都還沒測。主人實機測過之前，請當作實驗功能。
+> **狀態：預覽功能。** 2026-12-30 已在 Windows 的真 Orca 和電腦版 Claude app 測過：連線、查狀態、寄一封信給老闆並收到回覆。手機 app 和 Claude Duet 尚未確認。下面的權限設計主要用 `claude -p` 實測，在 `claude remote-control` 裡是否完全相同，仍列在「沒有測到的」。
 
 ## 徽章顏色
 
@@ -113,7 +113,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 
 **E1 的信任狀態：未驗證。** 要測「工作區已信任」，得改擁有者的 `.claude.json`，或在獨立的 `CLAUDE_CONFIG_DIR` 裡登入，而那要複製認證檔，這次都沒做。所以只能說：未信任時專案 allow 被忽略；信任後專案 allow 是否與 `--settings` 的 deny 合併，**未驗證**。依官方文件，deny 來自任何一層都不能被覆蓋，但這條在這台機器上沒有實測。
 
-**沒有測到的**：`claude remote-control` 本身是否套用這些設定；使用者層的設定、外掛、connector、subagent 是否和 `--settings` 合併；工作區信任後的專案 allow（見上）；`CLAUDE_CODE_DISABLE_FILE_MENTIONS` 經 `--settings` 是否生效；`onFailure: "block"` 的實際行為；遠端切換模式後的 deny；真的寄出訊息給老闆 Bot；Orca 實際的錯誤格式。
+**沒有測到的**：`claude remote-control` 本身是否套用這些設定；使用者層的設定、外掛、connector、subagent 是否和 `--settings` 合併；工作區信任後的專案 allow（見上）；`CLAUDE_CODE_DISABLE_FILE_MENTIONS` 經 `--settings` 是否生效；`onFailure: "block"` 的實際行為；遠端切換模式後的 deny；Orca 實際的錯誤格式。
 
 ## 剩餘風險（白話）
 
@@ -143,7 +143,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 
 ## 已知限制
 
-- **還沒實機測**：remote-control 路徑、真的寄信、真的 Orca 上的徽章狀態與終端機行為、`onFailure`、遠端切換模式。
+- **實機測試範圍**：2026-12-30 在 Windows 的真 Orca 和電腦版 Claude app 測過連線、查狀態、寄一封信給老闆並收到回覆。還沒測：手機 app、Claude Duet、`onFailure`、遠端切換模式。
 - **claude -p 實測（不是 remote-control）**：Claude Code 2.1.358、haiku、假資料，在 41b9fef 的保護檔上測過。
   - 權限模式 acceptEdits、auto、default、bypassPermissions：`cat`、`touch`、`node -e` 都被 hook 擋下，沒有檔案被建立或讀出。plan 模式：`cat` 與 `node -e` 被擋，`touch` 沒有被呼叫。
   - `@檔案` 的內容沒有進到對話。
