@@ -1,6 +1,6 @@
 const $ = (s) => document.querySelector(s),
   tag = new URLSearchParams(location.search).get('lang'),
-  lang = Object.hasOwn(strings, tag) ? tag : 'zh-Hant'
+  lang = Object.hasOwn(strings, tag) ? tag : 'en'
 document.documentElement.lang = lang
 document.documentElement.className =
   new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark'

@@ -14,6 +14,7 @@ const names = {
   de: 'Deutsch',
 }
 const picker = $('select')
+picker.replaceChildren()
 for (const [tag, name] of Object.entries(names)) picker.add(new Option(name, tag))
 const videos = { en: '', 'zh-Hant': '' }
 const url = new URL(location.href)
@@ -29,12 +30,9 @@ function save(k, v) {
     localStorage.setItem('captain-' + k, v)
   } catch {}
 }
-const preferred = /^zh-(TW|HK|MO|Hant)/i.test(navigator.language)
-  ? 'zh-Hant'
-  : navigator.language.split('-')[0]
-picker.value = [url.searchParams.get('lang'), read('lang'), preferred, 'en'].find((l) =>
-  Object.hasOwn(names, l),
-)
+// 'captain-language' holds only a language the visitor picked. The older 'captain-lang' was also
+// written on every visit from the browser language, so it is not a choice and is ignored.
+picker.value = [url.searchParams.get('lang'), read('language'), 'en'].find((l) => Object.hasOwn(names, l))
 let light = read('theme') === 'light',
   copyTimer
 // Wait until a crop approaches the viewport, including on a language change.
@@ -56,7 +54,6 @@ function render() {
     text = translations[lang].split('|')
   page.lang = lang
   page.className = theme
-  save('lang', lang)
   save('theme', theme)
   $('#theme').setAttribute('aria-pressed', light)
   document.querySelectorAll('[data-i]').forEach((el) => (el.textContent = text[el.dataset.i]))
@@ -85,6 +82,7 @@ function render() {
 }
 picker.onchange = () => {
   const y = scrollY
+  save('language', picker.value)
   url.searchParams.set('lang', picker.value)
   url.hash = location.hash
   history.replaceState(null, '', url)
