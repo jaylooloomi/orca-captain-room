@@ -205,11 +205,12 @@ function verifyBot(bot) {
   return '';
 }
 function senders(bot) {
-  if (verifyBot(bot)) return new Set();
+  if (verifyBot(bot)) return null;
   const result = lookup(['bot','chats','--bot',bot.id,'--all']);
-  if (result?.bot !== bot.name || !Array.isArray(result.chats)) return new Set();
-  return new Set(result.chats.filter(c => c && typeof c.id === 'string' && c.id && !c.closed)
-    .map(c => 'orca_session_id:' + c.id));
+  if (result?.bot !== bot.name || !Array.isArray(result.chats) || result.truncated ||
+      result.chats.some(c => !c || typeof c.id !== 'string' || !c.id)) return null;
+  // Closing a chat does not invalidate messages it already sent.
+  return new Set(result.chats.map(c => 'orca_session_id:' + c.id));
 }
 function remember(id) {
   const file = 'reply-' + crypto.randomBytes(16).toString('hex') + '.json';
@@ -256,6 +257,7 @@ function showInbox() {
     if (envelope?.ok !== true || !Array.isArray(rows)) return unsupported;
     const replies = [];
     const verified = new Map();
+    let unverified = false;
     let size = 0;
     for (const row of rows) {
       if (row?.type !== 'status' || row.to_handle !== terminal || typeof row.body !== 'string' || !row.body.trim()) continue;
@@ -267,7 +269,12 @@ function showInbox() {
       if (!known.has(id)) continue;
       const {recipient:bot, title} = known.get(id);
       if (!verified.has(bot.id)) verified.set(bot.id, senders(bot));
-      if (!verified.get(bot.id).has(row.from_handle)) continue;
+      const handles = verified.get(bot.id);
+      if (handles === null) {
+        unverified = true;
+        continue;
+      }
+      if (!handles.has(row.from_handle)) continue;
       const question = cleanMail(title);
       const body = cleanMail(row.body);
       const format = end => JSON.stringify({bot:cleanMail(bot.name),question,reply:body.slice(0,end)});
@@ -287,6 +294,7 @@ function showInbox() {
       size += reply.length + 1;
       replies.push(reply);
     }
+    if (unverified) replies.push('A reply arrived but its sender could not be verified. Check Orca.');
     if (replies.length) {
       if (lost) replies.push(uncertain);
       return replies.join('\n');

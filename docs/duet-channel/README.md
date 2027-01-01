@@ -134,7 +134,7 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
   - `worktree-ps`：只有工作區名稱（`displayName`）、專案名稱（`repo`），以及每個 agent 的種類（`agentType`）、狀態（`working`、`blocked`、`waiting`、`done`，其他一律為 unknown）和幾分鐘前活動（`updatedAt`）。Bot 的資料夾（`folder-workspace`）與封存的工作區不列。
   - 下列欄位會外洩內容，一律不輸出：`prompt`、`lastAssistantMessage`、`taskTitle`、`conversationName`、agent 的 `displayName`、`toolName`、`toolInput`、`activity.title`、`botLatestRequest`、`preview`、`comment`，另外路徑、branch、bot home、id、handle、終端機與 pid 也不輸出。
   - `worktree-ps` 的回應標明 `truncated` 為 true 時，輸出會有 `truncated: true` 與 `note` 欄位，說明清單不完整，不假裝是全部。
-  - `check`：以唯讀方式查詢本終端機的信箱，不標記為已處理。只顯示收件人為本終端機、回覆編號精確對應本次通道問題，且寄件聊天屬於當時收件 Bot 的狀態信。無法核對就不顯示。問題標題、Bot 名稱及回覆內容仍會送到 claude.ai；不輸出信件中繼資料。請勿在回覆中包含機密。每次最多顯示約 8000 字，截斷會標示 `[truncated]`。
+  - `check`：以唯讀方式查詢本終端機的信箱，不標記為已處理。只顯示收件人為本終端機、回覆編號精確對應本次通道問題，且寄件聊天屬於當時收件 Bot 的狀態信。聊天關閉後仍可核對先前的回覆。其他 Bot 的信不顯示。若 Bot 改名或無法讀取聊天清單，只提示有回覆但無法核對寄件者，請到 Orca 查看，不顯示該信內容。問題標題、Bot 名稱及回覆內容仍會送到 claude.ai；不輸出信件中繼資料。請勿在回覆中包含機密。每次最多顯示約 8000 字，截斷會標示 `[truncated]`。
   - `ask`：只輸出固定的成功或失敗訊息，不輸出 Orca 的 stdout 或 stderr（它們可能含路徑或 id）。逾時（120 秒）另有一句「不確定是否已寄出，先不要重寄」，與確定失敗分開，因為信可能已經寄出。
 - **Claude Code 自己送出的內容（不經過包裝程式，包裝程式無法過濾）**：使用者與工作區的 CLAUDE.md、自動記憶、對話內容（包括 Claude 讀到的 Orca 資訊與寄出的問題）、hook 與權限規則的錯誤訊息。開場時放進對話的包裝程式路徑，含 Windows 使用者名稱的暫存路徑，之後每個指令都會帶著它。對話內容會存在 Anthropic 的伺服器上。
 - 工作區與終端機清單由外掛在本機用來找通道的終端機，不送出。

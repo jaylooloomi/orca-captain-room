@@ -424,9 +424,10 @@ test('Duet 查詢輸出很大時仍完整寫完；超過緩衝上限就報錯，
 test('Duet checks only signed local questions using the non-consuming full inbox', () => {
   const terminal = 'terminal:example'
   const fake = scriptFile('fake-orca.js', [
-    "const a=process.argv.slice(2)",
-    "if(a[1]==='list') console.log(JSON.stringify({ok:true,result:{bots:[{id:'alpha',name:'Example'},{id:'beta',name:'Other'}]}}))",
-    "else if(a[1]==='chats') console.log(JSON.stringify({ok:true,result:{bot:a[3]==='alpha'?'Example':'Other',chats:[{id:a[3]+'chat'}]}}))",
+    "const a=process.argv.slice(2), mode=process.env.CHAT_MODE",
+    "if(a[1]==='chats' && (mode==='offline' || !a.includes('--all'))) {console.error('SECRET');process.exit(1)}",
+    "if(a[1]==='list') console.log(JSON.stringify({ok:true,result:{bots:[{id:'alpha',name:mode==='renamed'?'Changed':'Example'},{id:'beta',name:'Other'}]}}))",
+    "else if(a[1]==='chats') console.log(JSON.stringify({ok:true,result:{bot:a[3]==='alpha'?'Example':'Other',chats:[{id:a[3]+'chat',closed:mode==='closed'}]}}))",
     "else if(a[1]==='send' && a.includes('--json')) console.log(JSON.stringify({ok:true,result:{messageId:process.env.ID}}))",
     "else if(a.join(' ')==='orchestration inbox --terminal terminal:example --full --json --environment local'){",
     "  if(process.env.BOX==='fail'){console.error('SECRET');process.exit(1)}",
@@ -435,10 +436,11 @@ test('Duet checks only signed local questions using the non-consuming full inbox
   ].join('\n'))
   const wrapper = scriptFile('duet-orca.js', wrapperSource('Example', { recipients: [{id:'alpha',name:'Example'},{id:'beta',name:'Other'}], orca: process.execPath, pre: [fake] }))
   const box = scriptFile('inbox.json', answer({ messages: [] }))
+  let mode = 'open'
   const run = (args: string[], id = '', target = terminal, file = box) =>
     spawnSync(process.execPath, [wrapper, ...args], {
       encoding: 'utf8', timeout: 15000,
-      env: { ...process.env, ID: id, ORCA_TERMINAL_HANDLE: target, BOX: file }
+      env: { ...process.env, ID: id, ORCA_TERMINAL_HANDLE: target, BOX: file, CHAT_MODE: mode }
     })
   const check = () => run(['check'])
   assert.ok(check().stdout.includes('No tracked'))
@@ -466,7 +468,17 @@ test('Duet checks only signed local questions using the non-consuming full inbox
   inbox([...unrelated, row, { ...row, from_handle:'orca_session_id:betachat', payload: {requestId:'msg_Two'}, body:'Second' }])
   const expected = '{"bot":"Example","question":"One","reply":"First"}\n{"bot":"Other","question":"Two","reply":"Second"}\n'
   assert.equal(check().stdout, expected)
+  mode = 'closed'
+  // Both chats closed after replying. Cross-bot replies in unrelated remain excluded.
   assert.equal(check().stdout, expected)
+  mode = 'renamed'
+  const warning = 'A reply arrived but its sender could not be verified. Check Orca.\n'
+  assert.equal(check().stdout, expected.split('\n')[1] + '\n' + warning)
+  mode = 'offline'
+  const blocked = run(['check', '--timeout-ms', '100000'])
+  assert.equal(blocked.stdout, warning)
+  assert.equal(blocked.stderr, '')
+  mode = 'open'
   assert.equal(run(['check', '--timeout-ms', '100000']).stdout, expected)
   assert.ok(run(['check'], '', 'terminal:other').stdout.includes('No tracked'))
   inbox([{ ...row, body: 'orca_session_id:SECRET msg_One /example/SECRET ' + 'x'.repeat(9000) }])
