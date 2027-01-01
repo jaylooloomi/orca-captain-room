@@ -1,6 +1,6 @@
 # Duet 通道 Duet Channel
 
-船長室固定列第一位大副頭像右下角有一個 Claude 小徽章，像通知圓點。按頭像照舊開大副，按徽章就在 Orca 的終端機裡啟動 `claude remote-control`。Claude Duet 會透過這個 Claude Code 讀 Orca 的資訊，並把問題寄給老闆或勾選的 Bot。由 Duet 主動查詢。這個通道不提供建立、修改、派工、安裝或核准指令。
+船長室固定列第一位大副頭像右下角有一個 Claude 小徽章，像通知圓點。按頭像照舊開大副，按徽章就在 Orca 的終端機裡啟動 `claude remote-control`。你在 Claude app 打開這個對話，就能查 Orca 的資訊，並問老闆或勾選的 Bot，回覆會標明是誰回的。這個通道不提供建立、修改、派工、安裝或核准指令。
 
 > **狀態：預覽功能。** 2026-12-30 已在 Windows 的真 Orca 和電腦版 Claude app 測過：連線、查狀態、寄一封信給老闆並收到回覆。手機 app 和 Claude Duet 尚未確認。下面的權限設計主要用 `claude -p` 實測，在 `claude remote-control` 裡是否完全相同，仍列在「沒有測到的」。
 
@@ -118,8 +118,8 @@ claude remote-control --name "Orca Boss Channel" --spawn same-dir --settings "<�
 
 ## 剩餘風險（白話）
 
-- **同一台電腦上的其他程式**仍然可以改那個私有資料夾裡的檔案。這些限制防的是 Duet 的 Claude 出錯或被誘導，不是擋住有能力在你帳號底下改檔的惡意程式。
-- **寄出的內容**是 Duet 的 Claude 寫的，包裝程式只檢查格式，不檢查內容。收件 Bot 收到的文字可能包含 Claude 從對話中得到的任何東西。
+- **同一台電腦上的其他程式**仍然可以改那個私有資料夾裡的檔案。這些限制防的是通道裡的 Claude 出錯或被誘導，不是擋住有能力在你帳號底下改檔的惡意程式。
+- **寄出的內容**是通道裡的 Claude 寫的，包裝程式只檢查格式，不檢查內容。收件 Bot 收到的文字可能包含 Claude 從對話中得到的任何東西。
 - **收件 Bot 可能有完整的主人權限**，收到問題後可能照做。固定提醒只是提醒，不是阻擋。
 - **對話會存在 Anthropic 的伺服器上**。通道裡的 Claude 讀到的 Orca 資訊、它寄出的問題與查到的 Bot 回覆，都會成為 claude.ai 上的對話內容的一部分。
 - **CLAUDE.md 與自動記憶會被載入**。通道資料夾裡的 `CLAUDE.md`，以及使用者層的 CLAUDE.md 與自動記憶，每次開場都會進入上下文。

@@ -41,7 +41,7 @@
 - **原地編輯。** 按齒輪即可調整部門、固定的 Bot 與信箱篩選。Bot 與部門都能拖動排序。
 - **11 種語言。** 英文、簡體中文、繁體中文、韓文、日文、西班牙文、法文、葡萄牙文、俄文、土耳其文與德文。
 - **跟隨 Orca 的主題。** 深色與淺色模式都跟 Orca 一致。
-- **Duet 通道（預覽）。** 大副頭像右下角的 Claude 徽章按一下，就在 Orca 終端機裡啟動 `claude remote-control`，讓 Claude 能讀 Orca、寄問題給老闆 Bot。可在船長室設定勾選其他 Bot，重開通道生效。通道只供查詢，提醒無法阻止收件 Bot 採取行動。通道裡的 Claude 靠兩層限制（權限規則和 hook）只能跑一個包裝指令。2026-12-30 已在 Windows 的真 Orca 和電腦版 Claude app 測過連線、查狀態、寄一封信給老闆並收到回覆；手機 app 和 Claude Duet 尚未確認。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
+- **Duet 通道（預覽）。** 按大副頭像右下角的 Claude 徽章，就在 Orca 終端機啟動 `claude remote-control`。Claude 可以查狀態、Bot 和工作區，也能問你勾選的 Bot（預設只有老闆），並標明誰回的。勾選後重開通道生效。通道只做查詢，權限規則和 hook 讓 Claude 只能跑一個包裝指令。收件 Bot 有自己的權限，附上的提醒不是保證。2026-12-30 已在 Windows 的真 Orca 和電腦版 Claude app 測過連線、查狀態、問老闆並收到回覆；手機 app 和 Claude Duet 尚未確認。說明見 [docs/duet-channel](docs/duet-channel/README.md)。
 
 <table>
   <tr>
