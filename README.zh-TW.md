@@ -68,7 +68,7 @@
     <td width="50%" align="center" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-settings-dark.png">
-        <img src="docs/images/zh-settings-light.png" width="96%" alt="設定檢視，原地編輯：每張部門卡片都有開關，自由船員卡片與未分組並排，底部的重設區只清除船長室自己的選擇。">
+        <img src="docs/images/zh-settings-light.png" width="96%" alt="設定檢視，原地編輯：上方是有開關的部門卡片，下方是 Duet 通道卡片，可設定工作區、老闆 Bot、可以問的 Bot（老闆 Ada 和 Dana）與 Duet 裡看到的名稱。">
       </picture>
     </td>
   </tr>

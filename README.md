@@ -67,7 +67,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
     <td width="50%" align="center" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-settings-dark.png">
-        <img src="docs/images/en-settings-light.png" width="96%" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
+        <img src="docs/images/en-settings-light.png" width="96%" alt="Settings view, edited in place: a department card with its toggle, and below it the Duet channel card with its workspace, boss bot, the bots you can ask (the boss bot Ada, and Dana) and the name shown in Duet.">
       </picture>
     </td>
   </tr>
