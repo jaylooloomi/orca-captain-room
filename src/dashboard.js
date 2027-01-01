@@ -64,7 +64,7 @@ const duetLook = (s) =>
 let duetFailure = ''
 let duetNotice = null
 let duetConfirm = null
-const duetNoticeCodes = ['damaged','DuetFailed','loadFailed','closing','pendingCreate','cannotCheck','tracked','kept','saveWarning','residueKept', 'residueCloseFailed', 'closeFailed', 'createUnknown', 'closeUnknown']
+const duetNoticeCodes = ['damaged','DuetFailed','loadFailed','closing','pendingCreate','cannotCheck','tracked','kept','saveWarning','closeFailed','createUnknown']
 // Texts for the reason row come from messages.js by code; a missing code shows nothing rather than a wrong text.
 const duetMessage = (code) => (Object.hasOwn(messages, code) ? t(code) ?? '' : '')
 function paintDuet(n) {
@@ -1285,9 +1285,8 @@ function departmentChoices(parent, options, change) {
   for (const g of ordered(snap.groups, options.groupOrder)) {
     const group = el('div', parent, 'department')
     const row = choice(group, g.name, !options.hiddenGroups.includes(g.id), (on) => {
-      const current = step ? draft : options
-      const hidden = current.hiddenGroups
-      change({ ...current, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
+      const hidden = draft.hiddenGroups
+      change({ ...draft, hiddenGroups: on ? hidden.filter((id) => id !== g.id) : [...hidden, g.id] })
     })
     departmentCrest(row, g.name)
     const count = el('small', row, '', memberCount(locale, g.members.length))
@@ -1354,7 +1353,7 @@ async function readDuetSetup() {
 window.addEventListener('focus', () => { if (editing) void readDuetSetup() })
 
 function settingIssue(key, value) {
-  const limit = key === 'duetAskBots' ? 10000 : key === 'duetBossBot' ? 128 : key === 'duetSessionName' ? (duetSetup?.sessionLimit ?? 512) : 4096
+  const limit = duetSetup.limits[key]
   if (key === 'duetSessionName' && value.length > limit) return t('DuetShorten') + ' ' + limit
   if (value.length > limit) return t('DuetLimit') + ' ' + limit
   return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)
@@ -1386,13 +1385,10 @@ let askDraft
 function askChoices() {
   const boss = duetSetup.values.duetBossBot || bots.find(b => b.id === available(prefs.pins)[0])?.name
   const selected = askDraft ?? (duetSetup.invalidBots ? [] : JSON.parse(duetSetup.values.duetAskBots || '[]'))
-  const fold = name => name.normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
-  const counts = new Map()
-  for (const b of bots) counts.set(fold(b.name), (counts.get(fold(b.name)) || 0) + 1)
   const rows = bots.map(({id, name}) => {
     const locked = name === boss
     const checked = locked || selected.some(b => b.id === id && b.name === name)
-    const reason = counts.get(fold(name)) > 1 ? t('DuetDuplicate') : settingIssue('duetBossBot', name)
+    const reason = duetSetup.ambiguousBots.includes(id) ? t('DuetDuplicate') : settingIssue('duetBossBot', name)
     const label = locked ? t('duetBossBot') + ' · ' + name : name
     return [id, reason ? reason + ' · ' + label : label, locked || (!!reason && !checked), checked]
   })
@@ -1417,6 +1413,8 @@ function toggleAskBot(value) {
     paintDuetSetup()
   })
 }
+// Questions to a bot whose name can be mistaken for another bot's are refused, so it cannot be the boss bot.
+const ambiguousBoss = name => bots.some(b => b.name === name && duetSetup.ambiguousBots.includes(b.id))
 function settingChoices(key) {
   if (key === 'duetAskBots') return askChoices()
   const boss = key === 'duetBossBot'
@@ -1427,7 +1425,7 @@ function settingChoices(key) {
   const counts = new Map()
   for (const name of names) counts.set(name, (counts.get(name) || 0) + 1)
   return [['', label], ...names.map(name => {
-    const reason = counts.get(name) > 1 ? t('DuetDuplicate') : settingIssue(key, name)
+    const reason = counts.get(name) > 1 || (boss && ambiguousBoss(name)) ? t('DuetDuplicate') : settingIssue(key, name)
     return [name, reason ? reason + ' · ' + name.slice(0, 80) : name, !!reason || !name.trim() || (!boss && duetSetup.truncated)]
   })]
 }
@@ -1519,8 +1517,8 @@ function paintDuetSetup() {
   }
   box.querySelector('.askStatus').textContent = duetSetup?.invalidBots ? t('AskInvalid') : ''
   const boss = duetSetup?.values.duetBossBot
-  const matches = bots.filter(b => b.name === boss).length
-  box.querySelector('.bossStatus').textContent = boss && settingIssue('duetBossBot', boss) || (!boss || matches === 1 ? '' : t(matches ? 'DuetDuplicate' : 'Missingbot'))
+  const asked = duetSetup && (boss || bots.find(b => b.id === available(prefs.pins)[0])?.name)
+  box.querySelector('.bossStatus').textContent = boss && settingIssue('duetBossBot', boss) || (asked && ambiguousBoss(asked) ? duetSetup.ambiguousText : !boss || bots.some(b => b.name === boss) ? '' : t('Missingbot'))
   for (const status of box.querySelectorAll('[data-error]')) {
     const message = setupFailures.get(status.dataset.error)
     status.textContent = message || ''
@@ -1944,8 +1942,8 @@ async function refresh() {
       filter = restore.filter === 'done' && !prefs.done ? 'all' : restore.filter
       active = bots.find((b) => b.id === restore.activeId)?.name ?? ''
     }
-    if (rosterChanged && draft && !step) render()
-    else backgroundRender()
+    backgroundRender()
+    if (rosterChanged && editing) void readDuetSetup()
     if (restore) {
       root.querySelector('header').scrollTop = restore.header
       root.querySelector('section').scrollTop = restore.tree

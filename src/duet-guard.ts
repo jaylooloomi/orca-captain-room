@@ -8,8 +8,6 @@
 //   with a well-formed argument list. The hook exits 2 on any error, so a missing node also denies.
 //
 // The wrapper and hook are plain Node scripts written as text here, so the tests can run the same bytes.
-export const SUBCOMMANDS = ['ask', 'status', 'bot-list', 'worktree-ps', 'check'] as const
-
 /** Longest boss bot name accepted. Only verified IDs are passed as one argv element after `bot:`, never through a shell. */
 export const BOSS_MAX = 128
 
@@ -48,10 +46,13 @@ export function slash(path: string): string {
 
 export type AskBot = { id: string; name: string }
 
+/** Longest stored list of bots the channel may ask. */
+export const ASK_BOTS_MAX = 10000
+
 export function parseAskBots(raw: string): AskBot[] | null {
   try {
     const list = JSON.parse(raw)
-    if (!Array.isArray(list) || raw.length > 10000) return null
+    if (!Array.isArray(list) || raw.length > ASK_BOTS_MAX) return null
     const seen = new Set<string>()
     for (const b of list) {
       if (!b || Object.keys(b).length !== 2 || typeof b.id !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/.test(b.id) ||
@@ -441,12 +442,6 @@ export function hookSource(boss: string, wrapperPath: string, recipients: AskBot
     "process.stdin.on('end', () => { let event = null; try { event = JSON.parse(input); } catch (e) { deny('bad event'); } decide(event); process.exit(0); });",
     ''
   ].join('\n')
-}
-
-export interface GuardFiles {
-  settings: string
-  wrapper: string
-  hook: string
 }
 
 /** Tools denied by name. Layer 1 is a backup: the PreToolUse hook is the main gate, and it denies every tool

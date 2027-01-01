@@ -35,7 +35,7 @@ export function normalizeState(raw: unknown): AgentState {
 export const isFolderKey = (worktreeId: string | null): boolean =>
   worktreeId !== null && worktreeId.startsWith('folder:')
 
-/** `orca agent list --json` → result.agents. Rows without a session id still get a key. */
+/** `orca worktree ps --json` → ids of the worktrees inside a bot's own folder. */
 export function botHomes(result: unknown): Set<string> {
   const ids = new Set<string>()
   if (isObject(result) && Array.isArray(result.worktrees)) {
@@ -48,6 +48,7 @@ export function botHomes(result: unknown): Set<string> {
   return ids
 }
 
+/** `orca agent list --json` → result.agents. Rows without a session id still get a key. */
 export function parseAgents(result: unknown, botByWorktree: Map<string, string>): WorkerRow[] {
   const list = isObject(result) && Array.isArray(result.agents) ? result.agents : []
   const rows: WorkerRow[] = []

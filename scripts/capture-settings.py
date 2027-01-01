@@ -51,7 +51,8 @@ MOCK = """
   window.orca = { locale: text.locale,
     storage: { get: async k => db[k] ?? null, set: async (k, v) => { db[k] = v }, delete: async k => { delete db[k] } },
     plugin: { on() {}, request: async k => k === 'captain.snapshot' ? snapshot
-      : k === 'captain.duet.setup' ? { values, invalidBots: false, workspaces: ['orca-duet-channel'], truncated: false, problem: '' }
+      : k === 'captain.duet.setup' ? { values, invalidBots: false, ambiguousBots: [], ambiguousText: '',
+          limits: { duetWorkspace: 4096, duetBossBot: 128, duetAskBots: 10000, duetSessionName: 512 }, workspaces: ['orca-duet-channel'], truncated: false, problem: '' }
       : k === 'captain.duet.state' ? { state: 'off' } : { ok: true, version: 1 } } }
 })()
 """

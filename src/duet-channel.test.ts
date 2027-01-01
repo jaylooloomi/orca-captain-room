@@ -18,8 +18,8 @@ import { slash } from './duet-guard'
 import { duetText } from './status-label'
 
 const LOCALES = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
-const ALL_CODES = ['title', 'trust', 'consent', 'spawn', 'missing', 'old', 'noWorkspace', 'workspaceMissing', 'workspaceAmbiguous', 'openFailed', 'noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'checkingCreate', 'closingWillOpen', 'closing', 'closeFailedStill', 'stillThere', 'cannotCheck', 'notFoundYet', 'createFailed', 'createNoId', 'closeUnknown', 'residueKept', 'residueCloseFailed', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'confirmKeep', 'confirmKeepNote', 'openCancelled']
-const NOTICES = ['noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'checkingCreate', 'closingWillOpen', 'closing', 'closeFailedStill', 'stillThere', 'cannotCheck', 'notFoundYet', 'createFailed', 'createNoId', 'closeUnknown', 'residueKept', 'residueCloseFailed', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'confirmKeep', 'confirmKeepNote']
+const ALL_CODES = ['title', 'trust', 'consent', 'spawn', 'missing', 'old', 'noWorkspace', 'workspaceMissing', 'workspaceAmbiguous', 'openFailed', 'noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'closing', 'stillThere', 'cannotCheck', 'createFailed', 'createNoId', 'recordFailed', 'confirmDelete', 'confirmDeleteNote', 'openCancelled', 'ambiguousBoss']
+const NOTICES = ['noBoss', 'badBoss', 'shown', 'starting', 'closed', 'closeFailed', 'createUnknown', 'pendingCreate', 'closing', 'stillThere', 'cannotCheck', 'createFailed', 'createNoId', 'recordFailed', 'confirmDelete', 'confirmDeleteNote']
 const FAKE_ORCA = 'C:/fake/orca.exe'
 
 /** The DuetError code thrown by fn, or 'ok' / 'other'. */
@@ -69,10 +69,10 @@ test('Duet 文字 11 種語言都有，命令面板的通知不再顯示原始�
       assert.ok(duetText(locale,key).length>0)
       assert.notEqual(duetText(locale,key),duetText(locale,'openFailed'))
     }
-    for (const code of ['damaged', 'focusFailed', 'previousClosed']) {
+    for (const code of ['damaged', 'focusFailed', 'previousClosed', 'ambiguousBoss']) {
       assert.notEqual(duetText(locale, code), duetText(locale, 'openFailed'), locale + code)
     }
-    for (const code of ['closeFailedStill', 'createNoId']) {
+    for (const code of ['createNoId']) {
       assert.ok(duetText(locale, code).includes(duetText(locale, 'confirmDelete')), locale + code)
     }
     const texts = NOTICES.map((code) => duetText(locale, code))

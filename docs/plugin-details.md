@@ -52,8 +52,12 @@ Choose departments during setup or in Settings. This affects Departments only. D
 | `orca-plugin.json` | 清單：`trusted-worker`、一個面板、三個指令（開啟面板、開啟與關閉 Duet 通道）、兩個事件、一個狀態列項目、七項權限 |
 | `src/worker.ts` | 背景程式：分層更新資料、更新狀態列數字、執行點擊、回傳 Bot 頭像 |
 | `src/dashboard.html`、`src/dashboard.js` | 面板：只負責畫面；資料與動作都透過 worker |
+| `src/refresh.ts` | 更新排程：各項讀取何時到期、失敗退避、發布快照與狀態列 |
 | `src/parse.ts`、`src/snapshot.ts`、`src/route.ts`、`src/keys.ts`、`src/model.ts` | 純邏輯：解析、排序、計數與去重、群組備援、點擊路由 |
 | `src/io.ts` | 對外的 I/O：`orca` 指令（同時最多 2 個）、群組與項目資料庫（唯讀）、Bot 頭像 |
+| `src/messages.js`、`src/status-label.ts` | 11 種語言的文字：前者給面板，後者給狀態列、指令與 Duet 通道 |
+| `src/duet-channel.ts`、`src/duet-state.ts` | Duet 通道終端機的開啟、關閉、紀錄與還原，見 [DUET-STATES.md](duet-channel/DUET-STATES.md) |
+| `src/duet-guard.ts` | Duet 通道的權限設定、包裝程式與 hook |
 | `src/protocol.ts` | 面板與 worker 之間的型別契約 |
 | `src/node-env.d.ts` | 只給 `tsc` 用的 Node 型別宣告（執行時不使用） |
 | `src/*.test.ts` | 測試，不啟動 `orca` 程序，全部使用假資料 |
@@ -104,7 +108,7 @@ orca plugin inspect . --json
 
 `test` 與 `check` 在本機執行程式碼，未經沙箱（`orca plugin test` 的說明）。只對自己信任的程式碼執行。
 
-在儲存庫根目錄執行 `python dashboard_test.py` 可用 Node.js 24、Python Playwright 與無頭 Edge 檢查 HTML 互動並產生假資料截圖。Orca 的 check 不會操作 HTML 畫面。完整版尚未安裝實測，macOS 尚未測試，外掛本身的授權待定。
+在儲存庫根目錄執行 `python dashboard_test.py` 可用 Node.js 24、Python Playwright 與無頭 Edge 檢查 HTML 互動並產生假資料截圖。Orca 的 check 不會操作 HTML 畫面。macOS 尚未測試。
 
 ## 面板回歸測試
 

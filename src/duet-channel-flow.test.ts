@@ -1214,3 +1214,29 @@ for (const raw of [undefined, 'bad', '[{"id":"beta","name":"Other"}]']) {
     assert.equal(w.creates.length,1)
   })
 }
+
+// The wrapper refuses every question to a boss bot with one of these names, so the channel must not open.
+for (const [name, other] of [
+  ['letter case', { id: 'beta', name: 'BOSS' }],
+  ['spaces', { id: 'beta', name: 'Bo ss' }],
+  ['width', { id: 'beta', name: '\uff22oss' }],
+  ['an exact copy', { id: 'beta', name: 'Boss' }],
+  ['the other bot being named as its ID', { id: 'beta', name: 'Alpha' }]
+] as const) {
+  for (const configured of ['Boss', '']) {
+    flow(`Duet stays closed when the boss name is ambiguous by ${name} (${configured || 'first mate'})`, async (w, h, c) => {
+      h.listBots = async () => [{ id: 'alpha', name: 'Boss' }, other]
+      const call = h.call
+      h.call = async (m, p) => m === 'settings.get'
+        ? { settings: { duetWorkspace: 'duet', duetBossBot: configured } } : call(m, p)
+      c.rememberFirstMate('Boss')
+      assert.equal((await c.open()).message, 'ambiguousBoss')
+      assert.equal(w.creates.length, 0)
+      assert.equal(w.dirs.length, 0)
+      // Renaming the other bot is enough.
+      h.listBots = async () => [{ id: 'alpha', name: 'Boss' }, { id: 'beta', name: 'Other' }]
+      await c.open()
+      assert.equal(w.creates.length, 1)
+    })
+  }
+}

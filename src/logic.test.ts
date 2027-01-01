@@ -444,3 +444,29 @@ test('十七位完成 Agent 加六個無派工完成項目仍只計十七人', (
   assert.equal(snap.mail.filter(m => m.status === 'done').length, 16)
   assert.equal(snap.mail.filter(m => m.status === 'in-progress').length, 1)
 })
+
+test('同一 worker 接過兩個項目的派工時，進行中與剛完成都獨立一列，不任選項目', () => {
+  for (const keys of [['one','two'], ['two','one']]) {
+    for (const state of ['working','done'] as const) {
+      const snap = buildSnapshot({
+        bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now: 100,
+        dispatches: new Map([['d-one','a'],['d-two','a']]),
+        agents: [worker({ key:'a', sessionId:'a', state, ...(state === 'done' ? { completedAt: 90 } : {}) })],
+        items: keys.map(key => item({ key, status:'in-progress', dispatchIds:['d-' + key] }))
+      })
+      const rows = state === 'done' ? snap.recent ?? [] : snap.mail.filter(m => !keys.includes(m.key))
+      assert.deepEqual(rows.map(m => m.key), ['agent:a'])
+      assert.equal(snap.mail.filter(m => keys.includes(m.key)).length, 2)
+    }
+  }
+})
+
+test('同一項目的兩次派工由同一 worker 完成，仍合併到該項目', () => {
+  const snap = buildSnapshot({
+    bots: [], avatarKeys: new Map(), groups: [], cachedGroups: null, notices: [], now: 100,
+    dispatches: new Map([['first','a'],['second','a']]),
+    agents: [worker({ key:'a', sessionId:'a', state:'done', completedAt:90 })],
+    items: [item({ key:'one', status:'in-progress', dispatchIds:['first','second'] })]
+  })
+  assert.deepEqual(snap.recent?.map(m => m.key), ['one'])
+})

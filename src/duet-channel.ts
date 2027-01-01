@@ -15,7 +15,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { type AskBot, parseAskBots, guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
+import { ASK_BOTS_MAX, type AskBot, BOSS_MAX, parseAskBots, guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
 import { EXPLICIT_CREATE_FAILURE, entry, restore, type Entry } from './duet-state'
 
 export type DuetState = 'off' | 'starting' | 'ready' | 'trustMenu' | 'inspect' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
@@ -46,6 +46,23 @@ export const DUET_SETTINGS = {
   sessionName: 'duetSessionName'
 } as const
 const DEFAULT_SESSION = 'Orca Boss Channel'
+
+/** Longest value of each setting. The panel gets these from `captain.duet.setup` and keeps no copy. */
+export const duetLimits = () => ({
+  duetWorkspace: 4096,
+  duetBossBot: BOSS_MAX,
+  duetAskBots: ASK_BOTS_MAX,
+  duetSessionName: sessionNameLimit()
+})
+
+/** IDs of the bots whose name Orca could mistake for another bot. The wrapper refuses to ask them (`verifyBot` in
+ *  duet-guard.ts, which stays the final check), so the settings and `open` refuse them first, by the same rule. */
+export function ambiguousBots(roster: readonly AskBot[]): string[] {
+  const fold = (name: string) => name.normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
+  return roster
+    .filter((bot) => roster.some((b) => b !== bot && (fold(b.name) === fold(bot.name) || (b.id !== bot.id && fold(b.name) === fold(bot.id)))))
+    .map((bot) => bot.id)
+}
 
 export function duetValues(settings: Record<string, unknown>) {
   return {
@@ -260,12 +277,6 @@ const codeOf = (error: unknown): string => {
   return typeof code === 'string' ? code : ''
 }
 
-export interface DuetResult {
-  ok: boolean
-  message: string
-  state: DuetState
-}
-
 interface Prepared {
   ws: string
   boss: string
@@ -468,7 +479,8 @@ export function createDuetChannel(host: DuetHost) {
       if (host.listBots) {
         const roster = await host.listBots()
         const matches = roster.filter(b => b.name === boss)
-        if (matches.length !== 1) throw new DuetError('badBoss')
+        if (!matches.length) throw new DuetError('badBoss')
+        if (ambiguousBots(roster).includes(matches[0].id)) throw new DuetError('ambiguousBoss')
         recipients.push(matches[0], ...(parseAskBots(cfg.duetAskBots) ?? []).filter(b => b.id !== matches[0].id))
       }
       return { ws: target, boss, orca, recipients, sessionName: cfg.duetSessionName }
