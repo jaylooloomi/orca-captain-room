@@ -1,4 +1,4 @@
-import { BOSS_MAX } from './duet-guard'
+import { BOSS_MAX, parseAskBots } from './duet-guard'
 import { commandText, duetText, statusAction, startupLanguage, supportedLanguage } from './status-label'
 import { createDuetChannel, duetValues, DUET_SETTINGS, sessionNameLimit, workspaceProblem } from './duet-channel'
 import type { PanelView } from './protocol'
@@ -22,7 +22,7 @@ import {
 } from './io'
 import { createRefresher } from './refresh'
 import { botChatOpenArgs, planOpen } from './route'
-import { itemDetail, findPluginKey, homeChatId, parseBotChats, terminalForSession, type Envelope } from './parse'
+import { parseBotList, itemDetail, findPluginKey, homeChatId, parseBotChats, terminalForSession, type Envelope } from './parse'
 import { buildSnapshot } from './snapshot'
 import type { AvatarResult, OpenResult, OpenTarget, Snapshot } from './model'
 import type { Plan } from './route'
@@ -475,6 +475,10 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
   // Duet channel: a terminal running `claude remote-control`; the panel shows its light beside the
   // first mate. See src/duet-channel.ts.
   const duet = createDuetChannel({
+    listBots: async () => {
+      const reply = await io.cli(['bot', 'list'])
+      return reply.ok ? parseBotList(reply.result) : []
+    },
     call: (method, params) => orca.host.call(method as never, (params ?? {}) as never),
     storageGet: (key) => orca.storage.get(key),
     storageSet: (key, value) => orca.storage.set(key, value as never),
@@ -491,11 +495,16 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const values = duetValues(settings)
     const workspaces = list.workspaces.map((w) => w.name)
     const code = workspaceProblem(values.duetWorkspace, workspaces, list.truncated)
-    return { values, workspaces, sessionLimit: sessionNameLimit(), truncated: !!list.truncated, problem: code ? duetText(panelLanguage, code) : '' }
+    return { values, invalidBots: !parseAskBots(values.duetAskBots), workspaces, sessionLimit: sessionNameLimit(), truncated: !!list.truncated, problem: code ? duetText(panelLanguage, code) : '' }
   })
   orca.panels.handle('captain.duet.set', async ({ key, value }: { key: string; value: unknown }) => {
     if (!Object.values(DUET_SETTINGS).some((allowed) => allowed === key) || typeof value !== 'string') {
       return { ok: false }
+    }
+    if (key === DUET_SETTINGS.askBots) {
+      const selected = parseAskBots(value)
+      if (!selected) return { ok: false }
+      return orca.host.call('settings.set', { key, value: JSON.stringify(selected) })
     }
     const limit = key === DUET_SETTINGS.bossBot ? BOSS_MAX : key === DUET_SETTINGS.sessionName ? sessionNameLimit() : 4096
     if (value.length > limit || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return { ok: false }

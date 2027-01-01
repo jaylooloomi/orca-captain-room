@@ -208,3 +208,19 @@ test('Duet accepts decorated Connected headings and wrapped environment URLs onl
     assert.equal(readDuetState([prefix + ' · demo', live]), 'starting')
   }
 })
+
+test('Duet guard integrity covers pinned IDs in the hook and wrapper', () => {
+  const dir = slash(mkdtempSync(join(tmpdir(), 'duet-roster-test-')))
+  const recipients = [{id:'alpha',name:'Example'},{id:'beta',name:'Other'}]
+  try {
+    writeGuardDir('Example', FAKE_ORCA, dir, recipients)
+    assert.ok(guardFilesMatch(dir, 'Example', FAKE_ORCA, recipients))
+    for (const name of ['duet-orca.js','duet-guard.js']) {
+      const path = join(dir, name)
+      const source = readFileSync(path,'utf8')
+      writeFileSync(path, source.replace('"beta"', '"other"'))
+      assert.ok(!guardFilesMatch(dir, 'Example', FAKE_ORCA, recipients))
+      writeFileSync(path, source)
+    }
+  } finally { rmSync(dir, { recursive:true, force:true }) }
+})

@@ -88,7 +88,7 @@ with sync_playwright() as engine:
     mail[5].agents=["claude","codex","gemini","antigravity"]
     mail[5].workerCount=4
     bots[0].workers[0].agent="codex"
-    window.duetValues={duetWorkspace:'orca-duet-channel',duetBossBot:'',duetSessionName:'Orca Boss Channel'}
+    window.duetValues={duetWorkspace:'orca-duet-channel',duetBossBot:'',duetAskBots:'[]',duetSessionName:'Orca Boss Channel'}
     window.workspaces=['orca-duet-channel','Example One','Example Two','Duplicate','Duplicate',...Array.from({length:40},(_,i)=>'Sandbox '+(i+1))]
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
@@ -119,7 +119,7 @@ with sync_playwright() as engine:
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
-    if(k==="captain.duet.setup")return {values:duetValues,workspaces,truncated:false,problem:''}
+    if(k==="captain.duet.setup")return {values:duetValues,invalidBots:!!window.badAsk,workspaces,truncated:false,problem:''}
     if(k==="captain.duet.set"){if(window.saveHook && !await saveHook(v))return {ok:false};duetValues[v.key]=v.value;return {ok:true}}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
@@ -142,6 +142,24 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         setup.wait_for_function("document.querySelector('.duetSetup button')?.innerText.includes('orca-duet-channel')")
         assert session.input_value()=='Orca Boss Channel'
         assert setup.evaluate("document.querySelector('[data-setting=duetBossBot]').innerText.includes(bots.find(b=>b.id===prefs.pins[0]).name)")
+        ask=setup.locator('[data-setting=duetAskBots]').first
+        ask.click()
+        multi=setup.locator('.picker[aria-multiselectable=true]')
+        assert multi.locator('button').count()==13
+        assert multi.locator(':disabled[aria-selected=true]').count()==1
+        multi.locator('button').last.click()
+        setup.wait_for_function("JSON.parse(duetValues.duetAskBots)[0]?.id==='b12'")
+        setup.evaluate("async()=>{await readDuetSetup();render()}")
+        assert multi.locator('[aria-selected=true]').count()==2
+        multi.locator('button').last.click()
+        setup.wait_for_function("duetValues.duetAskBots==='[]'")
+        setup.keyboard.press('Escape')
+        setup.evaluate("async()=>{window.badAsk=true;duetValues.duetAskBots='bad';await readDuetSetup()}")
+        assert setup.locator('.askStatus').inner_text()
+        ask.click()
+        assert multi.locator('[aria-selected=true]').count()==1
+        setup.keyboard.press('Escape')
+        setup.evaluate("async()=>{window.badAsk=false;duetValues.duetAskBots='[]';await readDuetSetup()}")
         workspace.scroll_into_view_if_needed()
         setup.screenshot(path=out/f'duet-before-{lang}.png')
         workspace.focus()

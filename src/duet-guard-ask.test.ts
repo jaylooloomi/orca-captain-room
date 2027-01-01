@@ -28,8 +28,8 @@ function scriptFile(name: string, text: string): string {
 /** Runs the wrapper with a fake orca that records its argv to ARGV_OUT. `argv` is empty when orca was never called. */
 function recorded(args: string[]) {
   const out = join(tempFolder(join(tmpdir(), 'duet-title-')), 'argv.json')
-  const fake = scriptFile('fake-orca.js', `require('fs').writeFileSync(process.env.ARGV_OUT, JSON.stringify(process.argv.slice(2))); process.stdout.write('{"ok":true,"result":{}}')`)
-  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [fake] }))
+  const fake = scriptFile('fake-orca.js', `if(process.argv[2]==='bot'){console.log(JSON.stringify({ok:true,result:{bots:[{id:'alpha',name:${JSON.stringify(BOSS)}}]}}));process.exit(0)};require('fs').writeFileSync(process.env.ARGV_OUT, JSON.stringify(process.argv.slice(2))); process.stdout.write('{"ok":true,"result":{}}')`)
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { recipients:[{id:'alpha',name:BOSS}], orca: process.execPath, pre: [fake] }))
   const result = spawnSync(process.execPath, [wrapper, ...args], { encoding: 'utf8', env: { ...process.env, ARGV_OUT: out } })
   const argv: string[] = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : []
   return { result, argv }
@@ -51,8 +51,8 @@ test('Duet ask 的標題前面固定加 [Duet]，連前綴一起不超過 200 �
 
 test('Duet ask 逾時：只說不確定是否已寄出、先不要重寄，不說確定失敗，也不外露 orca 的輸出', () => {
   const secret = 'C:/Users/example/private/ID-SLOW'
-  const slow = scriptFile('fake-orca.js', `process.stdout.write(${JSON.stringify(secret)}); setTimeout(() => undefined, 5000)`)
-  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { orca: process.execPath, pre: [slow], timeoutMs: 300 }))
+  const slow = scriptFile('fake-orca.js', `if(process.argv[2]==='bot'){console.log(JSON.stringify({ok:true,result:{bots:[{id:'alpha',name:${JSON.stringify(BOSS)}}]}}));process.exit(0)};process.stdout.write(${JSON.stringify(secret)}); setTimeout(() => undefined, 5000)`)
+  const wrapper = scriptFile('duet-orca.js', wrapperSource(BOSS, { recipients:[{id:'alpha',name:BOSS}], orca: process.execPath, pre: [slow], timeoutMs: 300 }))
   const out = spawnSync(process.execPath, [wrapper, 'ask', 'Hi', 'Hello'], { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: 'terminal:example' } })
   assert.equal(out.status, 2)
   assert.equal(out.stderr, 'duet-orca: 不確定是否已寄出，先不要重寄\n')

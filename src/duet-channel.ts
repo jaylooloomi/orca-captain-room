@@ -15,7 +15,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
+import { type AskBot, parseAskBots, guardSettings, hookSource, slash, validBoss, wrapperSource } from './duet-guard'
 import { EXPLICIT_CREATE_FAILURE, entry, restore, type Entry } from './duet-state'
 
 export type DuetState = 'off' | 'starting' | 'ready' | 'trustMenu' | 'inspect' | 'trust' | 'consent' | 'spawn' | 'missing' | 'old'
@@ -42,6 +42,7 @@ export function sessionNameLimit() {
 export const DUET_SETTINGS = {
   workspace: 'duetWorkspace',
   bossBot: 'duetBossBot',
+  askBots: 'duetAskBots',
   sessionName: 'duetSessionName'
 } as const
 const DEFAULT_SESSION = 'Orca Boss Channel'
@@ -49,6 +50,7 @@ const DEFAULT_SESSION = 'Orca Boss Channel'
 export function duetValues(settings: Record<string, unknown>) {
   return {
     duetWorkspace: String(settings.duetWorkspace ?? 'orca-duet-channel'),
+    duetAskBots: settings.duetAskBots === undefined ? '[]' : typeof settings.duetAskBots === 'string' ? settings.duetAskBots : '',
     duetBossBot: String(settings.duetBossBot ?? ''),
     duetSessionName: String(settings.duetSessionName ?? DEFAULT_SESSION)
   }
@@ -174,7 +176,8 @@ export interface DuetHost {
   /** The absolute path of the orca program. The default searches ORCA_CLI_COMMAND, then PATH. */
   orcaPath?(): string
   /** Writes the private guard folder for a boss bot and the orca path it runs. The default writes to a fresh temp folder. */
-  writeGuard?(boss: string, orca: string): { dir: string; settings: string }
+  listBots?(): Promise<AskBot[]>
+  writeGuard?(boss: string, orca: string, recipients?: AskBot[]): { dir: string; settings: string }
   /** Removes a guard folder. Only called for folders isGuardFolder accepts. */
   removeDir?(dir: string): void
   wait?(ms: number): Promise<void>
@@ -184,25 +187,25 @@ export interface DuetHost {
 
 const guardNames = ['settings.json', 'duet-orca.js', 'duet-guard.js'] as const
 
-function expectedGuard(dir: string, boss: string, orca: string): Record<(typeof guardNames)[number], string> {
+function expectedGuard(dir: string, boss: string, orca: string, recipients: AskBot[]): Record<(typeof guardNames)[number], string> {
   const g = guardSettings(slash(dir), boss)
   return {
     'settings.json': g.json,
-    'duet-orca.js': wrapperSource(boss, { orca }),
-    'duet-guard.js': hookSource(boss, g.wrapper)
+    'duet-orca.js': wrapperSource(boss, { orca, recipients }),
+    'duet-guard.js': hookSource(boss, g.wrapper, recipients)
   }
 }
 
 /** Creates a new private folder with the guard files, then reads them back. A mismatch is an error. When the
  *  folder was created here and writing fails, the folder is removed, or its path is carried on the error so the
  *  caller can queue it for removal. */
-export function writeGuardDir(boss: string, orca: string, dir?: string): { dir: string; settings: string } {
+export function writeGuardDir(boss: string, orca: string, dir?: string, recipients: AskBot[] = []): { dir: string; settings: string } {
   const made = dir === undefined
   const folder = dir ?? mkdtempSync(join(tmpdir(), GUARD_PREFIX))
   try {
-    const expected = expectedGuard(folder, boss, orca)
+    const expected = expectedGuard(folder, boss, orca, recipients)
     for (const name of guardNames) writeFileSync(join(folder, name), expected[name], { mode: 0o600 })
-    if (!guardFilesMatch(folder, boss, orca)) throw new DuetError('openFailed')
+    if (!guardFilesMatch(folder, boss, orca, recipients)) throw new DuetError('openFailed')
   } catch (error) {
     if (made) {
       const failure = new DuetError('openFailed')
@@ -215,8 +218,8 @@ export function writeGuardDir(boss: string, orca: string, dir?: string): { dir: 
 }
 
 /** True when the guard folder still holds exactly the files this boss bot and orca path need. */
-export function guardFilesMatch(dir: string, boss: string, orca: string): boolean {
-  const expected = expectedGuard(dir, boss, orca)
+export function guardFilesMatch(dir: string, boss: string, orca: string, recipients: AskBot[] = []): boolean {
+  const expected = expectedGuard(dir, boss, orca, recipients)
   return guardNames.every((name) => {
     try {
       return readFileSync(join(dir, name), 'utf8') === expected[name]
@@ -266,6 +269,7 @@ export interface DuetResult {
 interface Prepared {
   ws: string
   boss: string
+  recipients: AskBot[]
   orca: string
   sessionName: string
 }
@@ -460,7 +464,14 @@ export function createDuetChannel(host: DuetHost) {
       }
       if (!boss) throw new DuetError('noBoss')
       const orca = host.orcaPath ? host.orcaPath() : resolveOrca()
-      return { ws: target, boss, orca, sessionName: cfg.duetSessionName }
+      const recipients: AskBot[] = []
+      if (host.listBots) {
+        const roster = await host.listBots()
+        const matches = roster.filter(b => b.name === boss)
+        if (matches.length !== 1) throw new DuetError('badBoss')
+        recipients.push(matches[0], ...(parseAskBots(cfg.duetAskBots) ?? []).filter(b => b.id !== matches[0].id))
+      }
+      return { ws: target, boss, orca, recipients, sessionName: cfg.duetSessionName }
     } catch (error) {
       if (error instanceof DuetError) return error
       host.log('duet: ' + (error instanceof Error ? error.message : String(error)))
@@ -664,7 +675,7 @@ export function createDuetChannel(host: DuetHost) {
       const pre = await precheck()
       if (ticket !== intent) return result('openCancelled')
       if (pre instanceof DuetError) return result(pre.message)
-      const guard = host.writeGuard ? host.writeGuard(pre.boss, pre.orca) : writeGuardDir(pre.boss, pre.orca)
+      const guard = host.writeGuard ? host.writeGuard(pre.boss, pre.orca, pre.recipients) : writeGuardDir(pre.boss, pre.orca, undefined, pre.recipients)
       const command = channelCommand(pre.sessionName, guard.settings)
       if (command.length > COMMAND_MAX) {
         trash.add(guard.dir)

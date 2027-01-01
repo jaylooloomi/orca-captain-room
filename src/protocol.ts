@@ -33,7 +33,8 @@ declare module 'orca' {
     /** The Duet channel's state, after checking that its terminal is still there. */
     'captain.duet.setup': {
       output: {
-        values: { duetWorkspace: string; duetBossBot: string; duetSessionName: string }
+        invalidBots: boolean
+        values: { duetAskBots: string; duetWorkspace: string; duetBossBot: string; duetSessionName: string }
         workspaces: string[]
         sessionLimit: number
         truncated: boolean
