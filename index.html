@@ -3,6 +3,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CaptainRoom · One person. One company.</title>
+  <meta name="description" content="Lead your AI teams in Orca. See what’s in progress, preview questions and jump to the conversations that need you." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <meta property="og:title" content="CaptainRoom · One person. One company." />
   <meta
@@ -17,6 +18,13 @@
     content="CaptainRoom · One person. One company. A captain directs a fleet on a nautical chart."
   />
   <link rel="stylesheet" href="style.css" />
+  <script>
+    // The page is written in English. Hide that text until site.js applies another requested language.
+    try {
+      const lang = new URLSearchParams(location.search).get('lang') || localStorage.getItem('captain-language')
+      if (lang && lang !== 'en') document.documentElement.className = 'translating'
+    } catch {}
+  </script>
   <header>
     <a class="brand" href="#top"
       ><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
@@ -25,18 +33,18 @@
       CaptainRoom</a
     >
     <nav>
-      <a href="#demo" data-i="2"></a><a href="#install" data-i="3"></a><a href="#permissions" data-i="4"></a>
+      <a href="#demo" data-i="2">Demo</a><a href="#install" data-i="3">Install</a><a href="#permissions" data-i="4">Permissions</a>
     </nav>
-    <select aria-label="Language"></select
+    <select aria-label="Language"><option value="en">English</option></select
     ><button id="theme" aria-label="Theme"></button>
   </header>
   <main id="top">
     <section class="hero">
       <div class="intro">
         <h1>One person. One company.</h1>
-        <h2 data-i="0"></h2>
-        <p data-i="1"></p>
-        <a class="cta" href="#install" data-i="3"></a>
+        <h2 data-i="0">One person runs the company.</h2>
+        <p data-i="1">Lead four AI teams from one panel in Orca.</p>
+        <a class="cta" href="#install" data-i="3">Install</a>
       </div>
       <iframe id="demo" title="CaptainRoom · Orca"></iframe>
     </section>
@@ -45,109 +53,109 @@
         <article>
           <div>
             <small>01</small>
-            <h2 data-i="5"></h2>
-            <p data-i="6"></p>
+            <h2 data-i="5">Three views</h2>
+            <p data-i="6">Switch between departments, everyone and projects to see who is working on what.</p>
           </div>
-          <img loading="lazy" decoding="async" alt="" width="450" height="270" />
+          <img src="details/en-dark-1.webp" loading="lazy" decoding="async" alt="" width="450" height="270" />
         </article>
         <article>
           <div>
             <small>02</small>
-            <h2 data-i="7"></h2>
-            <p data-i="8"></p>
+            <h2 data-i="7">Needs me</h2>
+            <p data-i="8">Filter the inbox, preview a question and choose Go to reply. In Orca, you answer on the item page.</p>
           </div>
-          <img loading="lazy" decoding="async" alt="" width="450" height="456" />
+          <img src="details/en-dark-2.webp" loading="lazy" decoding="async" alt="" width="450" height="456" />
         </article>
         <article>
           <div>
             <small>03</small>
-            <h2 data-i="9"></h2>
-            <p data-i="10"></p>
+            <h2 data-i="9">Pin a Bot</h2>
+            <p data-i="10">Keep key conversations at the top. Drag to reorder or use Alt and the arrow keys.</p>
           </div>
-          <img loading="lazy" decoding="async" alt="" width="450" height="352" />
+          <img src="details/en-dark-3.webp" loading="lazy" decoding="async" alt="" width="450" height="352" />
         </article>
         <article id="phone">
           <div class="head">
-            <small>04 <b data-i="25"></b></small>
-            <h2 data-i="26"></h2>
+            <small>04 <b data-i="25">Preview</b></small>
+            <h2 data-i="26">Ask from your phone</h2>
           </div>
           <figure>
             <svg hidden><path id="claude" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" /></svg>
             <div class="phone" data-fit>
               <div class="title"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg>Orca Boss Channel</div>
-              <span class="me" data-i="32"></span>
-              <span data-i="33"></span>
-              <span class="me" data-i="34"></span>
-              <span data-i="35"></span>
-              <q data-i="36"></q>
+              <span class="me" data-i="32">Ask Mira if the launch time is set.</span>
+              <span data-i="33">Sent to Mira.</span>
+              <span class="me" data-i="34">Any reply yet?</span>
+              <span data-i="35">Mira replied:</span>
+              <q data-i="36">Friday at 10 am. Please confirm.</q>
             </div>
             <i class="course"></i>
             <div class="mate" data-fit>
-              <span data-i="37"></span>
+              <span data-i="37">Pinned bots</span>
               <div class="chip">
                 <span class="face"
                   ><img src="duet-owner.webp" alt="" width="32" height="32" /><i class="dot on"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i></span
-                ><b data-i="42"></b>
+                ><b data-i="42">Owner</b>
               </div>
               <ol>
-                <li><i class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><span data-i="38"></span></li>
-                <li><i class="dot wait"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><span data-i="39"></span></li>
-                <li><i class="dot on"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><b data-i="40"></b></li>
+                <li><i class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><span data-i="38">Off</span></li>
+                <li><i class="dot wait"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><span data-i="39">Starting</span></li>
+                <li><i class="dot on"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#claude" /></svg></i><b data-i="40">Connected</b></li>
               </ol>
             </div>
-            <figcaption data-i="41"></figcaption>
+            <figcaption data-i="41">Illustration with fictional data</figcaption>
           </figure>
           <div class="body" data-fit>
-            <p data-i="27"></p>
-            <p data-i="28"></p>
-            <p class="note" data-i="29"></p>
-            <p class="note" data-i="30"></p>
+            <p data-i="27">Click the Claude badge on your first mate’s avatar. It turns green once Remote Control connects.</p>
+            <p data-i="28">In the Claude app on your phone, check Orca’s status, Bots and workspaces, or ask a question. Each reply shows who answered.</p>
+            <p class="note" data-i="29">Only your boss Bot can be asked until you select others. The channel only makes queries and can’t read files on your computer. Bots keep their own permissions, so its reminder not to act is no guarantee.</p>
+            <p class="note" data-i="30">Needs a paid Claude plan with Remote Control, and your computer and Orca on. The chat and replies pass through claude.ai. A question can’t be unsent.</p>
             <a
               class="guide"
               href="https://github.com/jaylooloomi/orca-captain-room/blob/main/docs/duet-channel/README.md"
               data-i="31"
-            ></a>
+            >Setup guide (in Chinese)</a>
           </div>
         </article>
       </section>
       <video controls hidden preload="none"></video>
       <section id="install">
-        <h2 data-i="11"></h2>
-        <p data-i="12"></p>
+        <h2 data-i="11">Install CaptainRoom</h2>
+        <p data-i="12">Tested on Windows 10 with Orca 1.4.322 only. Run the command and approve the prompts.</p>
         <div class="cmd">
           <code>orca plugin install jaylooloomi/orca-captain-room</code
-          ><button id="copy" data-i="13" aria-live="polite"></button>
+          ><button id="copy" data-i="13" aria-live="polite">Copy</button>
         </div>
       </section>
       <section id="permissions">
-        <h2 data-i="15"></h2>
-        <p data-i="16"></p>
+        <h2 data-i="15">Permissions and local data</h2>
+        <p data-i="16">The plugin runs as your user, reads Orca data locally and makes no network connections. When you turn on the phone channel, the Claude Code inside it connects to claude.ai.</p>
         <dl>
           <dt>storage:own</dt>
-          <dd data-i="17"></dd>
+          <dd data-i="17">Save preferences, language, seen items and cached groups.</dd>
           <dt>agent:read</dt>
-          <dd data-i="18"></dd>
+          <dd data-i="18">Track agent status and find worker terminals.</dd>
           <dt>workspace:read</dt>
-          <dd data-i="19"></dd>
+          <dd data-i="19">Refresh on workspace changes.</dd>
           <dt>workspace:write</dt>
-          <dd data-i="20"></dd>
+          <dd data-i="20">Open workspaces and focus terminals. No automatic replies.</dd>
           <dt>terminal:send</dt>
-          <dd data-i="43"></dd>
+          <dd data-i="43">Open and close the phone channel’s terminal.</dd>
           <dt>terminal:read</dt>
-          <dd data-i="44"></dd>
+          <dd data-i="44">Read that terminal’s output to set the badge.</dd>
           <dt>settings:own</dt>
-          <dd data-i="45"></dd>
+          <dd data-i="45">Read and save the phone channel’s settings.</dd>
         </dl>
-        <p data-i="21"></p>
+        <p data-i="21">Sample data only. Languages other than Chinese and English have not been reviewed by native speakers.</p>
       </section>
       <footer>
         <a
           href="https://github.com/jaylooloomi/orca-captain-room/blob/main/docs/plugin-details.md"
           data-i="22"
-        ></a>
+        >Documentation</a>
         <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/LICENSE">MIT</a>
-        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/ICON-LICENSES.md" data-i="23"></a>
-        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/MASCOTS.md" data-i="24"></a>
+        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/ICON-LICENSES.md" data-i="23">Icons</a>
+        <a href="https://github.com/jaylooloomi/orca-captain-room/blob/main/MASCOTS.md" data-i="24">Avatars</a>
         <a href="credits.txt">Orca · Lucide · GPT Image</a>
       </footer>
     </div>

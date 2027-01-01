@@ -24,6 +24,9 @@
   --box: #fff;
   color-scheme: light;
 }
+.translating [data-i] {
+  visibility: hidden;
+}
 body {
   background: var(--bg);
   color: var(--ink);
