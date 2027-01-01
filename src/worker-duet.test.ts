@@ -153,3 +153,26 @@ test('Duet setup shares the three Orca settings and returns every workspace name
     dispose()
   }
 })
+
+test('Duet setup 提供長度上限、衝突名稱與面板語言的原因', async () => {
+  const { orca, handlers } = fakeOrca()
+  orca.host.call = async (method) =>
+    method === 'workspace.list' ? { workspaces: [], truncated: false } : { settings: {} }
+  let bots = [{ id: 'one', name: 'Ada' }, { id: 'two', name: 'ada' }, { id: 'three', name: 'Grace' }]
+  const dispose = activate(orca as unknown as OrcaWorkerApi, { ...io, cli: async () => ok({ bots, agents: [] }) }, 0)
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+  try {
+    for (const locale of LOCALES) {
+      await handlers.get('captain.snapshot')!({ locale })
+      await settle()
+      const setup = (await handlers.get('captain.duet.setup')!()) as {
+        limits: Record<string, number>; ambiguousBots: string[]; ambiguousText: string
+      }
+      assert.deepEqual(setup.ambiguousBots, ['one', 'two'])
+      assert.equal(setup.ambiguousText, duetText(locale, 'ambiguousBoss'))
+      assert.deepEqual(setup.limits, { duetWorkspace: 4096, duetBossBot: 128, duetAskBots: 10000, duetSessionName: 512 })
+    }
+  } finally {
+    dispose()
+  }
+})

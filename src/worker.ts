@@ -1,6 +1,6 @@
-import { BOSS_MAX, parseAskBots } from './duet-guard'
+import { parseAskBots } from './duet-guard'
 import { commandText, duetText, statusAction, startupLanguage, supportedLanguage } from './status-label'
-import { createDuetChannel, duetValues, DUET_SETTINGS, sessionNameLimit, workspaceProblem } from './duet-channel'
+import { ambiguousBots, createDuetChannel, duetLimits, duetValues, DUET_SETTINGS, workspaceProblem } from './duet-channel'
 import type { PanelView } from './protocol'
 // CaptainRoom worker: wires the real CLI, host API, storage and timers into the refresher
 // (src/refresh.ts), and answers the panel's requests. `activate` takes its I/O as a parameter so
@@ -495,7 +495,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
     const values = duetValues(settings)
     const workspaces = list.workspaces.map((w) => w.name)
     const code = workspaceProblem(values.duetWorkspace, workspaces, list.truncated)
-    return { values, invalidBots: !parseAskBots(values.duetAskBots), workspaces, sessionLimit: sessionNameLimit(), truncated: !!list.truncated, problem: code ? duetText(panelLanguage, code) : '' }
+    return { values, invalidBots: !parseAskBots(values.duetAskBots), workspaces, limits: duetLimits(), ambiguousBots: ambiguousBots(refresher.snapshot()?.bots ?? []), ambiguousText: duetText(panelLanguage, 'ambiguousBoss'), truncated: !!list.truncated, problem: code ? duetText(panelLanguage, code) : '' }
   })
   orca.panels.handle('captain.duet.set', async ({ key, value }: { key: string; value: unknown }) => {
     if (!Object.values(DUET_SETTINGS).some((allowed) => allowed === key) || typeof value !== 'string') {
@@ -506,8 +506,7 @@ export function activate(orca: OrcaWorkerApi, io: WorkerIo = defaultIo, tickMs =
       if (!selected) return { ok: false }
       return orca.host.call('settings.set', { key, value: JSON.stringify(selected) })
     }
-    const limit = key === DUET_SETTINGS.bossBot ? BOSS_MAX : key === DUET_SETTINGS.sessionName ? sessionNameLimit() : 4096
-    if (value.length > limit || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return { ok: false }
+    if (value.length > duetLimits()[key as keyof ReturnType<typeof duetLimits>] || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return { ok: false }
     return orca.host.call('settings.set', { key, value })
   })
   orca.panels.handle('captain.duet.state', async () => ({ state: await duet.refresh(), ...(await duet.panelNow()) }))

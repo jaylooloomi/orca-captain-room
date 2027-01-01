@@ -179,20 +179,27 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }
 }
 
-// Waiting counts use merged rows. Agent badges describe workers in the winning status.
-function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
-  const items = new Map<string, MailItem[]>()
+/** Which items the dispatches of each agent session belong to. An agent joins an item only when there is exactly one. */
+function itemsBySession(input: SnapshotInput): Map<string, Set<string>> {
   const owners = new Map<string, Set<string>>()
-  for (const m of input.items) {
-    const id = m.itemId ?? m.key
-    if (!items.has(id)) items.set(id, [])
-    items.get(id)!.push(m)
+  for (const m of input.items)
     for (const ref of m.dispatchIds ?? []) {
       const session = input.dispatches?.get(ref)
       if (!session) continue
       if (!owners.has(session)) owners.set(session, new Set())
-      owners.get(session)!.add(id)
+      owners.get(session)!.add(m.itemId ?? m.key)
     }
+  return owners
+}
+
+// Waiting counts use merged rows. Agent badges describe workers in the winning status.
+function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
+  const items = new Map<string, MailItem[]>()
+  const owners = itemsBySession(input)
+  for (const m of input.items) {
+    const id = m.itemId ?? m.key
+    if (!items.has(id)) items.set(id, [])
+    items.get(id)!.push(m)
   }
   const originals = new Map(original.map((m) => [m.key, m]))
   const linked = new Map<string, MailItem[]>()
@@ -241,14 +248,10 @@ function mergeDispatches(input: SnapshotInput, original: MailItem[]) {
 // so an open panel can age out workers separately without another CLI read.
 function recentMail(input: SnapshotInput, agents: MailItem[]): MailItem[] {
   const items = new Map<string, MailItem>()
-  const owner = new Map<string, string>()
+  const owners = itemsBySession(input)
   for (const m of input.items) {
     const id = m.itemId ?? m.key
     if (!items.has(id) || m.key === id) items.set(id, m)
-    for (const ref of m.dispatchIds ?? []) {
-      const session = input.dispatches?.get(ref)
-      if (session) owner.set(session, id)
-    }
   }
   const groups = new Map<string, MailItem[]>()
   const seen = new Set<string>()
@@ -257,7 +260,8 @@ function recentMail(input: SnapshotInput, agents: MailItem[]): MailItem[] {
     const key = m.sessionId || m.key
     if (seen.has(key)) continue
     seen.add(key)
-    const id = m.sessionId && owner.get(m.sessionId)
+    const ids = m.sessionId ? owners.get(m.sessionId) : undefined
+    const id = ids?.size === 1 ? [...ids][0] : undefined
     if (!id) result.push({ ...m, updatedAt: m.doneAt! })
     else {
       if (!groups.has(id)) groups.set(id, [])

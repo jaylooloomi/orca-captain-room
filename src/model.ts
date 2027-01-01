@@ -90,7 +90,7 @@ export interface Snapshot {
   groupsFresh: boolean
   /** True when the group list comes from the last good read, not from this read. */
   groupsStale: boolean
-  /** A short Traditional Chinese notice for the panel, or null. */
+  /** Notice codes joined with `；` (some carry `:detail`), or null. The panel turns them into text. */
   notice: string | null
   /** When the mail items were last read in full; null if never. */
   itemsAt: number | null

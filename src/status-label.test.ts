@@ -23,7 +23,7 @@ test('語言快取、系統語言、英文依序回退', () => {
 
 test('通道提示每個語言都有，英文與繁中的 createUnknown 字句正確', () => {
   const locales = ['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de']
-  const codes = ['createUnknown','pendingCreate','checkingCreate','closingWillOpen','closing','closeFailedStill','stillThere','cannotCheck','notFoundYet','createFailed','createNoId','closeUnknown','residueKept','residueCloseFailed','recordFailed','confirmDelete','confirmDeleteNote','confirmKeep','confirmKeepNote', 'openCancelled']
+  const codes = ['createUnknown','pendingCreate','closing','stillThere','cannotCheck','createFailed','createNoId','recordFailed','confirmDelete','confirmDeleteNote','openCancelled']
   const fallback = duetText('en', 'openFailed')
   for (const locale of locales) {
     for (const code of codes) {

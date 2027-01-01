@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { rmSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ambiguousBots } from './duet-channel'
 import { SUBJECT_MAX, TITLE_PREFIX, wrapperSource } from './duet-guard'
 
 const folders:string[]=[]
@@ -61,4 +62,21 @@ test('Duet ask 逾時：只說不確定是否已寄出、先不要重寄，不�
   assert.equal(out.stderr.includes('private'), false)
   const check = spawnSync(process.execPath, [wrapper, 'check'], { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: 'terminal:example' } })
   assert.ok(check.stdout.includes('Check Orca') && !check.stdout.includes('private'))
+})
+
+test('設定與開通道前判斷的衝突名稱，和包裝程式拒絕寄出的完全一致', () => {
+  const rosters = [
+    ['Ada', 'Grace'], ['Ada', 'ada'], ['Ada', 'A da'], ['Ada', '\uff21da'], ['Ada', 'Ada'],
+    ['Ada', 'ID0'], ['id0', 'Grace'], ['Ada', 'Adam'], ['Ada', 'Grace', 'GRACE']
+  ].map(names => names.map((name, i) => ({ id: 'id' + i, name })))
+  for (const roster of rosters) {
+    const list = scriptFile('fake-orca.js', `console.log(JSON.stringify({ok:true,result:process.argv[2]==='bot'?{bots:${JSON.stringify(roster)}}:{messageId:'msg_1'}}))`)
+    const wrapper = scriptFile('duet-orca.js', wrapperSource(roster[0].name, { recipients: roster, orca: process.execPath, pre: [list] }))
+    const refused = roster.filter((_, i) => {
+      const out = spawnSync(process.execPath, [wrapper, 'ask', 'bot' + i, 'Hi', 'Hello'], { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: 'terminal:example' } })
+      if (out.status !== 0) assert.ok(out.stderr.includes('Ambiguous bot name.'), out.stderr)
+      return out.status !== 0
+    })
+    assert.deepEqual(ambiguousBots(roster), refused.map(b => b.id), JSON.stringify(roster))
+  }
 })

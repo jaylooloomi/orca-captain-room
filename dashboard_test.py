@@ -90,6 +90,9 @@ with sync_playwright() as engine:
     bots[0].workers[0].agent="codex"
     window.duetValues={duetWorkspace:'orca-duet-channel',duetBossBot:'',duetAskBots:'[]',duetSessionName:'Orca Boss Channel'}
     window.workspaces=['orca-duet-channel','Example One','Example Two','Duplicate','Duplicate',...Array.from({length:40},(_,i)=>'Sandbox '+(i+1))]
+    // The worker owns these rules; worker-duet.test.ts and duet-guard-ask.test.ts check the real ones.
+    window.limits={duetWorkspace:4096,duetBossBot:128,duetAskBots:10000,duetSessionName:512}
+    window.ambiguous=()=>{const key=b=>b.name.replace(/\\s/g,'').toLowerCase();return data.bots.filter(b=>data.bots.some(o=>o!==b&&key(o)===key(b))).map(b=>b.id)}
     window.faults=[];window.calls={};window.intervals=new Map();window.delays=new Map()
     window.setInterval=(fn,ms)=>{intervals.set(fn,ms);return fn}
     window.clearInterval=id=>intervals.delete(id)
@@ -119,7 +122,7 @@ with sync_playwright() as engine:
     if(k==="captain.avatar"){if(calls[k]===1)throw Error();return {dataUrl:icons.A1}}
     if(k==="captain.snapshot"&&window.coldStart&&!location.hash)return {loading:true,bots:[],groups:[],mail:[],unassigned:[],countStatus:"unknown",notice:"尚未讀到資料",version:0}
     if(k==="captain.snapshot"){if(!data)throw Error();return data}
-    if(k==="captain.duet.setup")return {values:duetValues,invalidBots:!!window.badAsk,workspaces,truncated:false,problem:''}
+    if(k==="captain.duet.setup")return {values:duetValues,invalidBots:!!window.badAsk,ambiguousBots:ambiguous(),ambiguousText:window.ambiguousText||'AMBIGUOUS',limits,workspaces,truncated:false,problem:''}
     if(k==="captain.duet.set"){if(window.saveHook && !await saveHook(v))return {ok:false};duetValues[v.key]=v.value;return {ok:true}}
     if(k==="captain.duet.firstMate"){window.duetMate=v.firstMate;return {ok:true}}
     if(k==="captain.duet.state")return {state:"off"};
@@ -283,7 +286,7 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         boss.click()
         setup.keyboard.press('End')
         focused=setup.evaluate("document.activeElement.value")
-        setup.evaluate("()=>{bots[1].name=bots[0].name;render()}")
+        setup.evaluate("async()=>{bots[1].name=bots[0].name;render();await readDuetSetup()}")
         assert setup.evaluate("document.activeElement.value")==focused and focused
         assert menu.locator(':disabled').count()==2
         setup.keyboard.press('Escape')
@@ -297,6 +300,52 @@ if(navigator.language==='en')data.bots.forEach((b,i)=>{b.name='Sample Bot '+i;b.
         setup.keyboard.press('Escape')
         assert '512' not in setup.evaluate("settingIssue('duetSessionName','x'+String.fromCharCode(7))")
         setup.close()
+    # Names that differ only by case or spaces: none can be picked as the boss bot, and the card says why in every
+    # language, at a narrow and a wide panel, in both themes, without clipping or covering the next field.
+    conflict_texts=json.loads(subprocess.check_output([node,"--input-type=module","-"],input=r"""
+import { duetText } from './src/status-label.ts'
+console.log(JSON.stringify(Object.fromEntries(['en','zh','zh-Hant','ko','ja','es','fr','pt','ru','tr','de'].map(l=>[l,duetText(l,'ambiguousBoss')]))))
+""",encoding="utf8",cwd=Path(__file__).parent))
+    assert len(set(conflict_texts.values()))==11
+    for lang,reason in conflict_texts.items():
+        clash=browser.new_page(locale={'zh':'zh-CN','zh-Hant':'zh-TW'}.get(lang,lang),viewport=dict(width=320,height=900))
+        clash.set_default_timeout(4000)
+        clash.add_init_script(fixture+";data.bots[1].name='Sample Bot';data.bots[2].name='sample  BOT';data.bots[3].name='Other';window.ambiguousText="+json.dumps(reason))
+        clash.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
+        clash.locator('.settingsButton').click()
+        clash.wait_for_function("document.querySelector('.bossStatus')?.textContent===ambiguousText")
+        for width in [320,960]:
+            clash.set_viewport_size(dict(width=width,height=2400))
+            for theme in ['light','dark']:
+                clash.evaluate("v=>document.documentElement.className=v",theme)
+                assert clash.evaluate('''()=>{
+                  const n=document.querySelector('.bossStatus'), r=n.getBoundingClientRect(), box=document.querySelector('.duetSetup').getBoundingClientRect()
+                  const range=document.createRange();range.selectNodeContents(n);const text=range.getBoundingClientRect()
+                  const above=document.querySelector('[data-setting=duetBossBot]').getBoundingClientRect(), below=document.querySelector('[data-setting=duetAskBots]').getBoundingClientRect()
+                  return document.body.scrollWidth<=innerWidth && n.scrollWidth<=n.clientWidth && text.left>=box.left && text.right<=box.right &&
+                    r.top>=above.bottom && r.bottom<=below.top && text.bottom<=r.bottom+1 && r.height>0
+                }'''),(lang,width,theme)
+                clash.screenshot(path=out/f'conflict-{lang}-{width}-{theme}.png')
+                clash.locator('[data-setting=duetBossBot]').click()
+                menu=clash.locator('.picker[role=listbox]')
+                assert clash.evaluate('''()=>{
+                  const rows=[...popup.querySelectorAll('button')].filter(n=>/sample/i.test(n.value))
+                  return rows.length===2 && rows.every(n=>n.disabled && n.innerText.startsWith(t('DuetDuplicate')+' · ') && n.getBoundingClientRect().right<=innerWidth) &&
+                    !popup.querySelector('button[value=Other]').disabled && !popup.firstElementChild.disabled
+                }'''),(lang,width,theme)
+                clash.screenshot(path=out/f'conflict-menu-{lang}-{width}-{theme}.png')
+                clash.keyboard.press('Escape')
+        # A saved boss with such a name keeps its value and shows the reason; another bot clears it.
+        clash.evaluate("async()=>{duetValues.duetBossBot='sample  BOT';await readDuetSetup()}")
+        assert clash.locator('.bossStatus').inner_text()==reason
+        clash.evaluate("async()=>{duetValues.duetBossBot='Other';await readDuetSetup()}")
+        assert clash.locator('.bossStatus').inner_text()==''
+        # Renaming the other bot while the settings are open clears it without waiting for the timer.
+        clash.evaluate("async()=>{duetValues.duetBossBot='';await readDuetSetup()}")
+        assert clash.locator('.bossStatus').inner_text()==reason
+        clash.evaluate("async()=>{data=structuredClone(data);data.bots[2].name='Renamed';await update()}")
+        clash.wait_for_function("document.querySelector('.bossStatus').textContent===''")
+        clash.close()
     layout=browser.new_page(locale="zh-TW")
     layout.add_init_script(fixture)
     layout.goto((Path(__file__).parent/'src/dashboard.html').resolve().as_uri()+'#saved')
