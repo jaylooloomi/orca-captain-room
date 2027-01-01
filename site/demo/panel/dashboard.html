@@ -790,6 +790,15 @@
       }
     :root.dark{--orca-card:#171717;--orca-card-foreground:#f0f0f0}@media(min-width:435px){.columns.grouped>div:only-child{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:10px}}@font-face{font-family:Geist;src:url(../Geist.woff2)}body,button,input,select{font-family:Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
       .row time, .row .meta { opacity: 1 }
+      /* Same size, place and colour as .duetBadge and .duetDot in src/dashboard.html. */
+      .chip > .duetDot {
+        position: absolute; left: 22px; top: calc(50% + 3px); z-index: 2; pointer-events: none;
+        display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+        box-shadow: 0 0 0 2px var(--bg);
+        background: color-mix(in srgb, var(--fg) 42%, var(--bg));
+      }
+      .duetDot svg { width: 10px; height: 10px; }
+      .duetDot svg path { fill: #fff; }
       footer nav button.flat{min-width:24px} main article button.flat { min-height:24px }
       @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     </style>

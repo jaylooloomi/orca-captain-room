@@ -1371,12 +1371,20 @@ function render() {
         showSettings()
       })
     }
+    let duetPlaced = editing
     for (const id of prefs.pins) {
       const b = bots.find((b) => b.id === id)
       if (!b && !editing) continue
       const chip = el('div', pins, 'chip')
       if (b) sortable(person(chip, b, true), 'pins', id, prefs.pins, (pins) => save({ ...prefs, pins }))
       else label(chip, t('Missingbot'))
+      // The phone channel badge as the plugin draws it while off. In this demo it is a picture: clicks pass through.
+      if (b && !duetPlaced) {
+        duetPlaced = true
+        const dot = el('i', chip, 'duetDot')
+        dot.setAttribute('aria-hidden', 'true')
+        dot.append(glyph('claude'))
+      }
       if (editing) {
       const remove = btn(chip, '', () => toggleBot(id), 'flat')
       el('i', remove, 'corner').append(glyph('x'))

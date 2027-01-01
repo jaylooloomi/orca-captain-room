@@ -40,7 +40,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **Edit in place.** Use the gear to change departments, pins and filters. Drag bots and departments to reorder them.
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
-- **Duet channel (preview).** A Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal, so Claude can read Orca and ask your boss bot questions. In CaptainRoom settings, select additional bots and reopen the channel to apply the list. The channel only supports queries. The reminder cannot prevent a recipient from acting. Its Claude is limited to one wrapper command by two layers (permission rules and a hook). On 2026-12-30 it was tested on Windows with a real Orca and the Claude desktop app: connecting, checking status, and sending one message to the boss bot and receiving its reply. The phone app and Claude Duet are not confirmed yet. See [docs/duet-channel](docs/duet-channel/README.md).
+- **Duet channel (preview).** The Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal. Claude can check Orca’s status, bots and workspaces, ask the bots you select (only the boss bot by default), and show who replied. Reopen the channel after changing the list. The channel only makes queries; permission rules and a hook limit its Claude to one wrapper command. Bots keep their own permissions, so the query-only reminder is not a guarantee. Tested on 2026-12-30 on Windows with Orca and the Claude desktop app: connecting, status, and one question to the boss bot and its reply. The phone app and Claude Duet are not confirmed yet. See [docs/duet-channel](docs/duet-channel/README.md).
 
 <table>
   <tr>
@@ -67,7 +67,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
     <td width="50%" align="center" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-settings-dark.png">
-        <img src="docs/images/en-settings-light.png" width="96%" alt="Settings view, edited in place: each department card has a toggle, the Free crew card sits beside Ungrouped, and a Reset section at the bottom clears only CaptainRoom's own choices.">
+        <img src="docs/images/en-settings-light.png" width="96%" alt="Settings view, edited in place: a department card with its toggle, and below it the Duet channel card with its workspace, boss bot, the bots you can ask (the boss bot Ada, and Dana) and the name shown in Duet.">
       </picture>
     </td>
   </tr>
