@@ -111,6 +111,13 @@ test('Duet setup shares the three Orca settings and returns every workspace name
       }
     const write = handlers.get('captain.duet.set')!
     const defaults = await read()
+    assert.equal(defaults.values.duetAskBots, '[]')
+    const choices = JSON.stringify([{id:'sample',name:'Example'}])
+    await write({key:'duetAskBots',value:choices})
+    assert.equal((await read()).values.duetAskBots,choices)
+    assert.equal(((await write({key:'duetAskBots',value:'{}'})) as {ok:boolean}).ok,false)
+    settings.duetAskBots = 'corrupt'
+    assert.ok((await handlers.get('captain.duet.setup')!() as {invalidBots:boolean}).invalidBots)
     assert.equal(defaults.values.duetWorkspace, 'orca-duet-channel')
     assert.equal(defaults.values.duetSessionName, 'Orca Boss Channel')
     assert.equal(defaults.values.duetBossBot, '')

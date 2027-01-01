@@ -1196,3 +1196,21 @@ flow('text presentation check mark persists connected without a fallback focus',
   assert.equal(focuses, 0)
   assert.equal(await createDuetChannel(h).refresh(), 'ready')
 })
+
+for (const raw of [undefined, 'bad', '[{"id":"beta","name":"Other"}]']) {
+  flow('Duet freezes the boss plus valid choices at startup ' + raw, async (w,h,c) => {
+    h.listBots = async () => [{id:'alpha',name:'Boss'},{id:'beta',name:'Other'}]
+    const call = h.call
+    h.call = async (m,p) => m === 'settings.get'
+      ? {settings:{duetWorkspace:'duet',duetBossBot:'Boss',duetAskBots:raw}} : call(m,p)
+    const write = h.writeGuard!
+    let pinned = ''
+    h.writeGuard = (boss,orca,bots) => {
+      pinned = (bots ?? []).map(b => b.id).join(',')
+      return write(boss,orca)
+    }
+    await c.open()
+    assert.equal(pinned, raw?.startsWith('[') ? 'alpha,beta' : 'alpha')
+    assert.equal(w.creates.length,1)
+  })
+}

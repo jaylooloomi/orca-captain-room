@@ -40,7 +40,7 @@ When several bots work in parallel, the hard part is knowing which one needs you
 - **Edit in place.** Use the gear to change departments, pins and filters. Drag bots and departments to reorder them.
 - **11 languages.** English, Simplified and Traditional Chinese, Korean, Japanese, Spanish, French, Portuguese, Russian, Turkish and German.
 - **Follows Orca's theme.** Light and dark modes match Orca.
-- **Duet channel (preview).** A Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal, so Claude can read Orca and send questions to your boss bot. Its Claude is limited to one wrapper command by two layers (permission rules and a hook). On 2026-12-30 it was tested on Windows with a real Orca and the Claude desktop app: connecting, checking status, and sending one message to the boss bot and receiving its reply. The phone app and Claude Duet are not confirmed yet. See [docs/duet-channel](docs/duet-channel/README.md).
+- **Duet channel (preview).** A Claude badge on your first mate’s avatar starts `claude remote-control` in an Orca terminal, so Claude can read Orca and ask your boss bot questions. In CaptainRoom settings, select additional bots and reopen the channel to apply the list. The channel only supports queries. The reminder cannot prevent a recipient from acting. Its Claude is limited to one wrapper command by two layers (permission rules and a hook). On 2026-12-30 it was tested on Windows with a real Orca and the Claude desktop app: connecting, checking status, and sending one message to the boss bot and receiving its reply. The phone app and Claude Duet are not confirmed yet. See [docs/duet-channel](docs/duet-channel/README.md).
 
 <table>
   <tr>
@@ -110,9 +110,9 @@ The plugin asks for seven permissions (three more than the published version: `t
 | `workspace:write` | Opens a workspace or terminal when you click a group, project or worker. |
 | `terminal:send` | Opens and closes the Duet channel terminal (`terminal.create`, `terminal.close`). |
 | `terminal:read` | Reads the Duet channel terminal's output to set its badge. |
-| `settings:own` | Reads the Duet channel settings: workspace (required), boss bot and session name. |
+| `settings:own` | Reads and writes the Duet workspace, boss bot, allowed bots and session name. |
 
-The background program runs under your user account. It runs `orca` commands to read data. It reads Orca's group and item databases read-only, and it reads bot avatars. It has no network access. The Duet channel's Claude Code connects to Claude; the plugin itself does not. Besides the wrapper's output, Claude Code itself sends to claude.ai your CLAUDE.md files, auto memory, the conversation, and the temp-folder path of the channel's guard files, which contains your Windows user name; the wrapper cannot filter these. The wrapper's own output is a status line, bot names with their purpose, workspace and project names with agent state, and the inbox text from `check`. The full list is in [docs/duet-channel](docs/duet-channel/README.md). The Duet channel needs `node` on the PATH, because its wrapper and hook are Node scripts; without it nothing is sent.
+The background program runs under your user account. It runs `orca` commands to read data. It reads Orca's group and item databases read-only, and it reads bot avatars. It has no network access. The Duet channel's Claude Code connects to Claude; the plugin itself does not. Besides the wrapper's output, Claude Code itself sends to claude.ai your CLAUDE.md files, auto memory, the conversation, and the temp-folder path of the channel's guard files, which contains your Windows user name; the wrapper cannot filter these. The wrapper's own output is a status line, bot names with their purpose, workspace and project names with agent state, and the matching question titles, recipient names and replies from `check`. The full list is in [docs/duet-channel](docs/duet-channel/README.md). The Duet channel needs `node` on the PATH, because its wrapper and hook are Node scripts; without it nothing is sent.
 
 ## Limitations
 
