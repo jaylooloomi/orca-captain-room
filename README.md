@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=en"><img src="docs/images/captainroom-promo.png" width="900" alt="CaptainRoom promo image: the words Orca Plugin, CaptainRoom, and One person. One company. beside three sample panels titled Departments, CaptainRoom and Projects. Click to open the product page."></a>
+</p>
+
+<p align="center">
   <a href="docs/media/captain-en.mp4"><img src="docs/images/captain-en.webp" width="900" alt="Animated preview of CaptainRoom in Orca's right sidebar, using fake data in dark and light themes. It shows the Departments, Everyone and Projects views and the inbox filters. Click to watch the full video."></a>
 </p>
 

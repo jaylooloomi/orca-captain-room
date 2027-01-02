@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=zh-Hant"><img src="docs/images/captainroom-promo.png" width="900" alt="船長室推廣圖：左側是 Orca Plugin、CaptainRoom 與標語 One person. One company.（一個人，就是一間公司），右側是部門、船長室、專案三個示範面板。點擊可開啟介紹網頁。"></a>
+</p>
+
+<p align="center">
   <a href="docs/media/captain-zh-TW.mp4"><img src="docs/images/captain-zh-TW.webp" width="900" alt="船長室在 Orca 右側欄的動態預覽，使用假資料，深色與淺色主題都有。內容包含部門群組、全員集合、專案總覽三種檢視與信箱篩選。點擊可觀看完整影片。"></a>
 </p>
 
