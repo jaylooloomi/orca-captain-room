@@ -175,6 +175,13 @@ iframe {
   padding: 0 40px;
   margin: auto;
 }
+.promo {
+  display: block;
+  padding-bottom: 44px;
+}
+.promo img {
+  display: block;
+}
 /* A chart vignette behind each real dashboard crop. */
 .features article {
   position: relative;
@@ -205,6 +212,7 @@ iframe {
 .features article:nth-child(2)::before {
   transform: scaleX(-1);
 }
+.promo img,
 .features article img {
   width: 100%;
   height: auto;
@@ -499,6 +507,9 @@ code {
   #install,
   #permissions {
     padding: 28px 0;
+  }
+  .promo {
+    padding-bottom: 28px;
   }
   dd {
     margin: 4px 0 16px;

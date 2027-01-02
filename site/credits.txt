@@ -22,5 +22,9 @@ WebP exports from the same generated image at 1122 and 700 pixels wide.
 Prompt:
 Portrait 4:5 composition, dramatic steep overhead view inside midnight naval bridge. Single uniformed captain standing upper center leaning over and directing an enormous physical sculpted three dimensional relief sea chart table with dozens of miniature brass sailing ships arranged in squadrons, rippled sapphire water and topographic islands, cold cobalt moonlight against pools of warm amber lamplight. Photoreal tactile macro detail. Original AAA key art. No text, no letters, no UI, no screens, no logos, no other people.
 
-The social preview uses the same fleet artwork with the CaptainRoom mark and HTML typography.
+Promo image (promo.webp, promo-sm.webp, and the laptop and phone crop in promo-devices.webp and promo-devices-sm.webp), composed and typeset in HTML from this site's demo screens, sample data and the fleet artwork above. No live sessions or account data were used.
+Fonts in the image: Newsreader, JetBrains Mono and Figtree, all SIL OFL 1.1.
+https://github.com/productiontype/Newsreader · https://github.com/JetBrains/JetBrainsMono · https://github.com/erikdkennedy/figtree
+The social preview, share.jpg, is the same promo image at 1200 by 630 pixels.
+
 The three feature stills per locale and theme were captured at 2x resolution with headless Edge from the local 0.3.9 preview using synthetic data. The inbox question and pin picker were opened through the dashboard controls. No live sessions or account data were used.
