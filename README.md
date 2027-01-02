@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=en"><img src="docs/images/captainroom-promo.png" width="900" alt="CaptainRoom promo image: the words Orca Plugin, CaptainRoom, and One person. One company. beside three sample panels titled Departments, CaptainRoom and Projects. Click to open the product page."></a>
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=en"><img src="docs/images/captainroom-promo.png" width="900" alt="CaptainRoom promo image: hand one task to a whole department. Its bots split the work, report back, and come to you only when a decision is needed. Three illustrated cards with sample data show the Engineering, Marketing and Video departments. Click to open the product page."></a>
 </p>
 
 <p align="center">
