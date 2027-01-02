@@ -57,6 +57,7 @@ function render() {
   save('theme', theme)
   $('#theme').setAttribute('aria-pressed', light)
   document.querySelectorAll('[data-i]').forEach((el) => (el.textContent = text[el.dataset.i]))
+  document.querySelectorAll('[data-alt]').forEach((el) => (el.alt = text[el.dataset.alt]))
   $('#demo').src = 'demo/index.html?lang=' + lang + '&theme=' + theme
   crops.forEach((img, i) => {
     img.dataset.url = 'details/' + lang + '-' + theme + '-' + (i + 1) + '.webp'
