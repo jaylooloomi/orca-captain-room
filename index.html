@@ -15,8 +15,9 @@
   <meta property="og:image:height" content="630" />
   <meta
     property="og:image:alt"
-    content="CaptainRoom · One person. One company. A captain directs a fleet on a nautical chart."
+    content="CaptainRoom · One person. One company. A laptop shows the CaptainRoom panel with four departments and the tasks in each. A phone asks how the Bots are doing."
   />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="stylesheet" href="style.css" />
   <script>
     // The page is written in English. Hide that text until site.js applies another requested language.
@@ -49,6 +50,26 @@
       <iframe id="demo" title="CaptainRoom · Orca"></iframe>
     </section>
     <div class="content">
+      <picture class="promo">
+        <source
+          media="(max-width: 700px)"
+          srcset="promo-devices-sm.webp 1050w, promo-devices.webp 2044w"
+          sizes="calc(100vw - 40px)"
+          width="2044"
+          height="1533"
+        />
+        <img
+          src="promo.webp"
+          srcset="promo-sm.webp 1090w, promo.webp 2180w"
+          sizes="(max-width: 1170px) calc(100vw - 80px), 1090px"
+          width="2180"
+          height="1145"
+          loading="lazy"
+          decoding="async"
+          data-alt="46"
+          alt="A laptop shows the CaptainRoom panel with four departments and the tasks in each. A phone asks how the Bots are doing."
+        />
+      </picture>
       <section class="features">
         <article>
           <div>
