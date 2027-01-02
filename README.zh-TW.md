@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=zh-Hant"><img src="docs/images/captainroom-promo.png" width="900" alt="船長室推廣圖：把一件工作交給整個部門，Bot 自己分工、回報，需要決定時才找你。三張卡片是 Engineering、Marketing、Video 部門的示意圖，使用示範資料。點擊可開啟介紹網頁。"></a>
+  <a href="https://jaylooloomi.github.io/orca-captain-room/?lang=zh-Hant"><img src="docs/images/captainroom-promo.png" width="900" alt="船長室推廣圖：筆電上是 Orca 和船長室面板，顯示 Product、Engineering、Marketing、Video 四個部門和各自的 Bot、工作與等你回覆的事；手機上詢問 Bot 目前狀況。示意畫面，使用示範資料。點擊可開啟介紹網頁。"></a>
 </p>
 
 <p align="center">
